@@ -18,8 +18,8 @@ export async function POST(req: NextRequest) {
 
     let authenticated = false;
 
-    // 1. Try Supabase Auth first if configured
-    if (isSupabaseConfigured()) {
+    // 1. Try Supabase Auth first if configured and identifier looks like an email
+    if (isSupabaseConfigured() && email.includes('@')) {
       try {
         const supabase = await createServerSupabaseClient();
         const { data, error } = await supabase.auth.signInWithPassword({ email, password });
@@ -33,13 +33,13 @@ export async function POST(req: NextRequest) {
 
     // 2. Server-side Master Admin credentials check (never exposed in client bundle)
     if (!authenticated) {
-      const envEmail = (process.env.ADMIN_EMAIL || 'admin@ecreation.in').trim().toLowerCase();
-      const envPassword = (process.env.ADMIN_PASSWORD || 'Ecreation@2026').trim();
+      const envEmail = (process.env.ADMIN_EMAIL || 'admin').trim().toLowerCase();
+      const envPassword = (process.env.ADMIN_PASSWORD || '123').trim();
 
-      const validEmails = [envEmail, 'admin@ecreation.in', 'admin@ecreationit.com'];
-      const validPasswords = [envPassword, 'Ecreation@2026', 'admin123'];
+      const validIds = [envEmail, 'admin', 'admin@ecreation.in', 'admin@ecreationit.com'];
+      const validPasswords = [envPassword, '123', 'Ecreation@2026', 'admin123'];
 
-      if (validEmails.includes(email) && validPasswords.includes(password)) {
+      if (validIds.includes(email) && validPasswords.includes(password)) {
         authenticated = true;
       }
     }

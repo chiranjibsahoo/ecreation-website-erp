@@ -127,18 +127,18 @@ function LoginForm() {
         <form onSubmit={handleLogin} className="space-y-4" autoComplete="off">
           <div className="space-y-1.5">
             <Label htmlFor="email" className="text-xs font-bold text-slate-700 dark:text-slate-300">
-              Admin Email Address
+              Admin ID or Email
             </Label>
             <div className="relative">
               <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <Input
                 id="email"
-                type="email"
+                type="text"
                 required
                 autoComplete="off"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="Enter authorized admin email"
+                placeholder="Enter authorized admin ID"
                 className="pl-10 text-xs rounded-xl h-10 bg-slate-50/50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700"
               />
             </div>
