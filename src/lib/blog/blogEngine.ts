@@ -282,11 +282,15 @@ export function getScheduledAutoBlogs(intervalDays = 3, referenceDate?: Date): M
   for (let i = 0; i < dueCount; i++) {
     const bp = AUTO_BLOG_BLUEPRINTS[i];
     const pubDate = new Date(launchMs + i * safeInterval * 86400000).toISOString().slice(0, 10);
-    const post = buildOriginalArticleFromBlueprint(bp, DEFAULT_AUTOMATION, '');
+    const post = buildOriginalArticleFromBlueprint(
+      bp,
+      DEFAULT_AUTOMATION,
+      '',
+      pubDate,
+      `auto-sched-${i + 1}`
+    );
     scheduled.push({
       ...post,
-      id: `auto-sched-${i + 1}`,
-      publishedAt: pubDate,
       sourceType: 'auto',
       status: 'published'
     });
@@ -583,11 +587,13 @@ const AUTO_BLOG_BLUEPRINTS: TopicBlueprint[] = [
 function buildOriginalArticleFromBlueprint(
   bp: TopicBlueprint,
   settings: AutoBlogSettings,
-  suffix = ''
+  suffix = '',
+  fixedDateStr?: string,
+  fixedId?: string
 ): ManagedBlogPost {
   const kw = bp.primaryKeyword;
   const slug = suffix ? `${bp.slugBase}-${suffix}` : bp.slugBase;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = fixedDateStr || new Date().toISOString().slice(0, 10);
 
   const content = `Modern organizations competing in fast-moving digital markets can no longer rely on disconnected spreadsheets, slow legacy portals, or manual follow-up processes. Implementing well-engineered ${kw} gives leadership teams real-time operational clarity while dramatically reducing administrative overhead.
 
@@ -621,7 +627,7 @@ Ready to evaluate how ${kw} can streamline your operations and drive qualified e
   const metrics = calculateKeywordMetrics(content, bp.title, kw);
 
   return {
-    id: `blog-${Date.now().toString().slice(-6)}`,
+    id: fixedId || `blog-${Date.now().toString().slice(-6)}`,
     slug,
     title: bp.title,
     excerpt,
@@ -643,7 +649,7 @@ Ready to evaluate how ${kw} can streamline your operations and drive qualified e
     status: 'published',
     sourceType: 'auto',
     publishedAt: today,
-    updatedAt: new Date().toISOString()
+    updatedAt: fixedDateStr ? `${fixedDateStr}T04:00:00.000Z` : new Date().toISOString()
   };
 }
 
