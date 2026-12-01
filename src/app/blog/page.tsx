@@ -1,7 +1,7 @@
 import React from 'react';
 import { Metadata } from 'next';
 import { BookOpen, Sparkles, ShieldCheck, Layers } from 'lucide-react';
-import { getSeedManagedBlogs } from '@/lib/blog/blogEngine';
+import { getSeedManagedBlogs, getScheduledAutoBlogs } from '@/lib/blog/blogEngine';
 import BlogListClient from './BlogListClient';
 
 export const metadata: Metadata = {
@@ -18,7 +18,10 @@ export const metadata: Metadata = {
 };
 
 export default function BlogPage() {
-  const initialPosts = getSeedManagedBlogs();
+  const initialPosts = [
+    ...getScheduledAutoBlogs(3, new Date('2026-12-01T12:00:00.000Z')),
+    ...getSeedManagedBlogs()
+  ];
 
   return (
     <div className="pt-32 sm:pt-36 pb-24 bg-[#FAF8F5] dark:bg-stone-950">

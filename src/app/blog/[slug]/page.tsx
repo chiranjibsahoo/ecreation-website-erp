@@ -16,7 +16,12 @@ import {
   ShieldCheck,
   ArrowUpRight
 } from 'lucide-react';
-import { getBlogPostBySlug, getSeedManagedBlogs } from '@/lib/blog/blogEngine';
+import {
+  getBlogPostBySlug,
+  getSeedManagedBlogs,
+  getAllBlueprintSlugs,
+  getScheduledAutoBlogs
+} from '@/lib/blog/blogEngine';
 import { resolveBlogCoverImage } from '@/lib/blog/blogMedia';
 import { SERVICES_DATA, PROJECTS_DATA, BLOG_POSTS_DATA } from '@/lib/data/seedData';
 import { SchemaMarkup } from '@/components/seo/SchemaMarkup';
@@ -27,15 +32,18 @@ interface PageProps {
 }
 
 export async function generateStaticParams() {
-  return BLOG_POSTS_DATA.map((post) => ({
-    slug: post.slug
-  }));
+  const staticSlugs = new Set([
+    ...BLOG_POSTS_DATA.map((post) => post.slug),
+    ...getAllBlueprintSlugs()
+  ]);
+  return Array.from(staticSlugs).map((slug) => ({ slug }));
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const seedPost = getSeedManagedBlogs().find((p) => p.slug === slug);
-  const post = seedPost || (await getBlogPostBySlug(slug));
+  const staticPool = [...getScheduledAutoBlogs(3, new Date('2026-12-31T00:00:00.000Z')), ...getSeedManagedBlogs()];
+  const staticPost = staticPool.find((p) => p.slug === slug);
+  const post = staticPost || (await getBlogPostBySlug(slug));
   if (!post) return { title: 'Article Not Found | Ecreation IT Solution' };
 
   const coverImg = resolveBlogCoverImage(post.category, post.coverTheme, post.coverImage);
@@ -100,14 +108,20 @@ function renderInlineRichText(text: string): React.ReactNode[] {
 export default async function BlogPostPage({ params }: PageProps) {
   const { slug } = await params;
   const seedBlogs = getSeedManagedBlogs();
-  const post = seedBlogs.find((p) => p.slug === slug) || (await getBlogPostBySlug(slug));
+  const blueprintPool = getScheduledAutoBlogs(3, new Date('2026-12-31T00:00:00.000Z'));
+  const post =
+    blueprintPool.find((p) => p.slug === slug) ||
+    seedBlogs.find((p) => p.slug === slug) ||
+    (await getBlogPostBySlug(slug));
 
   if (!post) {
     notFound();
   }
 
   const coverImg = resolveBlogCoverImage(post.category, post.coverTheme, post.coverImage);
-  const relatedPosts = seedBlogs.filter((p) => p.slug !== post.slug).slice(0, 3);
+  const relatedPosts = [...blueprintPool.slice(0, 2), ...seedBlogs]
+    .filter((p) => p.slug !== post.slug)
+    .slice(0, 3);
   const relatedService =
     SERVICES_DATA.find((s) => s.slug === post.relatedServiceSlug) || SERVICES_DATA[0];
   const relatedProject =

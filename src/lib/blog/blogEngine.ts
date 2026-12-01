@@ -269,6 +269,35 @@ function postToDbRow(post: ManagedBlogPost) {
   };
 }
 
+export const AUTO_BLOG_LAUNCH_DATE = '2026-12-01';
+
+export function getScheduledAutoBlogs(intervalDays = 3, referenceDate?: Date): ManagedBlogPost[] {
+  const safeInterval = Math.max(1, Math.min(30, Number(intervalDays) || 3));
+  const launchMs = Date.parse(`${AUTO_BLOG_LAUNCH_DATE}T00:00:00.000Z`);
+  const nowMs = (referenceDate || new Date()).getTime();
+  const daysElapsed = Math.max(0, Math.floor((nowMs - launchMs) / 86400000));
+  const dueCount = Math.min(AUTO_BLOG_BLUEPRINTS.length, Math.floor(daysElapsed / safeInterval) + 1);
+
+  const scheduled: ManagedBlogPost[] = [];
+  for (let i = 0; i < dueCount; i++) {
+    const bp = AUTO_BLOG_BLUEPRINTS[i];
+    const pubDate = new Date(launchMs + i * safeInterval * 86400000).toISOString().slice(0, 10);
+    const post = buildOriginalArticleFromBlueprint(bp, DEFAULT_AUTOMATION, '');
+    scheduled.push({
+      ...post,
+      id: `auto-sched-${i + 1}`,
+      publishedAt: pubDate,
+      sourceType: 'auto',
+      status: 'published'
+    });
+  }
+  return scheduled.reverse();
+}
+
+export function getAllBlueprintSlugs(): string[] {
+  return AUTO_BLOG_BLUEPRINTS.map((bp) => bp.slugBase);
+}
+
 export async function loadAllBlogPosts(includeDrafts = false): Promise<ManagedBlogPost[]> {
   let posts: ManagedBlogPost[] = [];
 
@@ -287,10 +316,14 @@ export async function loadAllBlogPosts(includeDrafts = false): Promise<ManagedBl
     }
   }
 
-  // Merge seed blogs & local store so baseline articles are always present
+  // Always include scheduled 3-day auto-blogs (starting today) + local store + seed blogs
+  const automation = await loadAutoBlogSettings();
+  const scheduledAuto = automation.enabled
+    ? getScheduledAutoBlogs(automation.intervalDays)
+    : [];
   const localPosts = readLocalBlogDb().posts;
   const bySlug = new Map<string, ManagedBlogPost>();
-  for (const p of [...posts, ...localPosts, ...getSeedManagedBlogs()]) {
+  for (const p of [...posts, ...localPosts, ...scheduledAuto, ...getSeedManagedBlogs()]) {
     if (!bySlug.has(p.slug)) {
       bySlug.set(p.slug, p);
     }
@@ -357,6 +390,8 @@ export async function deleteBlogPost(id: string): Promise<boolean> {
 }
 
 export async function loadAutoBlogSettings(): Promise<AutoBlogSettings> {
+  let base: AutoBlogSettings = readLocalBlogDb().automation;
+
   if (isSupabaseConfigured()) {
     try {
       const supabase = createAdminSupabaseClient();
@@ -366,7 +401,7 @@ export async function loadAutoBlogSettings(): Promise<AutoBlogSettings> {
         .eq('id', 'default')
         .single();
       if (!error && data) {
-        return {
+        base = {
           id: 'default',
           enabled: Boolean(data.enabled),
           intervalDays: Number(data.interval_days || 3),
@@ -378,10 +413,27 @@ export async function loadAutoBlogSettings(): Promise<AutoBlogSettings> {
         };
       }
     } catch {
-      // fallback
+      // fallback to local
     }
   }
-  return readLocalBlogDb().automation;
+
+  // Reflect the active deterministic 3-day auto-blog schedule cleanly
+  if (base.enabled) {
+    const scheduled = getScheduledAutoBlogs(base.intervalDays);
+    if (scheduled.length > 0) {
+      const latestPub = scheduled[0].publishedAt;
+      const latestMs = Date.parse(`${latestPub}T04:00:00.000Z`);
+      const nextMs = latestMs + base.intervalDays * 86400000;
+      if (!base.lastAutoPublishedAt || Date.parse(base.lastAutoPublishedAt) < latestMs) {
+        base.lastAutoPublishedAt = new Date(latestMs).toISOString();
+      }
+      if (!base.nextScheduledAt || Date.parse(base.nextScheduledAt) <= Date.now()) {
+        base.nextScheduledAt = new Date(nextMs).toISOString();
+      }
+    }
+  }
+
+  return base;
 }
 
 export async function saveAutoBlogSettings(settings: AutoBlogSettings): Promise<AutoBlogSettings> {
