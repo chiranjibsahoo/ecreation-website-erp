@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   Globe,
@@ -53,6 +54,15 @@ export default function AdminMessengerSettingsPage() {
   });
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
+  const [copiedPwaLink, setCopiedPwaLink] = useState(false);
+
+  const pwaFullUrl = 'https://ecreation.vercel.app/messenger';
+
+  const copyPwaUrl = () => {
+    navigator.clipboard?.writeText(pwaFullUrl);
+    setCopiedPwaLink(true);
+    setTimeout(() => setCopiedPwaLink(false), 2500);
+  };
 
   useEffect(() => {
     (async () => {
@@ -295,19 +305,47 @@ export default function AdminMessengerSettingsPage() {
             </Link>
           </div>
 
-          <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
+          <div className="rounded-2xl border border-amber-200 bg-white p-5 shadow-xs">
             <div className="flex items-center gap-2.5">
               <Globe className="h-5 w-5 text-amber-600" />
-              <h3 className="text-sm font-black text-stone-950">PWA Manifest</h3>
+              <h3 className="text-sm font-black text-stone-950">iPhone, Android &amp; Desktop PWA Link</h3>
             </div>
-            <a
-              href={downloads.manifestUrl}
-              download="messenger-manifest.webmanifest"
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50 py-2 text-xs font-bold text-stone-700 hover:bg-stone-100"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Download PWA Manifest File
-            </a>
+            <p className="mt-1.5 text-[11px] text-stone-500">
+              iPhone Safari: <strong>Share → Add to Home Screen</strong> • Android/PC Chrome:{' '}
+              <strong>Install App</strong>
+            </p>
+            <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-2">
+              <code className="flex-1 truncate font-mono text-[11px] font-bold text-stone-800">
+                {pwaFullUrl}
+              </code>
+              <button
+                type="button"
+                onClick={copyPwaUrl}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-stone-950 px-2.5 py-1 text-[10px] font-bold text-amber-300 hover:bg-stone-800 cursor-pointer"
+              >
+                <Copy className="h-3 w-3" />
+                {copiedPwaLink ? 'Copied!' : 'Copy'}
+              </button>
+            </div>
+            <div className="mt-3 space-y-2">
+              <a
+                href={pwaFullUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 py-2.5 text-xs font-black text-stone-950 shadow-xs transition hover:bg-amber-400"
+              >
+                <ExternalLink className="h-4 w-4" />
+                Open &amp; Install PWA App
+              </a>
+              <a
+                href={downloads.manifestUrl}
+                download="messenger-manifest.webmanifest"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50 py-2 text-xs font-bold text-stone-700 hover:bg-stone-100"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download PWA Manifest File
+              </a>
+            </div>
           </div>
 
           <div className="rounded-2xl border border-stone-200 bg-stone-50 p-4 text-[11px] text-stone-600">
