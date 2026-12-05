@@ -219,31 +219,31 @@ export default function AdminMessengerTrackingPage() {
   }, [stopTimeline]);
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+    <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
       <MessengerSubNav version="1.3.0" />
 
       {storageWarning && (
-        <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+        <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:p-4">
           <div className="flex items-start gap-2.5">
             <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-            <div>
-              <p className="font-black">Supabase Cloud DB Required for Permanent GPS &amp; Activity History</p>
-              <p className="mt-0.5 text-amber-900/90">{storageWarning}</p>
+            <div className="min-w-0">
+              <p className="font-black">Supabase Cloud DB Required for Permanent History</p>
+              <p className="mt-0.5 break-words text-amber-900/90">{storageWarning}</p>
             </div>
           </div>
           <Link
             href="/admin/messenger/users"
-            className="shrink-0 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700"
+            className="shrink-0 rounded-xl bg-amber-600 px-3.5 py-2 text-center text-xs font-bold text-white hover:bg-amber-700"
           >
-            Copy 1-Time Supabase SQL →
+            Copy 1-Time SQL →
           </Link>
         </div>
       )}
 
-      {/* Device Selector, Date Filter & Live Toggle Bar */}
-      <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-3">
-          <div>
+      {/* Responsive Device Selector, Date Filter & Live Controls */}
+      <div className="mb-5 space-y-3 rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs sm:mb-6 sm:p-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="min-w-0">
             <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-stone-500">
               Select Approved Device
             </label>
@@ -254,7 +254,7 @@ export default function AdminMessengerTrackingPage() {
                 setFocusedPin(null);
                 loadTelemetry(e.target.value, dateFilter);
               }}
-              className="rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs font-bold text-stone-900 outline-none focus:border-emerald-600"
+              className="w-full min-w-0 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-xs font-bold text-stone-900 outline-none focus:border-emerald-600"
             >
               {users.map((u) => (
                 <option key={u.id} value={u.id}>
@@ -265,11 +265,11 @@ export default function AdminMessengerTrackingPage() {
             </select>
           </div>
 
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-stone-500">
               Movement Date
             </label>
-            <div className="flex items-center gap-1.5">
+            <div className="flex w-full min-w-0 items-center gap-1.5">
               <input
                 type="date"
                 value={dateFilter}
@@ -278,7 +278,7 @@ export default function AdminMessengerTrackingPage() {
                   setFocusedPin(null);
                   loadTelemetry(selectedUserId, e.target.value);
                 }}
-                className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-900 outline-none focus:border-emerald-600"
+                className="w-full min-w-0 flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-900 outline-none focus:border-emerald-600"
               />
               {dateFilter && (
                 <button
@@ -288,7 +288,7 @@ export default function AdminMessengerTrackingPage() {
                     setFocusedPin(null);
                     loadTelemetry(selectedUserId, '');
                   }}
-                  className="rounded-lg bg-stone-100 px-2.5 py-2 text-[11px] font-bold text-stone-600 hover:bg-stone-200"
+                  className="shrink-0 rounded-xl bg-stone-100 px-3 py-2 text-[11px] font-bold text-stone-600 hover:bg-stone-200"
                 >
                   All
                 </button>
@@ -297,40 +297,42 @@ export default function AdminMessengerTrackingPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end">
           <button
             type="button"
             onClick={() => setLiveAutoRefresh((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-bold transition sm:px-3 sm:text-xs ${
               liveAutoRefresh
                 ? 'bg-emerald-100 text-emerald-900 ring-1 ring-emerald-300'
                 : 'bg-stone-100 text-stone-600'
             }`}
           >
-            <Radio className={`h-3.5 w-3.5 ${liveAutoRefresh ? 'animate-pulse text-emerald-600' : ''}`} />
-            {liveAutoRefresh ? 'Live 30s Sync ON' : 'Live Sync Paused'}
+            <Radio className={`h-3.5 w-3.5 shrink-0 ${liveAutoRefresh ? 'animate-pulse text-emerald-600' : ''}`} />
+            <span className="truncate">{liveAutoRefresh ? 'Live 30s' : 'Paused'}</span>
           </button>
 
           <Link
             href="/admin/messenger/users"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-bold text-stone-700 hover:bg-emerald-50"
+            className="inline-flex items-center justify-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-2 text-[11px] font-bold text-stone-700 hover:bg-emerald-50 sm:px-3 sm:text-xs"
           >
-            <Smartphone className="h-3.5 w-3.5" /> Approvals
+            <Smartphone className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Approvals</span>
           </Link>
 
           <button
             type="button"
             onClick={() => loadTelemetry(selectedUserId, dateFilter)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#075E54] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#064C44]"
+            className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#075E54] px-2.5 py-2 text-[11px] font-bold text-white hover:bg-[#064C44] sm:px-3.5 sm:text-xs"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+            <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
+            <span className="truncate">Refresh</span>
           </button>
         </div>
       </div>
 
       {/* Registration Badges */}
       {selectedUser && (
-        <div className="mb-6 flex flex-wrap items-center gap-2.5 text-xs">
+        <div className="mb-5 flex flex-wrap items-center gap-2 text-[11px] sm:mb-6 sm:text-xs">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-bold ${
               selectedUser.gps_tracking_enabled
@@ -338,8 +340,8 @@ export default function AdminMessengerTrackingPage() {
                 : 'bg-stone-200 text-stone-600'
             }`}
           >
-            <MapPin className="h-3.5 w-3.5" />
-            GPS Tracking: {selectedUser.gps_tracking_enabled ? 'ACTIVE' : 'OFF'}
+            <MapPin className="h-3.5 w-3.5 shrink-0" />
+            GPS: {selectedUser.gps_tracking_enabled ? 'ACTIVE' : 'OFF'}
           </span>
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-bold ${
@@ -348,31 +350,31 @@ export default function AdminMessengerTrackingPage() {
                 : 'bg-stone-200 text-stone-600'
             }`}
           >
-            <Activity className="h-3.5 w-3.5" />
-            Social &amp; Screen Time: {selectedUser.activity_tracking_enabled ? 'ACTIVE' : 'OFF'}
+            <Activity className="h-3.5 w-3.5 shrink-0" />
+            Social: {selectedUser.activity_tracking_enabled ? 'ACTIVE' : 'OFF'}
           </span>
           {fullRouteUrl && (
             <a
               href={fullRouteUrl}
               target="_blank"
               rel="noreferrer"
-              className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-stone-950 px-3.5 py-1 text-xs font-bold text-amber-400 hover:bg-stone-800"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-stone-950 px-3.5 py-2 text-xs font-bold text-amber-400 hover:bg-stone-800 sm:ml-auto sm:w-auto sm:rounded-full sm:py-1"
             >
-              <Route className="h-3.5 w-3.5" /> Open Full Movement Route on Google Maps
+              <Route className="h-3.5 w-3.5 shrink-0" /> Full Movement Route on Google Maps
             </a>
           )}
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:gap-6">
         {/* LEFT COLUMN: LIVE MAP + STOP / DWELL DURATION TIMELINE */}
-        <div className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
-          <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-sm font-black text-stone-950">
-              <Navigation className="h-4 w-4 text-emerald-600" />
-              Live Map &amp; Stop Stay Duration Timeline
+        <div className="min-w-0 space-y-4 overflow-hidden rounded-2xl border border-stone-200 bg-white p-4 shadow-xs sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex min-w-0 items-center gap-2 text-sm font-black text-stone-950">
+              <Navigation className="h-4 w-4 shrink-0 text-emerald-600" />
+              <span className="truncate">Live Map &amp; Stay Duration</span>
             </h2>
-            <span className="text-[11px] font-semibold text-stone-500">
+            <span className="shrink-0 rounded-full bg-stone-100 px-2.5 py-0.5 text-[10px] font-bold text-stone-600">
               {stopTimeline.length} stop(s) • {gpsLogs.length} ping(s)
             </span>
           </div>
@@ -384,23 +386,23 @@ export default function AdminMessengerTrackingPage() {
                   key={`${activePin.lat},${activePin.lng}`}
                   title="Live Device GPS Map"
                   src={osmEmbedUrl}
-                  className="h-64 w-full border-0"
+                  className="h-56 w-full border-0 sm:h-64"
                   loading="lazy"
                 />
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-50/80 p-3 text-xs">
-                <div className="space-y-0.5">
-                  <p className="font-bold text-emerald-950">
+              <div className="flex flex-col gap-2.5 rounded-xl bg-emerald-50/80 p-3 text-xs sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 space-y-1">
+                  <p className="truncate font-bold text-emerald-950">
                     {activePin.label}: {activePin.lat.toFixed(5)}, {activePin.lng.toFixed(5)}
                   </p>
-                  <p className="flex items-center gap-3 text-[11px] text-emerald-800">
+                  <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-emerald-800">
                     <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3 w-3" /> Last Ping: {new Date(latestGps.recorded_at).toLocaleString()}
+                      <Clock className="h-3 w-3 shrink-0" /> {new Date(latestGps.recorded_at).toLocaleString()}
                     </span>
                     {latestGps.battery_pct >= 0 && (
                       <span className="inline-flex items-center gap-1">
-                        <Battery className="h-3 w-3" /> {latestGps.battery_pct}%
+                        <Battery className="h-3 w-3 shrink-0" /> {latestGps.battery_pct}%
                       </span>
                     )}
                     <span>±{latestGps.accuracy}m</span>
@@ -410,18 +412,18 @@ export default function AdminMessengerTrackingPage() {
                   href={`https://www.google.com/maps?q=${activePin.lat},${activePin.lng}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#075E54] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#064C44]"
+                  className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#075E54] px-3.5 py-2 text-[11px] font-bold text-white hover:bg-[#064C44] sm:w-auto sm:rounded-lg sm:py-1.5"
                 >
                   <ExternalLink className="h-3 w-3" /> Google Maps
                 </a>
               </div>
 
-              {/* Stop-by-Stop Dwell Duration List ("Kahan pe kitna der ruka hai") */}
-              <div>
+              {/* Stop-by-Stop Dwell Duration List */}
+              <div className="min-w-0">
                 <h3 className="mb-2 text-xs font-black text-stone-800">
-                  Location Stops &amp; Stay Duration (Click any stop to view on map)
+                  Location Stops &amp; Stay Duration
                 </h3>
-                <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+                <div className="max-h-80 space-y-2 overflow-y-auto pr-0.5">
                   {stopTimeline.map((stop, idx) => {
                     const isFocused =
                       activePin.lat === stop.lat && activePin.lng === stop.lng;
@@ -451,21 +453,21 @@ export default function AdminMessengerTrackingPage() {
                             : 'border-stone-200 bg-stone-50/60 hover:bg-emerald-50/30'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
                             <span
-                              className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-black text-white ${
+                              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-black text-white ${
                                 stop.isCurrent ? 'bg-emerald-600' : 'bg-stone-700'
                               }`}
                             >
                               {stop.isCurrent ? '●' : stopTimeline.length - idx}
                             </span>
-                            <span className="font-bold text-stone-900">
-                              {stop.isCurrent ? 'Current / Latest Location' : `Stop #${stopTimeline.length - idx}`}
+                            <span className="truncate font-bold text-stone-900">
+                              {stop.isCurrent ? 'Current Location' : `Stop #${stopTimeline.length - idx}`}
                             </span>
                           </div>
                           <span
-                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-black ${
+                            className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-black ${
                               stop.isCurrent
                                 ? 'bg-emerald-600 text-white'
                                 : 'bg-amber-100 text-amber-900'
@@ -479,20 +481,19 @@ export default function AdminMessengerTrackingPage() {
 
                         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600">
                           <span>
-                            {dateStr} • <strong>{arriveTime}</strong> → <strong>{departTime}</strong> ({stop.pointsCount} ping
-                            {stop.pointsCount > 1 ? 's' : ''})
+                            {dateStr} • <strong>{arriveTime}</strong> → <strong>{departTime}</strong>
                           </span>
                           <a
                             href={`https://www.google.com/maps?q=${stop.lat},${stop.lng}`}
                             target="_blank"
                             rel="noreferrer"
                             onClick={(e) => e.stopPropagation()}
-                            className="font-bold text-emerald-700 hover:underline"
+                            className="shrink-0 font-bold text-emerald-700 hover:underline"
                           >
-                            Open Map →
+                            Map →
                           </a>
                         </div>
-                        <p className="mt-0.5 font-mono text-[10px] text-stone-400">
+                        <p className="mt-0.5 truncate font-mono text-[10px] text-stone-400">
                           {stop.lat.toFixed(5)}, {stop.lng.toFixed(5)}
                           {stop.batteryPct >= 0 ? ` • Battery ${stop.batteryPct}%` : ''}
                         </p>
@@ -503,7 +504,7 @@ export default function AdminMessengerTrackingPage() {
               </div>
             </>
           ) : (
-            <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 p-8 text-center text-xs text-stone-500">
+            <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 p-6 text-center text-xs text-stone-500 sm:p-8">
               {selectedUser?.gps_tracking_enabled
                 ? 'No GPS pings recorded yet. Once the approved device opens SecureComm with Location allowed, live map pins and stay durations will appear here.'
                 : 'Approve this device in "Mobiles & Desktops" to automatically enable GPS & Social Activity tracking.'}
@@ -512,30 +513,33 @@ export default function AdminMessengerTrackingPage() {
         </div>
 
         {/* RIGHT COLUMN: DAILY SOCIAL ACTIVITY & SCREEN VIEW TIME SUMMARY */}
-        <div className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
-          <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-sm font-black text-stone-950">
-              <Activity className="h-4 w-4 text-violet-600" />
-              Daily Social &amp; Screen View Time Summary
+        <div className="min-w-0 space-y-4 overflow-hidden rounded-2xl border border-stone-200 bg-white p-4 shadow-xs sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex min-w-0 items-center gap-2 text-sm font-black text-stone-950">
+              <Activity className="h-4 w-4 shrink-0 text-violet-600" />
+              <span className="truncate">Daily Social &amp; Screen Summary</span>
             </h2>
-            <span className="text-[11px] font-semibold text-stone-500">
-              1 compact row / day
-            </span>
+            <Link
+              href="/admin/messenger/social-report"
+              className="shrink-0 rounded-full bg-violet-100 px-2.5 py-1 text-[10px] font-black text-violet-800 hover:bg-violet-200"
+            >
+              Full Report →
+            </Link>
           </div>
 
           {todaySummary ? (
             <>
-              <div className="rounded-xl bg-violet-50/80 p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-violet-700">
-                      Latest Daily Summary ({todaySummary.activity_date})
+              <div className="rounded-xl bg-violet-50/80 p-3.5 sm:p-4">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-violet-700 sm:text-[11px]">
+                      Latest Summary ({todaySummary.activity_date})
                     </p>
-                    <p className="mt-1 text-2xl font-black text-violet-950">
-                      {formatMins(todaySummary.total_screen_minutes)} Total Screen Time
+                    <p className="mt-0.5 text-xl font-black text-violet-950 sm:text-2xl">
+                      {formatMins(todaySummary.total_screen_minutes)} Screen Time
                     </p>
                   </div>
-                  <span className="rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-violet-800 shadow-2xs">
+                  <span className="self-start rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-violet-800 shadow-2xs sm:self-auto">
                     {todaySummary.source === 'android_apk' ? 'Android UsageStats' : 'Web Active Time'}
                   </span>
                 </div>
@@ -549,10 +553,10 @@ export default function AdminMessengerTrackingPage() {
                         Math.max(4, Math.round((mins / Math.max(1, todaySummary.total_screen_minutes)) * 100))
                       );
                       return (
-                        <div key={appName}>
-                          <div className="mb-1 flex items-center justify-between text-xs font-semibold text-stone-800">
-                            <span>{appName}</span>
-                            <span className="font-mono text-stone-600">{formatMins(mins)}</span>
+                        <div key={appName} className="min-w-0">
+                          <div className="mb-1 flex items-center justify-between gap-2 text-xs font-semibold text-stone-800">
+                            <span className="truncate">{appName}</span>
+                            <span className="shrink-0 font-mono text-stone-600">{formatMins(mins)}</span>
                           </div>
                           <div className="h-2 w-full overflow-hidden rounded-full bg-white">
                             <div
@@ -566,29 +570,38 @@ export default function AdminMessengerTrackingPage() {
                 </div>
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <h3 className="mb-2 flex items-center gap-1.5 text-xs font-black text-stone-800">
-                  <Calendar className="h-3.5 w-3.5 text-stone-500" />
-                  Daily History (Stored in Supabase)
+                  <Calendar className="h-3.5 w-3.5 shrink-0 text-stone-500" />
+                  Daily History (Supabase)
                 </h3>
                 <div className="max-h-64 overflow-y-auto divide-y divide-stone-100 rounded-xl border border-stone-200">
                   {dailyActivities.map((day) => {
                     const topApps = Object.entries(day.app_breakdown || {})
                       .sort((a, b) => b[1] - a[1])
-                      .slice(0, 4)
-                      .map(([k, v]) => `${k} ${formatMins(v)}`)
-                      .join(' • ');
+                      .slice(0, 4);
                     return (
-                      <div key={day.id} className="px-3.5 py-2.5 text-xs">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-stone-900">{day.activity_date}</span>
-                          <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold text-violet-800">
+                      <div key={day.id} className="px-3 py-2.5 text-xs sm:px-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-bold text-stone-900">{day.activity_date}</span>
+                          <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold text-violet-800">
                             {formatMins(day.total_screen_minutes)}
                           </span>
                         </div>
-                        <p className="mt-0.5 truncate text-[11px] text-stone-500">
-                          {topApps || 'No app breakdown recorded'}
-                        </p>
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {topApps.length === 0 ? (
+                            <span className="text-[11px] text-stone-400">No app breakdown recorded</span>
+                          ) : (
+                            topApps.map(([k, v]) => (
+                              <span
+                                key={k}
+                                className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-700"
+                              >
+                                {k}: {formatMins(v)}
+                              </span>
+                            ))
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -596,7 +609,7 @@ export default function AdminMessengerTrackingPage() {
               </div>
             </>
           ) : (
-            <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 p-8 text-center text-xs text-stone-500">
+            <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 p-6 text-center text-xs text-stone-500 sm:p-8">
               {selectedUser?.activity_tracking_enabled
                 ? 'No daily screen-time summary synced yet. Once the approved Android mobile opens APK v1.3.0 and taps "Allow Usage Access" once, Instagram, YouTube, Facebook, WhatsApp & total daily screen time will sync here automatically.'
                 : 'Approve this device in "Mobiles & Desktops" to automatically enable Daily Social & Screen Time tracking.'}
