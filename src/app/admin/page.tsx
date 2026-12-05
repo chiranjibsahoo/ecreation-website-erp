@@ -252,58 +252,44 @@ export default function AdminDashboardPage() {
   ];
 
   return (
-    <div className="pt-6 pb-20 min-h-screen">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-        {/* Top Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-border">
-          <div>
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-amber-600" />
-              <span className="text-xs font-mono font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                Overview Dashboard &amp; Live Reports {lastUpdated ? `• Synced ${lastUpdated}` : ''}
+    <div className="pt-4 pb-8 min-h-screen">
+      <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 space-y-5 sm:space-y-7">
+        {/* Sleek, Eye-Catching Mobile App Top Banner (No extra paragraph clutter, no Export CSV) */}
+        <div className="flex items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-stone-950 via-stone-900 to-[#075E54] px-4 py-3.5 text-white shadow-md sm:px-6 sm:py-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-amber-400" />
+              <span className="truncate text-[11px] font-bold text-amber-300">
+                Dashboard{lastUpdated ? ` • ${lastUpdated}` : ''}
               </span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground mt-1">
-              Admin Operations &amp; Promotion Center
+            <h1 className="mt-0.5 truncate text-lg font-black tracking-tight sm:text-2xl">
+              Admin Overview
             </h1>
-            <p className="text-xs sm:text-sm text-muted-foreground">
-              Live mobile-synced enquiries, instant reply CRM, analytics reports &amp; Google Flow social auto-uploader.
-            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={exportAnalyticsReport}
-              className="rounded-xl text-xs font-bold cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 mr-1.5 text-amber-600" />
-              Export Report (CSV)
+          <Link href="/admin/social-studio" className="shrink-0">
+            <Button size="sm" className="h-9 bg-amber-400 hover:bg-amber-300 text-stone-950 rounded-xl px-3.5 text-xs font-black shadow-xs cursor-pointer">
+              <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+              New Promo
             </Button>
-            <Link href="/admin/social-studio">
-              <Button size="sm" className="bg-amber-500 hover:bg-amber-400 text-stone-950 rounded-xl text-xs font-black cursor-pointer">
-                <Sparkles className="w-3.5 h-3.5 mr-1.5" />
-                Create &amp; Auto-Share Promo
-              </Button>
-            </Link>
-          </div>
+          </Link>
         </div>
 
-        {/* KPI Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+        {/* KPI Cards (Clean 2x2 Mobile App Grid) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
           {stats.map((s) => {
             const Icon = s.icon;
             return (
-              <div key={s.label} className="subsection-bordered-card bg-card p-5 rounded-2xl shadow-xs space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] sm:text-xs font-bold text-muted-foreground">{s.label}</span>
-                  <span className={`w-8 h-8 rounded-xl flex items-center justify-center ${s.accent}`}>
-                    <Icon className="w-4 h-4" />
+              <div key={s.label} className="subsection-bordered-card bg-card p-3.5 sm:p-5 rounded-2xl shadow-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="truncate text-[11px] sm:text-xs font-bold text-muted-foreground">{s.label}</span>
+                  <span className={`w-7 h-7 sm:w-8 sm:h-8 shrink-0 rounded-xl flex items-center justify-center ${s.accent}`}>
+                    <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                   </span>
                 </div>
-                <div className="text-2xl sm:text-3xl font-black text-foreground">{s.value}</div>
-                <p className="text-[11px] text-muted-foreground font-medium">{s.sub}</p>
+                <div className="text-xl sm:text-3xl font-black text-foreground">{s.value}</div>
+                <p className="truncate text-[10px] sm:text-[11px] text-muted-foreground font-medium">{s.sub}</p>
               </div>
             );
           })}

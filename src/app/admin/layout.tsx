@@ -140,10 +140,9 @@ export default function AdminLayout({
 
   const mobileBottomNav = [
     { shortLabel: 'Home', href: '/admin', icon: LayoutDashboard },
-    { shortLabel: 'Enquiries', href: '/admin/leads', icon: Users },
-    { shortLabel: 'Promote', href: '/admin/social-studio', icon: Sparkles },
-    { shortLabel: 'Email', href: '/admin/settings/email', icon: Mail },
-    { shortLabel: 'Settings', href: '/admin/settings', icon: Settings }
+    { shortLabel: 'Leads', href: '/admin/leads', icon: Users },
+    { shortLabel: 'Messenger', href: '/admin/messenger', icon: MessageSquareLock },
+    { shortLabel: 'Blogs', href: '/admin/blog', icon: FileText }
   ];
 
   const SidebarContent = () => (
@@ -245,7 +244,7 @@ export default function AdminLayout({
   );
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] dark:bg-stone-950 flex">
+    <div className="min-h-screen w-full max-w-[100vw] overflow-x-hidden bg-[#FAF8F5] dark:bg-stone-950 flex">
       {/* Desktop Sticky Left Sidebar */}
       <aside className="hidden lg:block w-64 xl:w-72 shrink-0 sticky top-0 h-screen z-30">
         <SidebarContent />
@@ -265,17 +264,17 @@ export default function AdminLayout({
       )}
 
       {/* Right Main Workspace */}
-      <div className="flex-1 min-w-0 flex flex-col pb-20 md:pb-8">
-        {/* Top Utility Bar: Mobile Menu Toggle + Live Version, Auto-Sync & APK/PWA Download */}
-        <header className="sticky top-0 z-20 bg-[#FAF8F5]/95 dark:bg-stone-950/95 backdrop-blur-md border-b border-amber-500/25 px-4 sm:px-6 py-3">
-          <div className="max-w-7xl mx-auto flex items-start sm:items-center gap-3">
+      <div className="flex-1 min-w-0 w-full flex flex-col pb-24 lg:pb-8">
+        {/* Clean Single-Line App Header with iPhone Notch Safe-Area */}
+        <header className="sticky top-0 z-20 bg-white/95 dark:bg-stone-950/95 backdrop-blur-md border-b border-amber-500/25 px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] sm:px-6 shadow-2xs">
+          <div className="max-w-7xl mx-auto flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="lg:hidden mt-0.5 sm:mt-0 w-9 h-9 rounded-xl bg-white border border-amber-500/40 text-stone-900 flex items-center justify-center shrink-0 shadow-2xs cursor-pointer"
+              className="lg:hidden h-9 w-9 rounded-xl bg-stone-950 text-amber-400 flex items-center justify-center shrink-0 shadow-xs cursor-pointer"
               aria-label="Open Admin Menu"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="w-4 h-4" />
             </button>
 
             <div className="flex-1 min-w-0">
@@ -285,33 +284,45 @@ export default function AdminLayout({
         </header>
 
         {/* Active Admin Page Content */}
-        <div className="flex-1">{children}</div>
+        <div className="flex-1 min-w-0 w-full">{children}</div>
       </div>
 
-      {/* Native-Style Mobile Bottom Navigation Bar (APK & PWA) */}
+      {/* Native-Style Mobile Bottom Tab Bar (iPhone 13 Pro Max Home-Indicator Safe-Area) */}
       <nav
         aria-label="Mobile Admin Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-stone-950/95 backdrop-blur-xl border-t border-amber-500/30 px-2 py-1.5 shadow-[0_-8px_25px_rgba(0,0,0,0.08)]"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/98 dark:bg-stone-950/98 backdrop-blur-xl border-t border-stone-200 px-1.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-6px_24px_rgba(0,0,0,0.08)]"
       >
-        <div className="grid grid-cols-5 gap-1">
+        <div className="mx-auto grid max-w-md grid-cols-5 gap-1">
           {mobileBottomNav.map((item) => {
             const Icon = item.icon;
-            const isActive = pathname === item.href;
+            const isActive =
+              item.href === '/admin'
+                ? pathname === '/admin'
+                : pathname?.startsWith(item.href);
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-bold transition-colors ${
+                className={`flex min-w-0 flex-col items-center justify-center rounded-xl py-1.5 px-1 text-[10px] font-bold transition-colors ${
                   isActive
-                    ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                    : 'text-stone-600 dark:text-stone-400'
+                    ? 'bg-stone-950 text-amber-400 shadow-2xs'
+                    : 'text-stone-600 dark:text-stone-400 hover:bg-stone-100'
                 }`}
               >
-                <Icon className={`w-4 h-4 mb-0.5 ${isActive ? 'text-amber-600' : 'text-stone-500'}`} />
-                <span>{item.shortLabel}</span>
+                <Icon className={`h-4 w-4 mb-0.5 shrink-0 ${isActive ? 'text-amber-400' : 'text-stone-500'}`} />
+                <span className="truncate max-w-full">{item.shortLabel}</span>
               </Link>
             );
           })}
+
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            className="flex min-w-0 flex-col items-center justify-center rounded-xl py-1.5 px-1 text-[10px] font-bold text-stone-600 hover:bg-stone-100 cursor-pointer"
+          >
+            <Menu className="h-4 w-4 mb-0.5 shrink-0 text-amber-600" />
+            <span className="truncate max-w-full">More</span>
+          </button>
         </div>
       </nav>
     </div>

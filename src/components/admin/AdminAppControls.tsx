@@ -3,15 +3,12 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   Smartphone,
-  Download,
   RefreshCw,
-  CheckCircle2,
   Sparkles,
-  Wifi,
-  ArrowDownToLine
+  Wifi
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { APP_VERSION, APK_DOWNLOAD_PATH } from '@/lib/appVersion';
+import { APP_VERSION } from '@/lib/appVersion';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -36,13 +33,9 @@ interface AdminAppControlsProps {
 export const AdminAppControls: React.FC<AdminAppControlsProps> = ({ onManualSync }) => {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
-  const [isInsideApk, setIsInsideApk] = useState(false);
-  const [apkShellVersion, setApkShellVersion] = useState<string | null>(null);
   const [liveVersion, setLiveVersion] = useState(APP_VERSION);
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [lastSynced, setLastSynced] = useState<string>('');
-  const [pwaMessage, setPwaMessage] = useState<string>('');
 
   const checkLiveVersion = useCallback(async (manual = false) => {
     if (manual) setSyncing(true);
@@ -56,7 +49,6 @@ export const AdminAppControls: React.FC<AdminAppControlsProps> = ({ onManualSync
             setUpdateAvailable(true);
           }
         }
-        setLastSynced(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       }
       if (manual) {
         window.dispatchEvent(new CustomEvent('ecreation:admin-sync'));
@@ -72,24 +64,15 @@ export const AdminAppControls: React.FC<AdminAppControlsProps> = ({ onManualSync
   }, [onManualSync]);
 
   useEffect(() => {
-    // Detect native Android APK shell or standalone PWA
     if (typeof window !== 'undefined') {
-      if (window.AndroidBridge?.getAppVersion) {
-        setIsInsideApk(true);
-        setIsInstalled(true);
-        try {
-          setApkShellVersion(window.AndroidBridge.getAppVersion());
-        } catch {
-          setApkShellVersion(APP_VERSION);
-        }
-      } else if (
+      if (
+        window.AndroidBridge?.getAppVersion ||
         window.matchMedia('(display-mode: standalone)').matches ||
         (window.navigator as unknown as { standalone?: boolean }).standalone
       ) {
         setIsInstalled(true);
       }
 
-      // Register Service Worker for PWA & OTA Auto-Update
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker
           .register('/sw.js')
@@ -116,17 +99,16 @@ export const AdminAppControls: React.FC<AdminAppControlsProps> = ({ onManualSync
       const handleAppInstalled = () => {
         setIsInstalled(true);
         setDeferredPrompt(null);
-        setPwaMessage('PWA Installed! Auto-Updates enabled.');
       };
 
       window.addEventListener('beforeinstallprompt', handleBeforeInstall);
       window.addEventListener('appinstalled', handleAppInstalled);
 
-      // Initial version check + Auto-Sync heartbeat every 30 seconds
       checkLiveVersion(false);
       const savedInterval = Number(localStorage.getItem('ecreation_sync_interval') || '30');
       const intervalMs = Math.max(15, savedInterval) * 1000;
       const timer = setInterval(() => {
+        if (document.visibilityState === 'hidden') return;
         checkLiveVersion(false);
         window.dispatchEvent(new CustomEvent('ecreation:admin-sync'));
       }, intervalMs);
@@ -140,16 +122,12 @@ export const AdminAppControls: React.FC<AdminAppControlsProps> = ({ onManualSync
   }, [checkLiveVersion]);
 
   const handleInstallPwa = async () => {
-    if (deferredPrompt) {
-      await deferredPrompt.prompt();
-      const choice = await deferredPrompt.userChoice;
-      if (choice.outcome === 'accepted') {
-        setIsInstalled(true);
-        setDeferredPrompt(null);
-      }
-    } else {
-      setPwaMessage('Open your browser menu (⋮) → tap "Install App / Add to Home Screen", or download the Android .APK directly.');
-      setTimeout(() => setPwaMessage(''), 7000);
+    if (!deferredPrompt) return;
+    await deferredPrompt.prompt();
+    const choice = await deferredPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setIsInstalled(true);
+      setDeferredPrompt(null);
     }
   };
 
@@ -165,81 +143,62 @@ export const AdminAppControls: React.FC<AdminAppControlsProps> = ({ onManualSync
   };
 
   return (
-    <div className="space-y-2.5">
-      {/* Live Auto-Update Notification Bar */}
+    <div className="w-full min-w-0 space-y-2">
+      {/* Live Auto-Update Banner (only shown when a newer version is available) */}
       {updateAvailable && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-emerald-600 text-white text-xs font-bold shadow-md">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
-            <span>New Admin ERP Update Ready (v{liveVersion}) — Tap to apply instantly without reinstalling!</span>
+        <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span className="truncate">Update v{liveVersion} ready</span>
           </div>
           <Button
             size="sm"
             onClick={handleApplyUpdate}
-            className="h-7 px-3 rounded-xl bg-white text-emerald-800 hover:bg-emerald-50 text-[11px] font-black cursor-pointer"
+            className="h-6 shrink-0 rounded-lg bg-white px-2.5 text-[10px] font-black text-emerald-800 hover:bg-emerald-50 cursor-pointer"
           >
-            Update Now
+            Update
           </Button>
         </div>
       )}
 
-      {/* Version, Auto-Sync & Mobile App Download Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 border border-amber-500/30 text-stone-800 font-bold">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-            <span>v{liveVersion}</span>
-            {isInsideApk && <span className="text-amber-700">• APK v{apkShellVersion || APP_VERSION}</span>}
+      {/* Clean Single-Line Native App Header Strip */}
+      <div className="flex w-full min-w-0 items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-sm font-black tracking-tight text-stone-950 dark:text-white sm:text-base">
+            Ecreation ERP
           </span>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+            <Wifi className="h-2.5 w-2.5 text-emerald-600" />
+            Live
+          </span>
+          <span className="hidden shrink-0 rounded-full border border-stone-200 bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-stone-600 sm:inline-flex">
+            v{liveVersion}
+          </span>
+        </div>
 
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
-            <Wifi className="w-3 h-3 text-emerald-600" />
-            <span>Auto-Sync Live{lastSynced ? ` (${lastSynced})` : ''}</span>
-          </span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!isInstalled && deferredPrompt && (
+            <button
+              type="button"
+              onClick={handleInstallPwa}
+              className="inline-flex h-8 items-center gap-1 rounded-xl bg-stone-950 px-2.5 text-[11px] font-bold text-amber-300 shadow-2xs transition hover:bg-stone-800 cursor-pointer"
+            >
+              <Smartphone className="h-3.5 w-3.5" />
+              <span>Install</span>
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => checkLiveVersion(true)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white hover:bg-amber-50 border border-stone-200 text-stone-700 font-bold transition-colors cursor-pointer"
+            aria-label="Sync Now"
+            className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-amber-500/35 bg-white px-2.5 text-[11px] font-bold text-stone-800 shadow-2xs transition hover:bg-amber-50 cursor-pointer"
           >
-            <RefreshCw className={`w-3 h-3 text-amber-600 ${syncing ? 'animate-spin' : ''}`} />
-            <span>{syncing ? 'Syncing...' : 'Sync Now'}</span>
+            <RefreshCw className={`h-3.5 w-3.5 text-amber-600 ${syncing ? 'animate-spin' : ''}`} />
+            <span className="hidden xs:inline sm:inline">{syncing ? 'Syncing' : 'Sync'}</span>
           </button>
         </div>
-
-        {/* APK + PWA Install Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2">
-          {!isInstalled && (
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleInstallPwa}
-              className="h-8 px-3 rounded-xl bg-stone-950 hover:bg-stone-900 text-amber-300 border border-amber-500/50 text-[11px] font-bold cursor-pointer"
-            >
-              <Smartphone className="w-3.5 h-3.5 mr-1.5" />
-              Install Mobile PWA
-            </Button>
-          )}
-
-          <a href={APK_DOWNLOAD_PATH} download="Ecreation-Admin-ERP-v2.4.0.apk">
-            <Button
-              type="button"
-              size="sm"
-              className="h-8 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold shadow-xs cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 mr-1.5" />
-              Download Android .APK
-            </Button>
-          </a>
-        </div>
       </div>
-
-      {pwaMessage && (
-        <div className="text-[11px] font-medium text-amber-900 bg-amber-50 border border-amber-300 rounded-xl px-3 py-1.5 flex items-center gap-2">
-          <ArrowDownToLine className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-          <span>{pwaMessage}</span>
-        </div>
-      )}
     </div>
   );
 };
