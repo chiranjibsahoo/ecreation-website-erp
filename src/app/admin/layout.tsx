@@ -122,8 +122,9 @@ export default function AdminLayout({
       heading: 'Secure Messenger App',
       items: [
         { label: 'Messenger Overview', href: '/admin/messenger', icon: MessageSquareLock },
-        { label: 'Mobile Devices & Logins', href: '/admin/messenger/users', icon: Smartphone },
-        { label: 'Messenger Settings & APK', href: '/admin/messenger/settings', icon: Sliders }
+        { label: 'Private Access Groups', href: '/admin/messenger/groups', icon: Lock },
+        { label: 'Mobiles & Desktops', href: '/admin/messenger/users', icon: Smartphone },
+        { label: 'Settings, Add-on & APK', href: '/admin/messenger/settings', icon: Sliders }
       ]
     },
     {

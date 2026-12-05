@@ -8,13 +8,17 @@ import {
 } from '@/lib/messenger/messengerAuth';
 import {
   findMessengerUserByLoginId,
+  getSharedGroupIds,
+  listMessengerGroups,
   listMessengerUsers,
   loadMessengerSettings,
   touchMessengerUserPresence,
+  usersShareGroup,
+  type MessengerGroupRecord,
   type MessengerUserRecord
 } from '@/lib/messenger/messengerStore';
 
-function toPublicPeer(u: MessengerUserRecord) {
+function toPublicPeer(u: MessengerUserRecord, sharedGroups?: string[]) {
   const onlineThresholdMs = 35_000;
   const isOnline = u.last_seen_at
     ? Date.now() - new Date(u.last_seen_at).getTime() < onlineThresholdMs
@@ -25,10 +29,38 @@ function toPublicPeer(u: MessengerUserRecord) {
     login_id: u.login_id,
     mobile_number: u.mobile_number,
     device_type: u.device_type,
+    group_ids: sharedGroups ?? u.group_ids,
     is_active: u.is_active,
     last_seen_at: u.last_seen_at,
     is_online: isOnline
   };
+}
+
+function buildAuthorizedScope(
+  me: MessengerUserRecord,
+  allUsers: MessengerUserRecord[],
+  allGroups: MessengerGroupRecord[]
+) {
+  const activeGroups = allGroups.filter((g) => g.is_active);
+  const activeGroupIdSet = new Set(activeGroups.map((g) => g.id));
+  const myGroupIdSet = new Set((me.group_ids || []).filter((gid) => activeGroupIdSet.has(gid)));
+
+  const myGroups = activeGroups
+    .filter((g) => myGroupIdSet.has(g.id))
+    .map((g) => ({
+      id: g.id,
+      name: g.name,
+      description: g.description,
+      is_private: g.is_private,
+      member_count: allUsers.filter((u) => u.is_active && (u.group_ids || []).includes(g.id)).length
+    }));
+
+  // Strict Group Privatization: only expose peers who share at least one active group with `me`
+  const peers = allUsers
+    .filter((u) => u.is_active && u.id !== me.id && usersShareGroup(me, u, activeGroupIdSet))
+    .map((u) => toPublicPeer(u, getSharedGroupIds(me, u, activeGroupIdSet)));
+
+  return { myGroups, peers };
 }
 
 export async function GET() {
@@ -49,7 +81,7 @@ export async function GET() {
       );
     }
 
-    const users = await listMessengerUsers();
+    const [users, groups] = await Promise.all([listMessengerUsers(), listMessengerGroups()]);
     const me = users.find((u) => u.id === session.userId && u.is_active);
     if (!me) {
       const res = NextResponse.json({ authenticated: false, error: 'Account disabled or revoked.' }, { status: 401 });
@@ -58,12 +90,12 @@ export async function GET() {
     }
 
     await touchMessengerUserPresence(me.id);
-
-    const peers = users.filter((u) => u.is_active && u.id !== me.id).map(toPublicPeer);
+    const { myGroups, peers } = buildAuthorizedScope(me, users, groups);
 
     return NextResponse.json({
       authenticated: true,
       user: toPublicPeer({ ...me, last_seen_at: new Date().toISOString() }),
+      groups: myGroups,
       peers,
       settings,
       e2eeKey: settings.e2ee_enabled ? getAuthorizedE2eePassphrase() : ''
@@ -105,13 +137,18 @@ export async function POST(req: NextRequest) {
 
     await touchMessengerUserPresence(user.id);
     const token = createMessengerToken(user);
-    const settings = await loadMessengerSettings();
-    const users = await listMessengerUsers();
-    const peers = users.filter((u) => u.is_active && u.id !== user.id).map(toPublicPeer);
+    const [settings, users, groups] = await Promise.all([
+      loadMessengerSettings(),
+      listMessengerUsers(),
+      listMessengerGroups()
+    ]);
+
+    const { myGroups, peers } = buildAuthorizedScope(user, users, groups);
 
     const res = NextResponse.json({
       authenticated: true,
       user: toPublicPeer({ ...user, last_seen_at: new Date().toISOString() }),
+      groups: myGroups,
       peers,
       settings,
       e2eeKey: settings.e2ee_enabled ? getAuthorizedE2eePassphrase() : ''

@@ -3,7 +3,17 @@ import path from 'path';
 import { isSupabaseConfigured, createAdminSupabaseClient } from '@/lib/supabase/server';
 import { hashMessengerPassword } from '@/lib/messenger/messengerAuth';
 
-export type DeviceType = 'sim_mobile' | 'wifi_only' | 'desktop';
+export type DeviceType = 'sim_mobile' | 'wifi_only' | 'desktop' | 'laptop';
+
+export interface MessengerGroupRecord {
+  id: string;
+  name: string;
+  description: string;
+  is_private: boolean;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface MessengerUserRecord {
   id: string;
@@ -12,6 +22,7 @@ export interface MessengerUserRecord {
   password_hash: string;
   mobile_number: string;
   device_type: DeviceType;
+  group_ids: string[];
   is_active: boolean;
   last_seen_at: string | null;
   created_at: string;
@@ -50,6 +61,8 @@ export interface MessengerSettingsRecord {
   id: string;
   app_name: string;
   app_version: string;
+  max_devices: number;
+  strict_group_isolation: boolean;
   e2ee_enabled: boolean;
   allow_audio_call: boolean;
   allow_video_call: boolean;
@@ -67,7 +80,9 @@ export const MESSENGER_MANIFEST_PATH = '/messenger-manifest.webmanifest';
 export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   id: 'default',
   app_name: 'Ecreation SecureComm',
-  app_version: '1.0.0',
+  app_version: '1.1.0',
+  max_devices: 10,
+  strict_group_isolation: true,
   e2ee_enabled: true,
   allow_audio_call: true,
   allow_video_call: true,
@@ -76,11 +91,12 @@ export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   allow_group_merge: true,
   max_file_mb: 10,
   release_notes:
-    'v1.0.0 — End-to-End Encrypted Online & Offline Messaging, Image & Document Sharing, Front/Back Camera Video Calls, Screen Sharing, 3-Way Group Call Merge, and Incoming Call Ring Alerts.',
+    'v1.1.0 — Added Desktop & Laptop device login, expandable device limits, and strict Group-Wise Privatization.',
   updated_at: '2026-12-05T00:00:00.000Z'
 };
 
 interface LocalMessengerDb {
+  groups: MessengerGroupRecord[];
   users: MessengerUserRecord[];
   messages: MessengerMessageRecord[];
   signals: MessengerSignalRecord[];
@@ -90,8 +106,30 @@ interface LocalMessengerDb {
 const DATA_DIR = path.join(process.cwd(), '.data');
 const DB_FILE = path.join(DATA_DIR, 'ecreation_messenger.json');
 
-// Pre-seeded 3 private device accounts (2 SIM mobiles + 1 Wi-Fi Only / No SIM mobile)
-// Admin can edit IDs, mobile numbers, and passwords anytime from /admin/messenger/users
+function getDefaultGroups(): MessengerGroupRecord[] {
+  const ts = '2026-12-05T00:00:00.000Z';
+  return [
+    {
+      id: 'grp-core',
+      name: 'Core Private Group',
+      description: 'Primary private encrypted group for authorized mobiles & desktop.',
+      is_private: true,
+      is_active: true,
+      created_at: ts,
+      updated_at: ts
+    },
+    {
+      id: 'grp-office',
+      name: 'Office Desktop & Management',
+      description: 'Private management channel isolated from other groups.',
+      is_private: true,
+      is_active: true,
+      created_at: ts,
+      updated_at: ts
+    }
+  ];
+}
+
 function getDefaultUsers(): MessengerUserRecord[] {
   const defaultHash = hashMessengerPassword('1234');
   const ts = '2026-12-05T00:00:00.000Z';
@@ -103,6 +141,7 @@ function getDefaultUsers(): MessengerUserRecord[] {
       password_hash: defaultHash,
       mobile_number: '+91 90000 00001',
       device_type: 'sim_mobile',
+      group_ids: ['grp-core'],
       is_active: true,
       last_seen_at: null,
       created_at: ts,
@@ -115,6 +154,7 @@ function getDefaultUsers(): MessengerUserRecord[] {
       password_hash: defaultHash,
       mobile_number: '+91 90000 00002',
       device_type: 'sim_mobile',
+      group_ids: ['grp-core'],
       is_active: true,
       last_seen_at: null,
       created_at: ts,
@@ -127,6 +167,20 @@ function getDefaultUsers(): MessengerUserRecord[] {
       password_hash: defaultHash,
       mobile_number: '',
       device_type: 'wifi_only',
+      group_ids: ['grp-core'],
+      is_active: true,
+      last_seen_at: null,
+      created_at: ts,
+      updated_at: ts
+    },
+    {
+      id: 'dev-4',
+      display_name: 'Office Desktop / Laptop',
+      login_id: 'desktop1',
+      password_hash: defaultHash,
+      mobile_number: '',
+      device_type: 'desktop',
+      group_ids: ['grp-core', 'grp-office'],
       is_active: true,
       last_seen_at: null,
       created_at: ts,
@@ -135,8 +189,25 @@ function getDefaultUsers(): MessengerUserRecord[] {
   ];
 }
 
-// In-memory cache so even on read-only Vercel serverless instances (before SQL migration),
-// live sessions work smoothly within the active instance.
+function normalizeUserRecord(u: Partial<MessengerUserRecord>): MessengerUserRecord {
+  const rawGroups = Array.isArray(u.group_ids) ? u.group_ids.filter(Boolean) : ['grp-core'];
+  return {
+    id: u.id || `dev-${Date.now()}`,
+    display_name: u.display_name || 'Authorized Device',
+    login_id: (u.login_id || '').trim().toLowerCase(),
+    password_hash: u.password_hash || '',
+    mobile_number: u.mobile_number || '',
+    device_type: (['sim_mobile', 'wifi_only', 'desktop', 'laptop'].includes(u.device_type || '')
+      ? u.device_type
+      : 'sim_mobile') as DeviceType,
+    group_ids: rawGroups.length > 0 ? Array.from(new Set(rawGroups)) : ['grp-core'],
+    is_active: u.is_active ?? true,
+    last_seen_at: u.last_seen_at || null,
+    created_at: u.created_at || new Date().toISOString(),
+    updated_at: u.updated_at || new Date().toISOString()
+  };
+}
+
 let memoryDb: LocalMessengerDb | null = null;
 
 function readLocalDb(): LocalMessengerDb {
@@ -145,7 +216,11 @@ function readLocalDb(): LocalMessengerDb {
       const raw = fs.readFileSync(DB_FILE, 'utf-8');
       const parsed = JSON.parse(raw) as Partial<LocalMessengerDb>;
       memoryDb = {
-        users: Array.isArray(parsed.users) && parsed.users.length > 0 ? parsed.users : getDefaultUsers(),
+        groups: Array.isArray(parsed.groups) && parsed.groups.length > 0 ? parsed.groups : getDefaultGroups(),
+        users:
+          Array.isArray(parsed.users) && parsed.users.length > 0
+            ? parsed.users.map(normalizeUserRecord)
+            : getDefaultUsers(),
         messages: Array.isArray(parsed.messages) ? parsed.messages : [],
         signals: Array.isArray(parsed.signals) ? parsed.signals : [],
         settings: parsed.settings
@@ -160,6 +235,7 @@ function readLocalDb(): LocalMessengerDb {
 
   if (!memoryDb) {
     memoryDb = {
+      groups: getDefaultGroups(),
       users: getDefaultUsers(),
       messages: [],
       signals: [],
@@ -180,6 +256,89 @@ function writeLocalDb(db: LocalMessengerDb) {
   }
 }
 
+// ==================== GROUP PRIVATIZATION HELPERS ====================
+export function usersShareGroup(
+  a: Pick<MessengerUserRecord, 'group_ids'>,
+  b: Pick<MessengerUserRecord, 'group_ids'>,
+  activeGroupIds: Set<string>
+): boolean {
+  const aGroups = (a.group_ids || []).filter((gid) => activeGroupIds.has(gid));
+  const bSet = new Set((b.group_ids || []).filter((gid) => activeGroupIds.has(gid)));
+  return aGroups.some((gid) => bSet.has(gid));
+}
+
+export function getSharedGroupIds(
+  a: Pick<MessengerUserRecord, 'group_ids'>,
+  b: Pick<MessengerUserRecord, 'group_ids'>,
+  activeGroupIds: Set<string>
+): string[] {
+  const bSet = new Set((b.group_ids || []).filter((gid) => activeGroupIds.has(gid)));
+  return (a.group_ids || []).filter((gid) => activeGroupIds.has(gid) && bSet.has(gid));
+}
+
+// ==================== GROUPS ====================
+export async function listMessengerGroups(): Promise<MessengerGroupRecord[]> {
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      const { data, error } = await supabase
+        .from('messenger_groups')
+        .select('*')
+        .order('created_at', { ascending: true });
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data as MessengerGroupRecord[];
+      }
+    } catch {
+      // fallback
+    }
+  }
+  return readLocalDb().groups;
+}
+
+export async function upsertMessengerGroup(group: MessengerGroupRecord): Promise<MessengerGroupRecord> {
+  const record: MessengerGroupRecord = {
+    ...group,
+    name: group.name.trim(),
+    description: (group.description || '').trim(),
+    updated_at: new Date().toISOString()
+  };
+
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      await supabase.from('messenger_groups').upsert([record], { onConflict: 'id' });
+    } catch (err) {
+      console.error('[Supabase upsert messenger_groups]', err);
+    }
+  }
+
+  const db = readLocalDb();
+  const idx = db.groups.findIndex((g) => g.id === record.id);
+  if (idx >= 0) db.groups[idx] = record;
+  else db.groups.push(record);
+  writeLocalDb(db);
+  return record;
+}
+
+export async function deleteMessengerGroup(groupId: string): Promise<boolean> {
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      await supabase.from('messenger_groups').delete().eq('id', groupId);
+    } catch {
+      // fallback
+    }
+  }
+  const db = readLocalDb();
+  db.groups = db.groups.filter((g) => g.id !== groupId);
+  db.users = db.users.map((u) => ({
+    ...u,
+    group_ids: u.group_ids.filter((gid) => gid !== groupId)
+  }));
+  writeLocalDb(db);
+  return true;
+}
+
 // ==================== USERS ====================
 export async function listMessengerUsers(): Promise<MessengerUserRecord[]> {
   if (isSupabaseConfigured()) {
@@ -190,7 +349,7 @@ export async function listMessengerUsers(): Promise<MessengerUserRecord[]> {
         .select('*')
         .order('created_at', { ascending: true });
       if (!error && Array.isArray(data) && data.length > 0) {
-        return data as MessengerUserRecord[];
+        return (data as Partial<MessengerUserRecord>[]).map(normalizeUserRecord);
       }
     } catch {
       // fallback
@@ -206,17 +365,19 @@ export async function findMessengerUserByLoginId(loginId: string): Promise<Messe
     users.find(
       (u) =>
         u.login_id.toLowerCase() === clean ||
-        (u.mobile_number && u.mobile_number.replace(/\D/g, '') === clean.replace(/\D/g, '') && clean.replace(/\D/g, '').length >= 10)
+        (u.mobile_number &&
+          u.mobile_number.replace(/\D/g, '') === clean.replace(/\D/g, '') &&
+          clean.replace(/\D/g, '').length >= 10)
     ) || null
   );
 }
 
 export async function upsertMessengerUser(user: MessengerUserRecord): Promise<MessengerUserRecord> {
-  const record: MessengerUserRecord = {
+  const record: MessengerUserRecord = normalizeUserRecord({
     ...user,
     login_id: user.login_id.trim().toLowerCase(),
     updated_at: new Date().toISOString()
-  };
+  });
 
   if (isSupabaseConfigured()) {
     try {
@@ -321,7 +482,6 @@ export async function pushMessengerSignal(sig: MessengerSignalRecord): Promise<M
   }
   const db = readLocalDb();
   db.signals.push(sig);
-  // Keep only last 2 minutes of signals in memory
   const cutoff = new Date(Date.now() - 120000).toISOString();
   db.signals = db.signals.filter((s) => s.created_at >= cutoff);
   writeLocalDb(db);
@@ -330,16 +490,18 @@ export async function pushMessengerSignal(sig: MessengerSignalRecord): Promise<M
 
 export async function pollMessengerSignals(
   userId: string,
+  allowedTargets: string[],
   afterIso?: string
 ): Promise<MessengerSignalRecord[]> {
   const cutoff = afterIso || new Date(Date.now() - 35000).toISOString();
+  const targets = Array.from(new Set([userId, ...allowedTargets]));
   if (isSupabaseConfigured()) {
     try {
       const supabase = createAdminSupabaseClient();
       const { data, error } = await supabase
         .from('messenger_signals')
         .select('*')
-        .in('to_user_id', [userId, 'all'])
+        .in('to_user_id', targets)
         .neq('from_user_id', userId)
         .gt('created_at', cutoff)
         .order('created_at', { ascending: true })
@@ -351,10 +513,11 @@ export async function pollMessengerSignals(
       // fallback
     }
   }
+  const targetSet = new Set(targets);
   const db = readLocalDb();
   return db.signals.filter(
     (s) =>
-      (s.to_user_id === userId || s.to_user_id === 'all') &&
+      targetSet.has(s.to_user_id) &&
       s.from_user_id !== userId &&
       s.created_at > cutoff
   );

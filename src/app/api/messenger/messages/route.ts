@@ -3,12 +3,43 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedMessengerUser } from '@/lib/messenger/messengerAuth';
 import {
   addMessengerMessage,
+  listMessengerGroups,
   listMessengerUsers,
   listRoomMessages,
   loadMessengerSettings,
   touchMessengerUserPresence,
-  type MessengerMessageRecord
+  usersShareGroup,
+  type MessengerGroupRecord,
+  type MessengerMessageRecord,
+  type MessengerUserRecord
 } from '@/lib/messenger/messengerStore';
+
+function canAccessRoom(
+  me: MessengerUserRecord,
+  roomId: string,
+  allUsers: MessengerUserRecord[],
+  allGroups: MessengerGroupRecord[]
+): boolean {
+  const activeGroupIds = new Set(allGroups.filter((g) => g.is_active).map((g) => g.id));
+
+  if (roomId.startsWith('grp:')) {
+    const groupId = roomId.slice(4);
+    return activeGroupIds.has(groupId) && (me.group_ids || []).includes(groupId);
+  }
+
+  if (roomId.startsWith('dm:')) {
+    const parts = roomId.slice(3).split(':');
+    if (parts.length !== 2 || !parts.includes(me.id)) return false;
+    const otherId = parts.find((id) => id !== me.id);
+    if (!otherId) return false;
+    const other = allUsers.find((u) => u.id === otherId && u.is_active);
+    if (!other) return false;
+    // Strict Group Privatization: users can only DM peers inside their shared group(s)
+    return usersShareGroup(me, other, activeGroupIds);
+  }
+
+  return false;
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -17,15 +48,21 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const users = await listMessengerUsers();
+    const [users, groups] = await Promise.all([listMessengerUsers(), listMessengerGroups()]);
     const me = users.find((u) => u.id === session.userId && u.is_active);
     if (!me) {
       return NextResponse.json({ error: 'Device revoked' }, { status: 401 });
     }
 
-    const roomId = req.nextUrl.searchParams.get('roomId') || 'group:all';
-    const after = req.nextUrl.searchParams.get('after') || undefined;
+    const roomId = req.nextUrl.searchParams.get('roomId') || '';
+    if (!roomId || !canAccessRoom(me, roomId, users, groups)) {
+      return NextResponse.json(
+        { error: 'Access denied: you are not authorized for this private group or peer.' },
+        { status: 403 }
+      );
+    }
 
+    const after = req.nextUrl.searchParams.get('after') || undefined;
     await touchMessengerUserPresence(me.id);
     const messages = await listRoomMessages(roomId, after);
 
@@ -43,16 +80,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const users = await listMessengerUsers();
+    const [users, groups, settings] = await Promise.all([
+      listMessengerUsers(),
+      listMessengerGroups(),
+      loadMessengerSettings()
+    ]);
     const me = users.find((u) => u.id === session.userId && u.is_active);
     if (!me) {
       return NextResponse.json({ error: 'Device revoked' }, { status: 401 });
     }
 
-    const settings = await loadMessengerSettings();
     const payload = await req.json();
+    const roomId = String(payload.roomId || '').trim();
+    if (!roomId || !canAccessRoom(me, roomId, users, groups)) {
+      return NextResponse.json(
+        { error: 'Access denied: restricted to members of your private group.' },
+        { status: 403 }
+      );
+    }
 
-    const roomId = String(payload.roomId || 'group:all').trim();
     const messageType = (['text', 'image', 'document', 'system'].includes(payload.messageType)
       ? payload.messageType
       : 'text') as MessengerMessageRecord['message_type'];

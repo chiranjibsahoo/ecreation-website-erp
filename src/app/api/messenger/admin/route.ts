@@ -6,12 +6,16 @@ import { hashMessengerPassword } from '@/lib/messenger/messengerAuth';
 import {
   MESSENGER_APK_PATH,
   MESSENGER_MANIFEST_PATH,
+  deleteMessengerGroup,
   deleteMessengerUser,
+  listMessengerGroups,
   listMessengerUsers,
   loadMessengerSettings,
   saveMessengerSettings,
+  upsertMessengerGroup,
   upsertMessengerUser,
   type DeviceType,
+  type MessengerGroupRecord,
   type MessengerUserRecord
 } from '@/lib/messenger/messengerStore';
 
@@ -29,6 +33,7 @@ function sanitizeAdminUser(u: MessengerUserRecord) {
     login_id: u.login_id,
     mobile_number: u.mobile_number,
     device_type: u.device_type,
+    group_ids: u.group_ids || [],
     is_active: u.is_active,
     last_seen_at: u.last_seen_at,
     is_online: u.last_seen_at ? Date.now() - new Date(u.last_seen_at).getTime() < onlineThresholdMs : false,
@@ -43,10 +48,20 @@ export async function GET() {
   }
 
   try {
-    const [users, settings] = await Promise.all([listMessengerUsers(), loadMessengerSettings()]);
+    const [users, groups, settings] = await Promise.all([
+      listMessengerUsers(),
+      listMessengerGroups(),
+      loadMessengerSettings()
+    ]);
     const sanitized = users.map(sanitizeAdminUser);
+    const enrichedGroups = groups.map((g) => ({
+      ...g,
+      member_count: sanitized.filter((u) => u.group_ids.includes(g.id)).length
+    }));
+
     return NextResponse.json({
       users: sanitized,
+      groups: enrichedGroups,
       settings,
       downloads: {
         apkUrl: MESSENGER_APK_PATH,
@@ -55,9 +70,12 @@ export async function GET() {
       },
       stats: {
         totalDevices: sanitized.length,
+        maxDevices: settings.max_devices || 10,
         activeDevices: sanitized.filter((u) => u.is_active).length,
         simDevices: sanitized.filter((u) => u.device_type === 'sim_mobile').length,
         wifiOnlyDevices: sanitized.filter((u) => u.device_type === 'wifi_only').length,
+        desktopDevices: sanitized.filter((u) => u.device_type === 'desktop' || u.device_type === 'laptop').length,
+        totalGroups: enrichedGroups.length,
         onlineNow: sanitized.filter((u) => u.is_online).length
       }
     });
@@ -75,12 +93,14 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
 
-    // Action 1: Save App Settings & OTA Version
+    // Action 1: Save App Settings, Device Capacity Limit & OTA Version
     if (body.action === 'save_settings') {
       const s = body.settings || {};
       const updated = await saveMessengerSettings({
         app_name: String(s.app_name || 'Ecreation SecureComm').trim(),
-        app_version: String(s.app_version || '1.0.0').trim(),
+        app_version: String(s.app_version || '1.1.0').trim(),
+        max_devices: Math.min(200, Math.max(3, Number(s.max_devices || 10))),
+        strict_group_isolation: Boolean(s.strict_group_isolation ?? true),
         e2ee_enabled: Boolean(s.e2ee_enabled ?? true),
         allow_audio_call: Boolean(s.allow_audio_call ?? true),
         allow_video_call: Boolean(s.allow_video_call ?? true),
@@ -93,17 +113,58 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, settings: updated });
     }
 
-    // Action 2: Create or Update Authorized Mobile Device User
+    // Action 2: Create or Update Private Access Group
+    if (body.action === 'upsert_group') {
+      const g = body.group || {};
+      const name = String(g.name || '').trim();
+      const description = String(g.description || '').trim();
+      const isPrivate = Boolean(g.is_private ?? true);
+      const isActive = Boolean(g.is_active ?? true);
+
+      if (!name) {
+        return NextResponse.json({ error: 'Group Name is required.' }, { status: 400 });
+      }
+
+      const existingGroups = await listMessengerGroups();
+      const existing = g.id ? existingGroups.find((item) => item.id === g.id) : null;
+      const now = new Date().toISOString();
+
+      const slugId =
+        existing?.id ||
+        `grp-${name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/(^-|-$)/g, '')
+          .slice(0, 20)}-${crypto.randomUUID().slice(0, 4)}`;
+
+      const record: MessengerGroupRecord = {
+        id: slugId,
+        name,
+        description,
+        is_private: isPrivate,
+        is_active: isActive,
+        created_at: existing?.created_at || now,
+        updated_at: now
+      };
+
+      const saved = await upsertMessengerGroup(record);
+      return NextResponse.json({ success: true, group: saved });
+    }
+
+    // Action 3: Create or Update Authorized Mobile / Desktop / Laptop User
     if (body.action === 'upsert_user') {
       const u = body.user || {};
       const displayName = String(u.display_name || '').trim();
       const loginId = String(u.login_id || '').trim().toLowerCase();
       const mobileNumber = String(u.mobile_number || '').trim();
-      const deviceType: DeviceType = ['sim_mobile', 'wifi_only', 'desktop'].includes(u.device_type)
+      const deviceType: DeviceType = ['sim_mobile', 'wifi_only', 'desktop', 'laptop'].includes(u.device_type)
         ? u.device_type
         : 'sim_mobile';
       const isActive = Boolean(u.is_active ?? true);
       const plainPassword = String(u.password || '').trim();
+      const groupIds: string[] = Array.isArray(u.group_ids)
+        ? Array.from(new Set(u.group_ids.map((x: unknown) => String(x).trim()).filter(Boolean)))
+        : [];
 
       if (!displayName || !loginId) {
         return NextResponse.json(
@@ -112,10 +173,30 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const existingUsers = await listMessengerUsers();
+      if (groupIds.length === 0) {
+        return NextResponse.json(
+          { error: 'Please assign at least one Private Group to this device.' },
+          { status: 400 }
+        );
+      }
+
+      const [existingUsers, settings] = await Promise.all([
+        listMessengerUsers(),
+        loadMessengerSettings()
+      ]);
       const existing = u.id ? existingUsers.find((item) => item.id === u.id) : null;
 
-      // Prevent duplicate login_id across different devices
+      // Enforce scalable device capacity limit (configurable in Settings)
+      const maxDevices = settings.max_devices || 10;
+      if (!existing && existingUsers.length >= maxDevices) {
+        return NextResponse.json(
+          {
+            error: `Device limit reached (${existingUsers.length}/${maxDevices}). Increase "Max Allowed Devices" in Messenger Settings to add more mobiles or desktops/laptops.`
+          },
+          { status: 403 }
+        );
+      }
+
       const conflict = existingUsers.find(
         (item) => item.login_id.toLowerCase() === loginId && item.id !== existing?.id
       );
@@ -128,7 +209,7 @@ export async function POST(req: NextRequest) {
 
       if (!existing && !plainPassword) {
         return NextResponse.json(
-          { error: 'A password is required when creating a new mobile device account.' },
+          { error: 'A password is required when creating a new device account.' },
           { status: 400 }
         );
       }
@@ -141,6 +222,7 @@ export async function POST(req: NextRequest) {
         password_hash: plainPassword ? hashMessengerPassword(plainPassword) : existing!.password_hash,
         mobile_number: mobileNumber,
         device_type: deviceType,
+        group_ids: groupIds,
         is_active: isActive,
         last_seen_at: existing?.last_seen_at || null,
         created_at: existing?.created_at || now,
@@ -165,13 +247,21 @@ export async function DELETE(req: NextRequest) {
 
   try {
     const userId = req.nextUrl.searchParams.get('userId');
-    if (!userId) {
-      return NextResponse.json({ error: 'Missing userId' }, { status: 400 });
+    const groupId = req.nextUrl.searchParams.get('groupId');
+
+    if (groupId) {
+      await deleteMessengerGroup(groupId);
+      return NextResponse.json({ success: true });
     }
-    await deleteMessengerUser(userId);
-    return NextResponse.json({ success: true });
+
+    if (userId) {
+      await deleteMessengerUser(userId);
+      return NextResponse.json({ success: true });
+    }
+
+    return NextResponse.json({ error: 'Missing userId or groupId' }, { status: 400 });
   } catch (err) {
     console.error('[DELETE /api/messenger/admin]', err);
-    return NextResponse.json({ error: 'Failed to delete device.' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to delete record.' }, { status: 500 });
   }
 }

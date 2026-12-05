@@ -7,6 +7,8 @@ import {
   Download,
   ExternalLink,
   Globe,
+  Laptop,
+  Plus,
   RefreshCw,
   Save,
   ShieldCheck,
@@ -17,6 +19,8 @@ import { MessengerSubNav } from '@/components/admin/MessengerSubNav';
 interface MessengerSettings {
   app_name: string;
   app_version: string;
+  max_devices: number;
+  strict_group_isolation: boolean;
   e2ee_enabled: boolean;
   allow_audio_call: boolean;
   allow_video_call: boolean;
@@ -30,7 +34,9 @@ interface MessengerSettings {
 export default function AdminMessengerSettingsPage() {
   const [settings, setSettings] = useState<MessengerSettings>({
     app_name: 'Ecreation SecureComm',
-    app_version: '1.0.0',
+    app_version: '1.1.0',
+    max_devices: 10,
+    strict_group_isolation: true,
     e2ee_enabled: true,
     allow_audio_call: true,
     allow_video_call: true,
@@ -53,7 +59,7 @@ export default function AdminMessengerSettingsPage() {
       const res = await fetch('/api/messenger/admin', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        if (data.settings) setSettings(data.settings);
+        if (data.settings) setSettings((prev) => ({ ...prev, ...data.settings }));
         if (data.downloads) setDownloads(data.downloads);
       }
     })();
@@ -78,7 +84,7 @@ export default function AdminMessengerSettingsPage() {
       });
       if (res.ok) {
         setSavedNotice(
-          `Saved! All connected mobile APKs & PWAs will automatically detect version v${settings.app_version} and prompt instant OTA refresh.`
+          `Saved! Max Devices: ${settings.max_devices}. All connected Mobile APKs, PWAs & Desktops will auto-sync to v${settings.app_version}.`
         );
       }
     } finally {
@@ -96,15 +102,13 @@ export default function AdminMessengerSettingsPage() {
           onSubmit={handleSave}
           className="space-y-5 rounded-2xl border border-stone-200 bg-white p-6 shadow-xs lg:col-span-2"
         >
-          <div className="flex items-center justify-between border-b border-stone-100 pb-3">
-            <div>
-              <h2 className="text-sm font-black text-stone-950">
-                App Version, OTA Auto-Update &amp; Security Controls
-              </h2>
-              <p className="text-xs text-stone-500">
-                Changes saved here apply immediately to all installed APK and PWA mobile apps.
-              </p>
-            </div>
+          <div className="border-b border-stone-100 pb-3">
+            <h2 className="text-sm font-black text-stone-950">
+              Device Add-on Capacity, Group Isolation &amp; OTA Controls
+            </h2>
+            <p className="text-xs text-stone-500">
+              Scale beyond 3 mobiles anytime, enable Desktop/Laptop logins, and push instant OTA updates.
+            </p>
           </div>
 
           {savedNotice && (
@@ -148,9 +152,50 @@ export default function AdminMessengerSettingsPage() {
             </div>
           </div>
 
+          {/* Expandable Device Capacity Add-on */}
+          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <label className="block text-xs font-black text-amber-950">
+                  Max Allowed Devices (Mobiles + Desktops + Laptops)
+                </label>
+                <p className="text-[11px] text-amber-900/80">
+                  Start with 3 mobiles and add more slots anytime without reinstalling the app.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={3}
+                  max={200}
+                  value={settings.max_devices}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      max_devices: Math.min(200, Math.max(3, Number(e.target.value) || 3))
+                    })
+                  }
+                  className="w-20 rounded-xl border border-amber-300 bg-white px-3 py-2 text-center font-mono text-xs font-black text-stone-950"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSettings({
+                      ...settings,
+                      max_devices: Math.min(200, (settings.max_devices || 10) + 5)
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-stone-950 hover:bg-amber-400"
+                >
+                  <Plus className="h-3.5 w-3.5" /> +5 Add-on
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div>
             <label className="mb-1 block text-xs font-bold text-stone-700">
-              Release Notes (Shown in Mobile Update Banner)
+              Release Notes (Shown in Mobile &amp; Desktop Update Banner)
             </label>
             <textarea
               rows={2}
@@ -162,12 +207,13 @@ export default function AdminMessengerSettingsPage() {
 
           <div className="grid gap-3 sm:grid-cols-2">
             {[
+              { key: 'strict_group_isolation', label: 'Strict Group-Wise Privatization' },
               { key: 'e2ee_enabled', label: 'End-to-End Encryption (AES-256-GCM)' },
               { key: 'allow_audio_call', label: 'Encrypted Audio Calls' },
               { key: 'allow_video_call', label: 'Front & Back Camera Video Calls' },
-              { key: 'allow_screen_share', label: 'Live Screen Sharing' },
+              { key: 'allow_screen_share', label: 'Live Screen Sharing (Mobile & PC)' },
               { key: 'allow_file_share', label: 'Image & Document Sharing' },
-              { key: 'allow_group_merge', label: '3-Way Group Call Merge' }
+              { key: 'allow_group_merge', label: 'Multi-Way Group Call Merge' }
             ].map((item) => (
               <label
                 key={item.key}
@@ -210,7 +256,7 @@ export default function AdminMessengerSettingsPage() {
           </button>
         </form>
 
-        {/* APK & PWA Distribution Column */}
+        {/* APK, PWA & Desktop Distribution Column */}
         <div className="space-y-4">
           <div className="rounded-2xl border border-emerald-200 bg-[#075E54] p-5 text-white shadow-md">
             <div className="flex items-center gap-2.5">
@@ -218,8 +264,7 @@ export default function AdminMessengerSettingsPage() {
               <h3 className="text-sm font-black">Download Android APK</h3>
             </div>
             <p className="mt-2 text-xs text-emerald-100/85">
-              Install directly on your 2–3 Android mobiles (both SIM and Wi-Fi-only phones). Supports
-              automatic OTA updates without re-downloading the APK.
+              Install on Android mobiles (SIM &amp; Wi-Fi-only). Automatically receives OTA updates.
             </p>
             <a
               href={downloads.apkUrl}
@@ -231,45 +276,50 @@ export default function AdminMessengerSettingsPage() {
             </a>
           </div>
 
+          <div className="rounded-2xl border border-violet-200 bg-violet-50/70 p-5 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <Laptop className="h-5 w-5 text-violet-700" />
+              <h3 className="text-sm font-black text-violet-950">Desktop &amp; Laptop App (Windows / Mac)</h3>
+            </div>
+            <p className="mt-2 text-xs text-violet-900/80">
+              Open <code>/messenger</code> in Chrome or Edge on any authorized Desktop/Laptop and click{' '}
+              <strong>Install App</strong> in the address bar for a dedicated standalone desktop window.
+            </p>
+            <Link
+              href={downloads.appUrl}
+              target="_blank"
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-violet-700 py-2.5 text-xs font-bold text-white hover:bg-violet-800"
+            >
+              <ExternalLink className="h-4 w-4" />
+              Open Desktop / Laptop Messenger
+            </Link>
+          </div>
+
           <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
             <div className="flex items-center gap-2.5">
               <Globe className="h-5 w-5 text-amber-600" />
-              <h3 className="text-sm font-black text-stone-950">Install PWA App</h3>
+              <h3 className="text-sm font-black text-stone-950">PWA Manifest</h3>
             </div>
-            <p className="mt-2 text-xs text-stone-500">
-              For iPhone, Android Chrome, or Desktop: open the link below and select &ldquo;Install App&rdquo;
-              or &ldquo;Add to Home Screen&rdquo;.
-            </p>
-            <div className="mt-4 space-y-2">
-              <Link
-                href={downloads.appUrl}
-                target="_blank"
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-stone-950 py-2.5 text-xs font-bold text-amber-400 hover:bg-stone-800"
-              >
-                <ExternalLink className="h-4 w-4" />
-                Open /messenger PWA
-              </Link>
-              <a
-                href={downloads.manifestUrl}
-                download="messenger-manifest.webmanifest"
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50 py-2 text-xs font-bold text-stone-700 hover:bg-stone-100"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download PWA Manifest File
-              </a>
-            </div>
+            <a
+              href={downloads.manifestUrl}
+              download="messenger-manifest.webmanifest"
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-50 py-2 text-xs font-bold text-stone-700 hover:bg-stone-100"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download PWA Manifest File
+            </a>
           </div>
 
           <div className="rounded-2xl border border-stone-200 bg-stone-50 p-4 text-[11px] text-stone-600">
             <div className="mb-1 flex items-center gap-1.5 font-bold text-stone-800">
               <ShieldCheck className="h-4 w-4 text-emerald-600" />
-              Zero-Leak Security Architecture
+              Group Privatization Security
             </div>
             <p>
+              • Server-enforced Group-Wise isolation<br />
               • PBKDF2-SHA256 salted password hashes<br />
-              • HMAC-SHA256 signed HttpOnly cookies<br />
               • AES-256-GCM end-to-end encrypted payloads<br />
-              • No public signup • Blocked from search engines
+              • No public signup • Hidden from search engines
             </p>
           </div>
         </div>

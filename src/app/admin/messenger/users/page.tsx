@@ -1,10 +1,14 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
   CheckCircle2,
   Edit3,
   KeyRound,
+  Laptop,
+  Lock,
+  Monitor,
   Plus,
   ShieldAlert,
   Smartphone,
@@ -13,12 +17,20 @@ import {
 } from 'lucide-react';
 import { MessengerSubNav } from '@/components/admin/MessengerSubNav';
 
+interface GroupOption {
+  id: string;
+  name: string;
+  is_private: boolean;
+  is_active: boolean;
+}
+
 interface DeviceUser {
   id: string;
   display_name: string;
   login_id: string;
   mobile_number: string;
-  device_type: 'sim_mobile' | 'wifi_only' | 'desktop';
+  device_type: 'sim_mobile' | 'wifi_only' | 'desktop' | 'laptop';
+  group_ids: string[];
   is_active: boolean;
   is_online: boolean;
   last_seen_at: string | null;
@@ -30,13 +42,16 @@ const EMPTY_FORM = {
   login_id: '',
   password: '',
   mobile_number: '',
-  device_type: 'sim_mobile' as 'sim_mobile' | 'wifi_only' | 'desktop',
+  device_type: 'sim_mobile' as 'sim_mobile' | 'wifi_only' | 'desktop' | 'laptop',
+  group_ids: ['grp-core'] as string[],
   is_active: true
 };
 
 export default function AdminMessengerUsersPage() {
   const [users, setUsers] = useState<DeviceUser[]>([]);
-  const [version, setVersion] = useState('1.0.0');
+  const [groups, setGroups] = useState<GroupOption[]>([]);
+  const [maxDevices, setMaxDevices] = useState(10);
+  const [version, setVersion] = useState('1.1.0');
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -49,7 +64,13 @@ export default function AdminMessengerUsersPage() {
       if (res.ok) {
         const data = await res.json();
         setUsers(data.users || []);
-        setVersion(data.settings?.app_version || '1.0.0');
+        const loadedGroups = (data.groups || []) as GroupOption[];
+        setGroups(loadedGroups);
+        setMaxDevices(data.settings?.max_devices || 10);
+        setVersion(data.settings?.app_version || '1.1.0');
+        if (loadedGroups.length > 0 && form.group_ids.length === 0) {
+          setForm((prev) => ({ ...prev, group_ids: [loadedGroups[0].id] }));
+        }
       }
     } finally {
       setLoading(false);
@@ -58,7 +79,16 @@ export default function AdminMessengerUsersPage() {
 
   useEffect(() => {
     loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const toggleGroup = (gid: string) => {
+    setForm((prev) => {
+      const has = prev.group_ids.includes(gid);
+      const next = has ? prev.group_ids.filter((id) => id !== gid) : [...prev.group_ids, gid];
+      return { ...prev, group_ids: next };
+    });
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -78,9 +108,12 @@ export default function AdminMessengerUsersPage() {
           type: 'ok',
           text: form.id
             ? `Updated "${form.display_name}" successfully.`
-            : `Added new authorized device "${form.display_name}".`
+            : `Authorized new device "${form.display_name}".`
         });
-        setForm(EMPTY_FORM);
+        setForm({
+          ...EMPTY_FORM,
+          group_ids: groups.length > 0 ? [groups[0].id] : ['grp-core']
+        });
         await loadData();
       }
     } catch {
@@ -98,13 +131,14 @@ export default function AdminMessengerUsersPage() {
       password: '',
       mobile_number: u.mobile_number,
       device_type: u.device_type,
+      group_ids: u.group_ids && u.group_ids.length > 0 ? u.group_ids : groups[0] ? [groups[0].id] : [],
       is_active: u.is_active
     });
     setStatusMsg(null);
   };
 
   const handleDelete = async (u: DeviceUser) => {
-    if (!confirm(`Remove "${u.display_name}" from authorized messenger devices?`)) return;
+    if (!confirm(`Remove "${u.display_name}" from authorized devices?`)) return;
     const res = await fetch(`/api/messenger/admin?userId=${encodeURIComponent(u.id)}`, {
       method: 'DELETE'
     });
@@ -114,22 +148,58 @@ export default function AdminMessengerUsersPage() {
     }
   };
 
+  const groupNameMap = new Map(groups.map((g) => [g.id, g.name]));
+
+  const renderDeviceIcon = (type: DeviceUser['device_type']) => {
+    if (type === 'wifi_only') return <Wifi className="h-5 w-5" />;
+    if (type === 'desktop') return <Monitor className="h-5 w-5" />;
+    if (type === 'laptop') return <Laptop className="h-5 w-5" />;
+    return <Smartphone className="h-5 w-5" />;
+  };
+
+  const deviceBadgeStyle = (type: DeviceUser['device_type']) => {
+    if (type === 'wifi_only') return { label: 'Wi-Fi / No SIM', cls: 'bg-sky-100 text-sky-700' };
+    if (type === 'desktop') return { label: 'Desktop PC', cls: 'bg-violet-100 text-violet-700' };
+    if (type === 'laptop') return { label: 'Laptop', cls: 'bg-indigo-100 text-indigo-700' };
+    return { label: 'SIM Mobile', cls: 'bg-emerald-100 text-emerald-700' };
+  };
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
       <MessengerSubNav version={version} />
 
+      {/* Device Capacity Bar */}
+      <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-xs font-black text-stone-900">
+            Authorized Device Capacity: {users.length} / {maxDevices} Devices Used
+          </p>
+          <p className="text-[11px] text-stone-500">
+            Supports SIM Mobiles, Wi-Fi-Only Mobiles, Desktop PCs &amp; Laptops. Need more than {maxDevices}?
+          </p>
+        </div>
+        <Link
+          href="/admin/messenger/settings"
+          className="inline-flex shrink-0 items-center justify-center rounded-xl bg-amber-100 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-200"
+        >
+          + Expand Device Add-on Limit
+        </Link>
+      </div>
+
       <div className="grid gap-6 lg:grid-cols-5">
-        {/* Add / Edit Authorized Mobile Form */}
+        {/* Add / Edit Authorized Device Form */}
         <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs lg:col-span-2">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-black text-stone-950">
               {form.id ? <Edit3 className="h-4 w-4 text-emerald-600" /> : <Plus className="h-4 w-4 text-emerald-600" />}
-              {form.id ? 'Edit Authorized Mobile' : 'Add Authorized Mobile'}
+              {form.id ? 'Edit Authorized Device' : 'Add Mobile / Desktop / Laptop'}
             </h2>
             {form.id && (
               <button
                 type="button"
-                onClick={() => setForm(EMPTY_FORM)}
+                onClick={() =>
+                  setForm({ ...EMPTY_FORM, group_ids: groups[0] ? [groups[0].id] : ['grp-core'] })
+                }
                 className="text-xs font-semibold text-stone-500 hover:text-stone-900"
               >
                 Cancel Edit
@@ -156,13 +226,13 @@ export default function AdminMessengerUsersPage() {
 
           <form onSubmit={handleSubmit} className="space-y-3.5">
             <div>
-              <label className="mb-1 block text-xs font-bold text-stone-700">Device / Person Name</label>
+              <label className="mb-1 block text-xs font-bold text-stone-700">Device / User Display Name</label>
               <input
                 type="text"
                 required
                 value={form.display_name}
                 onChange={(e) => setForm({ ...form, display_name: e.target.value })}
-                placeholder="e.g. Mobile 1 (Office SIM)"
+                placeholder="e.g. Office Desktop, Manager Laptop, Mobile 4"
                 className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs text-stone-900 outline-none focus:border-emerald-600 focus:bg-white"
               />
             </div>
@@ -174,26 +244,33 @@ export default function AdminMessengerUsersPage() {
                 onChange={(e) =>
                   setForm({
                     ...form,
-                    device_type: e.target.value as 'sim_mobile' | 'wifi_only' | 'desktop'
+                    device_type: e.target.value as 'sim_mobile' | 'wifi_only' | 'desktop' | 'laptop'
                   })
                 }
                 className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs text-stone-900 outline-none focus:border-emerald-600 focus:bg-white"
               >
                 <option value="sim_mobile">SIM Mobile Phone</option>
                 <option value="wifi_only">Wi-Fi Only / No SIM Mobile</option>
-                <option value="desktop">Desktop / Tablet</option>
+                <option value="desktop">Desktop Computer (Web / PWA)</option>
+                <option value="laptop">Laptop Computer (Web / PWA)</option>
               </select>
             </div>
 
             <div>
               <label className="mb-1 block text-xs font-bold text-stone-700">
-                Mobile Number {form.device_type === 'wifi_only' ? '(Optional — No SIM)' : '(SIM Number)'}
+                {form.device_type === 'sim_mobile'
+                  ? 'Mobile Number (SIM)'
+                  : 'Mobile Number / Device Tag (Optional)'}
               </label>
               <input
                 type="text"
                 value={form.mobile_number}
                 onChange={(e) => setForm({ ...form, mobile_number: e.target.value })}
-                placeholder={form.device_type === 'wifi_only' ? 'Leave blank for No-SIM phone' : '+91 98XXXXXXXX'}
+                placeholder={
+                  form.device_type === 'sim_mobile'
+                    ? '+91 98XXXXXXXX'
+                    : 'Optional — leave blank for Wi-Fi / Desktop / Laptop'
+                }
                 className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs text-stone-900 outline-none focus:border-emerald-600 focus:bg-white"
               />
             </div>
@@ -205,7 +282,7 @@ export default function AdminMessengerUsersPage() {
                 required
                 value={form.login_id}
                 onChange={(e) => setForm({ ...form, login_id: e.target.value })}
-                placeholder="e.g. phone1, phone3, office_tab"
+                placeholder="e.g. phone4, desktop1, laptop_boss"
                 className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs text-stone-900 outline-none focus:border-emerald-600 focus:bg-white"
               />
             </div>
@@ -222,6 +299,46 @@ export default function AdminMessengerUsersPage() {
                 placeholder={form.id ? 'Enter new password to reset' : 'Create strong device password'}
                 className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-xs text-stone-900 outline-none focus:border-emerald-600 focus:bg-white"
               />
+            </div>
+
+            {/* Group-Wise Access Assignment */}
+            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <label className="flex items-center gap-1.5 text-xs font-bold text-emerald-950">
+                  <Lock className="h-3.5 w-3.5 text-emerald-700" />
+                  Allowed Private Group(s)
+                </label>
+                <Link
+                  href="/admin/messenger/groups"
+                  className="text-[11px] font-bold text-emerald-700 hover:underline"
+                >
+                  + New Group
+                </Link>
+              </div>
+              <p className="mb-2 text-[10px] text-emerald-900/75">
+                This device can ONLY connect with other devices inside the checked group(s).
+              </p>
+              <div className="space-y-1.5">
+                {groups.map((g) => (
+                  <label
+                    key={g.id}
+                    className="flex cursor-pointer items-center gap-2 rounded-lg bg-white px-2.5 py-2 text-xs font-semibold text-stone-800 shadow-2xs"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={form.group_ids.includes(g.id)}
+                      onChange={() => toggleGroup(g.id)}
+                      className="h-4 w-4 rounded accent-emerald-600"
+                    />
+                    <span className="flex-1 truncate">{g.name}</span>
+                    {g.is_private && (
+                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800">
+                        Private
+                      </span>
+                    )}
+                  </label>
+                ))}
+              </div>
             </div>
 
             <label className="flex items-center gap-2 pt-1 text-xs font-semibold text-stone-700">
@@ -249,10 +366,10 @@ export default function AdminMessengerUsersPage() {
         <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs lg:col-span-3">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-sm font-black text-stone-950">
-              Configured Mobile Devices ({users.length})
+              Configured Mobiles &amp; Desktops ({users.length})
             </h2>
             <span className="text-[11px] font-medium text-stone-500">
-              Passwords are salted PBKDF2-SHA256 hashed
+              Strict Group-Wise Privatization
             </span>
           </div>
 
@@ -260,62 +377,68 @@ export default function AdminMessengerUsersPage() {
             <p className="py-10 text-center text-xs text-stone-400">Loading devices...</p>
           ) : (
             <div className="space-y-3">
-              {users.map((u) => (
-                <div
-                  key={u.id}
-                  className="flex flex-col gap-3 rounded-xl border border-stone-200 bg-stone-50/70 p-4 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="flex items-start gap-3">
-                    <div
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                        u.device_type === 'wifi_only'
-                          ? 'bg-sky-100 text-sky-700'
-                          : 'bg-emerald-100 text-emerald-700'
-                      }`}
-                    >
-                      {u.device_type === 'wifi_only' ? (
-                        <Wifi className="h-5 w-5" />
-                      ) : (
-                        <Smartphone className="h-5 w-5" />
-                      )}
-                    </div>
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-sm font-bold text-stone-950">{u.display_name}</p>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            u.is_active
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-rose-100 text-rose-700'
-                          }`}
-                        >
-                          {u.is_active ? (u.is_online ? 'Online' : 'Active') : 'Revoked'}
-                        </span>
+              {users.map((u) => {
+                const badge = deviceBadgeStyle(u.device_type);
+                return (
+                  <div
+                    key={u.id}
+                    className="flex flex-col gap-3 rounded-xl border border-stone-200 bg-stone-50/70 p-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${badge.cls}`}>
+                        {renderDeviceIcon(u.device_type)}
                       </div>
-                      <p className="mt-0.5 text-xs text-stone-600">
-                        Login ID: <code className="rounded bg-white px-1.5 py-0.5 font-mono text-stone-900">{u.login_id}</code>
-                        {' • '}
-                        {u.mobile_number ? `SIM: ${u.mobile_number}` : 'Wi-Fi Only (No SIM)'}
-                      </p>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-bold text-stone-950">{u.display_name}</p>
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              u.is_active
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-rose-100 text-rose-700'
+                            }`}
+                          >
+                            {u.is_active ? (u.is_online ? 'Online' : 'Active') : 'Revoked'}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-stone-600">
+                          Login ID: <code className="rounded bg-white px-1.5 py-0.5 font-mono text-stone-900">{u.login_id}</code>
+                          {u.mobile_number ? ` • ${u.mobile_number}` : ''}
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {(u.group_ids || []).map((gid) => (
+                            <span
+                              key={gid}
+                              className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"
+                            >
+                              <Lock className="h-2.5 w-2.5" />
+                              {groupNameMap.get(gid) || gid}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        onClick={() => handleEdit(u)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-emerald-50 hover:text-emerald-800"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" /> Edit
+                      </button>
+                      <button
+                        onClick={() => handleDelete(u)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Remove
+                      </button>
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => handleEdit(u)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-emerald-50 hover:text-emerald-800"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" /> Edit
-                    </button>
-                    <button
-                      onClick={() => handleDelete(u)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

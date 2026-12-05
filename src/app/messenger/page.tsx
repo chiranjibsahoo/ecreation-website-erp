@@ -10,10 +10,12 @@ import {
   Download,
   FileText,
   Image as ImageIcon,
+  Laptop,
   Lock,
   LogOut,
   Mic,
   MicOff,
+  Monitor,
   MonitorUp,
   Phone,
   PhoneCall,
@@ -39,10 +41,19 @@ interface PeerDevice {
   display_name: string;
   login_id: string;
   mobile_number: string;
-  device_type: 'sim_mobile' | 'wifi_only' | 'desktop';
+  device_type: 'sim_mobile' | 'wifi_only' | 'desktop' | 'laptop';
+  group_ids?: string[];
   is_active: boolean;
   last_seen_at: string | null;
   is_online: boolean;
+}
+
+interface PrivateGroup {
+  id: string;
+  name: string;
+  description: string;
+  is_private: boolean;
+  member_count: number;
 }
 
 interface MessengerSettings {
@@ -173,6 +184,7 @@ export default function SecureMessengerPage() {
   // Auth & Boot
   const [booting, setBooting] = useState(true);
   const [me, setMe] = useState<PeerDevice | null>(null);
+  const [groups, setGroups] = useState<PrivateGroup[]>([]);
   const [peers, setPeers] = useState<PeerDevice[]>([]);
   const [settings, setSettings] = useState<MessengerSettings>({
     app_name: 'Ecreation SecureComm',
@@ -201,7 +213,7 @@ export default function SecureMessengerPage() {
   const [notifPermission, setNotifPermission] = useState<string>('default');
 
   // Chat UI
-  const [selectedRoomId, setSelectedRoomId] = useState<string>('group:all');
+  const [selectedRoomId, setSelectedRoomId] = useState<string>('');
   const [mobileShowChat, setMobileShowChat] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -422,8 +434,15 @@ export default function SecureMessengerPage() {
         }
         if (data.authenticated && data.user) {
           setMe(data.user);
+          const loadedGroups = (data.groups || []) as PrivateGroup[];
+          setGroups(loadedGroups);
           setPeers(data.peers || []);
           setE2eeKey(data.e2eeKey || '');
+          if (loadedGroups.length > 0) {
+            setSelectedRoomId((prev) => prev || `grp:${loadedGroups[0].id}`);
+          } else if (Array.isArray(data.peers) && data.peers.length > 0) {
+            setSelectedRoomId((prev) => prev || makeDirectRoomId(data.user.id, data.peers[0].id));
+          }
         }
       } catch {
         // offline boot
@@ -471,7 +490,7 @@ export default function SecureMessengerPage() {
 
   // Load & Poll messages for selectedRoomId
   const loadMessages = useCallback(async () => {
-    if (!me) return;
+    if (!me || !selectedRoomId) return;
     const queuedForRoom = readOutbox().filter((m) => m.room_id === selectedRoomId);
 
     if (!navigator.onLine) {
@@ -548,7 +567,19 @@ export default function SecureMessengerPage() {
     (notifyPeers = false) => {
       stopRingtone();
       if (notifyPeers && activeCall) {
-        sendSignal('all', 'end', activeCall.callId, activeCall.roomId, activeCall.mode);
+        if (activeCall.roomId.startsWith('grp:')) {
+          sendSignal(activeCall.roomId, 'end', activeCall.callId, activeCall.roomId, activeCall.mode);
+        } else {
+          pcsRef.current.forEach((_pc, peerId) => {
+            sendSignal(peerId, 'end', activeCall.callId, activeCall.roomId, activeCall.mode);
+          });
+          if (pcsRef.current.size === 0 && me && activeCall.roomId.startsWith('dm:')) {
+            const peerId = activeCall.roomId.slice(3).split(':').find((id) => id !== me.id);
+            if (peerId) {
+              sendSignal(peerId, 'end', activeCall.callId, activeCall.roomId, activeCall.mode);
+            }
+          }
+        }
       }
       pcsRef.current.forEach((pc) => {
         try {
@@ -649,16 +680,21 @@ export default function SecureMessengerPage() {
     try {
       await ensureLocalMedia(mode !== 'audio', facingMode);
       const callId = `call-${Date.now()}`;
-      const targetId =
-        selectedRoomId === 'group:all'
-          ? 'all'
-          : selectedRoomId.replace('dm:', '').split(':').find((id) => id !== me.id) || 'all';
+      const targetId = selectedRoomId.startsWith('grp:')
+        ? selectedRoomId
+        : selectedRoomId.replace('dm:', '').split(':').find((id) => id !== me.id) || '';
+
+      if (!targetId) {
+        showToast('Please select a private group or device first.');
+        cleanupCall(false);
+        return;
+      }
 
       setActiveCall({
         callId,
         roomId: selectedRoomId,
         mode,
-        status: targetId === 'all' ? 'Ringing all authorized devices...' : 'Ringing device...',
+        status: targetId.startsWith('grp:') ? 'Ringing private group members...' : 'Ringing device...',
         participants: [me.display_name]
       });
 
@@ -823,6 +859,9 @@ export default function SecureMessengerPage() {
         if (Array.isArray(data.peers)) {
           setPeers(data.peers);
         }
+        if (Array.isArray(data.groups)) {
+          setGroups(data.groups);
+        }
         const signals = (data.signals || []) as SignalRecord[];
         for (const sig of signals) {
           if (processedSignalsRef.current.has(sig.id)) continue;
@@ -963,10 +1002,17 @@ export default function SecureMessengerPage() {
         return;
       }
       setMe(data.user);
+      const loadedGroups = (data.groups || []) as PrivateGroup[];
+      setGroups(loadedGroups);
       setPeers(data.peers || []);
       setSettings((prev) => ({ ...prev, ...(data.settings || {}) }));
       setE2eeKey(data.e2eeKey || '');
-      loadedVersionRef.current = data.settings?.app_version || '1.0.0';
+      loadedVersionRef.current = data.settings?.app_version || '1.1.0';
+      if (loadedGroups.length > 0) {
+        setSelectedRoomId(`grp:${loadedGroups[0].id}`);
+      } else if (Array.isArray(data.peers) && data.peers.length > 0) {
+        setSelectedRoomId(makeDirectRoomId(data.user.id, data.peers[0].id));
+      }
       setPassword('');
     } catch {
       setLoginError('Network error. Please check your connection.');
@@ -1128,14 +1174,20 @@ export default function SecureMessengerPage() {
     );
   }, [peers, searchQuery]);
 
+  const activeChatGroup = useMemo(() => {
+    if (!selectedRoomId.startsWith('grp:')) return null;
+    const gid = selectedRoomId.slice(4);
+    return groups.find((g) => g.id === gid) || null;
+  }, [selectedRoomId, groups]);
+
   const activeChatTitle = useMemo(() => {
-    if (selectedRoomId === 'group:all') return 'All Authorized Devices (Group)';
+    if (activeChatGroup) return activeChatGroup.name;
     const peer = peers.find((p) => me && makeDirectRoomId(me.id, p.id) === selectedRoomId);
     return peer ? peer.display_name : 'Private Chat';
-  }, [selectedRoomId, peers, me]);
+  }, [activeChatGroup, selectedRoomId, peers, me]);
 
   const activeChatPeer = useMemo(() => {
-    if (selectedRoomId === 'group:all' || !me) return null;
+    if (selectedRoomId.startsWith('grp:') || !me) return null;
     return peers.find((p) => makeDirectRoomId(me.id, p.id) === selectedRoomId) || null;
   }, [selectedRoomId, peers, me]);
 
@@ -1169,14 +1221,14 @@ export default function SecureMessengerPage() {
             </div>
             <h1 className="mt-4 text-2xl font-bold tracking-tight">{settings.app_name}</h1>
             <p className="mt-1 text-sm text-emerald-100/90">
-              Private Multi-Mobile Encrypted Messaging &amp; Calling
+              Private Encrypted Messaging &amp; Calling — Mobiles, Desktops &amp; Laptops
             </p>
           </div>
 
           <form onSubmit={handleLogin} className="space-y-4 p-7">
             <div className="flex items-center gap-2 rounded-xl border border-emerald-100 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
               <Lock className="h-4 w-4 shrink-0 text-emerald-600" />
-              <span>Authorized devices only (SIM &amp; Wi-Fi No-SIM). AES-256-GCM E2EE.</span>
+              <span>Authorized SIM, Wi-Fi &amp; Desktop/Laptop devices only. Strict Group Isolation.</span>
             </div>
 
             {loginError && (
@@ -1194,7 +1246,7 @@ export default function SecureMessengerPage() {
                 required
                 value={loginId}
                 onChange={(e) => setLoginId(e.target.value)}
-                placeholder="e.g. phone1, phone2, phone3 or +91..."
+                placeholder="e.g. phone1, phone3, desktop1 or +91..."
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-[#00A884] focus:bg-white focus:ring-2 focus:ring-[#00A884]/20"
               />
             </div>
@@ -1343,36 +1395,67 @@ export default function SecureMessengerPage() {
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-            {/* Group Room */}
-            <button
-              onClick={() => {
-                setSelectedRoomId('group:all');
-                setMobileShowChat(true);
-              }}
-              className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50 ${
-                selectedRoomId === 'group:all' ? 'bg-emerald-50/80' : ''
-              }`}
-            >
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow-sm">
-                <Users className="h-5 w-5" />
+            {/* User's Authorized Private Groups */}
+            {groups.length > 0 && (
+              <div className="bg-slate-50/80 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Your Private Groups ({groups.length})
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between">
-                  <p className="truncate text-sm font-bold text-slate-900">All Devices Group</p>
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                    {peers.length + 1} Devices
-                  </span>
-                </div>
-                <p className="truncate text-xs text-slate-500">
-                  Encrypted group chat &amp; 3-way merge call room
-                </p>
-              </div>
-            </button>
+            )}
+            {groups.map((grp) => {
+              const roomId = `grp:${grp.id}`;
+              const isSelected = selectedRoomId === roomId;
+              return (
+                <button
+                  key={grp.id}
+                  onClick={() => {
+                    setSelectedRoomId(roomId);
+                    setMobileShowChat(true);
+                  }}
+                  className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50 ${
+                    isSelected ? 'bg-emerald-50/80' : ''
+                  }`}
+                >
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow-sm">
+                    <Users className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="flex items-center gap-1 truncate text-sm font-bold text-slate-900">
+                        {grp.is_private && <Lock className="h-3 w-3 shrink-0 text-emerald-700" />}
+                        <span className="truncate">{grp.name}</span>
+                      </p>
+                      <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                        {grp.member_count} Members
+                      </span>
+                    </div>
+                    <p className="truncate text-xs text-slate-500">
+                      {grp.description || 'Private encrypted group & merge call room'}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
 
-            {/* Authorized Peer Mobiles */}
+            {/* Authorized Peers Sharing Your Group(s) */}
+            <div className="bg-slate-50/80 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              Group Members ({filteredPeers.length})
+            </div>
+            {filteredPeers.length === 0 && (
+              <p className="px-4 py-6 text-center text-xs text-slate-400">
+                No other devices assigned to your private group(s) yet.
+              </p>
+            )}
             {filteredPeers.map((peer) => {
               const roomId = makeDirectRoomId(me.id, peer.id);
               const isSelected = selectedRoomId === roomId;
+              const deviceBadge =
+                peer.device_type === 'wifi_only'
+                  ? { label: 'Wi-Fi / No SIM', cls: 'bg-sky-100 text-sky-700' }
+                  : peer.device_type === 'desktop'
+                  ? { label: 'Desktop', cls: 'bg-violet-100 text-violet-700' }
+                  : peer.device_type === 'laptop'
+                  ? { label: 'Laptop', cls: 'bg-indigo-100 text-indigo-700' }
+                  : { label: 'SIM Mobile', cls: 'bg-emerald-100 text-emerald-700' };
               return (
                 <button
                   key={peer.id}
@@ -1385,7 +1468,13 @@ export default function SecureMessengerPage() {
                   }`}
                 >
                   <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-800 text-sm font-bold text-white">
-                    {peer.display_name.charAt(0).toUpperCase()}
+                    {peer.device_type === 'desktop' ? (
+                      <Monitor className="h-5 w-5" />
+                    ) : peer.device_type === 'laptop' ? (
+                      <Laptop className="h-5 w-5" />
+                    ) : (
+                      peer.display_name.charAt(0).toUpperCase()
+                    )}
                     <span
                       className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white ${
                         peer.is_online ? 'bg-emerald-500' : 'bg-slate-300'
@@ -1396,13 +1485,9 @@ export default function SecureMessengerPage() {
                     <div className="flex items-center justify-between gap-2">
                       <p className="truncate text-sm font-semibold text-slate-900">{peer.display_name}</p>
                       <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          peer.device_type === 'wifi_only'
-                            ? 'bg-sky-100 text-sky-700'
-                            : 'bg-emerald-100 text-emerald-700'
-                        }`}
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${deviceBadge.cls}`}
                       >
-                        {peer.device_type === 'wifi_only' ? 'Wi-Fi / No SIM' : 'SIM Mobile'}
+                        {deviceBadge.label}
                       </span>
                     </div>
                     <p className="mt-0.5 truncate text-xs text-slate-500">
@@ -1435,8 +1520,12 @@ export default function SecureMessengerPage() {
                 <ArrowLeft className="h-5 w-5" />
               </button>
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white">
-                {selectedRoomId === 'group:all' ? (
+                {activeChatGroup ? (
                   <Users className="h-5 w-5" />
+                ) : activeChatPeer?.device_type === 'desktop' ? (
+                  <Monitor className="h-5 w-5" />
+                ) : activeChatPeer?.device_type === 'laptop' ? (
+                  <Laptop className="h-5 w-5" />
                 ) : (
                   <Smartphone className="h-5 w-5" />
                 )}
@@ -1449,7 +1538,9 @@ export default function SecureMessengerPage() {
                     ? activeChatPeer.is_online
                       ? 'Online • End-to-End Encrypted'
                       : 'Offline Ready • End-to-End Encrypted'
-                    : 'Private Encrypted Group Channel'}
+                    : activeChatGroup
+                    ? `Private Group (${activeChatGroup.member_count} Members) • Isolated & Encrypted`
+                    : 'Private Encrypted Channel'}
                 </p>
               </div>
             </div>

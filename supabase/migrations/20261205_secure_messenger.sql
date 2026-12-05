@@ -1,86 +1,104 @@
--- Ecreation SecureComm: Private Encrypted Multi-Mobile Messenger & WebRTC Calling System
--- Run in Supabase SQL Editor
+-- Ecreation SecureComm — Private Multi-Device (Mobile + Desktop/Laptop) E2EE Messenger & Group Privatization
+-- Run in Supabase SQL Editor for durable cloud persistence
 
-create table if not exists public.messenger_users (
-  id text primary key,
-  display_name text not null,
-  login_id text unique not null,
-  password_hash text not null,
-  mobile_number text default '',
-  device_type text default 'sim_mobile' check (device_type in ('sim_mobile', 'wifi_only', 'desktop')),
-  is_active boolean default true,
-  last_seen_at timestamptz,
-  created_at timestamptz default now(),
-  updated_at timestamptz default now()
+CREATE TABLE IF NOT EXISTS public.messenger_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  is_private BOOLEAN DEFAULT true,
+  is_active BOOLEAN DEFAULT true,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
 );
 
-create table if not exists public.messenger_messages (
-  id text primary key,
-  room_id text not null,
-  sender_id text not null,
-  sender_name text not null,
-  body text not null default '',
-  is_encrypted boolean default true,
-  message_type text default 'text' check (message_type in ('text', 'image', 'document', 'system')),
-  file_name text default '',
-  file_mime text default '',
-  file_size integer default 0,
-  file_data text default '',
-  created_at timestamptz default now()
+CREATE TABLE IF NOT EXISTS public.messenger_users (
+  id TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  login_id TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  mobile_number TEXT DEFAULT '',
+  device_type TEXT NOT NULL DEFAULT 'sim_mobile', -- 'sim_mobile' | 'wifi_only' | 'desktop' | 'laptop'
+  group_ids JSONB DEFAULT '["grp-core"]'::jsonb,
+  is_active BOOLEAN DEFAULT true,
+  last_seen_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
 );
 
-create index if not exists idx_messenger_messages_room_created
-  on public.messenger_messages (room_id, created_at desc);
+-- Safe upgrade if table already existed from v1.0.0
+ALTER TABLE public.messenger_users
+  ADD COLUMN IF NOT EXISTS group_ids JSONB DEFAULT '["grp-core"]'::jsonb;
 
-create table if not exists public.messenger_signals (
-  id text primary key,
-  call_id text not null,
-  room_id text not null,
-  from_user_id text not null,
-  from_user_name text not null,
-  to_user_id text not null,
-  signal_type text not null check (signal_type in ('ring', 'accept', 'reject', 'end', 'offer', 'answer', 'ice', 'merge_invite')),
-  call_mode text default 'audio' check (call_mode in ('audio', 'video', 'group')),
-  payload jsonb default '{}'::jsonb,
-  created_at timestamptz default now()
+CREATE TABLE IF NOT EXISTS public.messenger_messages (
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL, -- 'grp:<groupId>' or 'dm:<minId>:<maxId>'
+  sender_id TEXT NOT NULL,
+  sender_name TEXT NOT NULL,
+  body TEXT DEFAULT '',
+  is_encrypted BOOLEAN DEFAULT true,
+  message_type TEXT NOT NULL DEFAULT 'text', -- 'text' | 'image' | 'document' | 'system'
+  file_name TEXT DEFAULT '',
+  file_mime TEXT DEFAULT '',
+  file_size BIGINT DEFAULT 0,
+  file_data TEXT DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT now()
 );
 
-create index if not exists idx_messenger_signals_to_created
-  on public.messenger_signals (to_user_id, created_at desc);
+CREATE INDEX IF NOT EXISTS idx_messenger_messages_room_created
+  ON public.messenger_messages (room_id, created_at DESC);
 
-create table if not exists public.messenger_settings (
-  id text primary key default 'default',
-  app_name text default 'Ecreation SecureComm',
-  app_version text default '1.0.0',
-  e2ee_enabled boolean default true,
-  allow_audio_call boolean default true,
-  allow_video_call boolean default true,
-  allow_screen_share boolean default true,
-  allow_file_share boolean default true,
-  allow_group_merge boolean default true,
-  max_file_mb integer default 10,
-  release_notes text default 'Initial release with E2EE offline/online messaging, image & document sharing, front/back camera video calls, screen sharing, and 3-way group call merge.',
-  updated_at timestamptz default now()
+CREATE TABLE IF NOT EXISTS public.messenger_signals (
+  id TEXT PRIMARY KEY,
+  call_id TEXT NOT NULL,
+  room_id TEXT NOT NULL,
+  from_user_id TEXT NOT NULL,
+  from_user_name TEXT NOT NULL,
+  to_user_id TEXT NOT NULL, -- target user id or 'grp:<groupId>'
+  signal_type TEXT NOT NULL, -- 'ring' | 'accept' | 'reject' | 'end' | 'offer' | 'answer' | 'ice' | 'merge_invite'
+  call_mode TEXT NOT NULL DEFAULT 'audio', -- 'audio' | 'video' | 'group'
+  payload JSONB DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT now()
 );
 
-alter table public.messenger_users enable row level security;
-alter table public.messenger_messages enable row level security;
-alter table public.messenger_signals enable row level security;
-alter table public.messenger_settings enable row level security;
+CREATE INDEX IF NOT EXISTS idx_messenger_signals_target_created
+  ON public.messenger_signals (to_user_id, created_at DESC);
 
--- Lock down all direct client access; all authorized access goes through verified server API routes
-drop policy if exists "Service role only messenger_users" on public.messenger_users;
-create policy "Service role only messenger_users" on public.messenger_users
-  for all to authenticated using (true) with check (true);
+CREATE TABLE IF NOT EXISTS public.messenger_settings (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  app_name TEXT NOT NULL DEFAULT 'Ecreation SecureComm',
+  app_version TEXT NOT NULL DEFAULT '1.1.0',
+  max_devices INTEGER DEFAULT 10,
+  strict_group_isolation BOOLEAN DEFAULT true,
+  e2ee_enabled BOOLEAN DEFAULT true,
+  allow_audio_call BOOLEAN DEFAULT true,
+  allow_video_call BOOLEAN DEFAULT true,
+  allow_screen_share BOOLEAN DEFAULT true,
+  allow_file_share BOOLEAN DEFAULT true,
+  allow_group_merge BOOLEAN DEFAULT true,
+  max_file_mb INTEGER DEFAULT 10,
+  release_notes TEXT DEFAULT 'v1.1.0 — Desktop & Laptop support, expandable device capacity, and strict Group-Wise Privatization.',
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
 
-drop policy if exists "Service role only messenger_messages" on public.messenger_messages;
-create policy "Service role only messenger_messages" on public.messenger_messages
-  for all to authenticated using (true) with check (true);
+-- Safe upgrade if messenger_settings already existed
+ALTER TABLE public.messenger_settings
+  ADD COLUMN IF NOT EXISTS max_devices INTEGER DEFAULT 10;
+ALTER TABLE public.messenger_settings
+  ADD COLUMN IF NOT EXISTS strict_group_isolation BOOLEAN DEFAULT true;
 
-drop policy if exists "Service role only messenger_signals" on public.messenger_signals;
-create policy "Service role only messenger_signals" on public.messenger_signals
-  for all to authenticated using (true) with check (true);
+-- Enable Row Level Security (only server-side service role accesses tables)
+ALTER TABLE public.messenger_groups ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.messenger_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.messenger_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.messenger_signals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.messenger_settings ENABLE ROW LEVEL SECURITY;
 
-drop policy if exists "Service role only messenger_settings" on public.messenger_settings;
-create policy "Service role only messenger_settings" on public.messenger_settings
-  for all to authenticated using (true) with check (true);
+INSERT INTO public.messenger_groups (id, name, description, is_private, is_active)
+VALUES
+  ('grp-core', 'Core Private Group', 'Primary private encrypted group for authorized mobiles & desktop.', true, true),
+  ('grp-office', 'Office Desktop & Management', 'Private management group isolated from other groups.', true, true)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.messenger_settings (id, app_name, app_version, max_devices, strict_group_isolation)
+VALUES ('default', 'Ecreation SecureComm', '1.1.0', 10, true)
+ON CONFLICT (id) DO NOTHING;
