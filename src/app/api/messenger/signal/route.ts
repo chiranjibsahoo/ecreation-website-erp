@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedMessengerUser } from '@/lib/messenger/messengerAuth';
 import {
   getSharedGroupIds,
+  getUnreadCountsAndMarkDelivered,
   listMessengerGroups,
   listMessengerUsers,
   loadMessengerSettings,
@@ -63,7 +64,20 @@ export async function GET(req: NextRequest) {
         member_count: users.filter((u) => u.is_active && (u.group_ids || []).includes(g.id)).length
       }));
 
-    return NextResponse.json({ signals, peers, groups: myGroups, serverTime: new Date().toISOString() });
+    // Auto-mark incoming messages as Delivered & return lightweight unread counts per room
+    const allowedRoomIds = [
+      ...myGroups.map((g) => `grp:${g.id}`),
+      ...peers.map((p) => `dm:${[me.id, p.id].sort().join(':')}`)
+    ];
+    const unreadCounts = await getUnreadCountsAndMarkDelivered(me.id, allowedRoomIds);
+
+    return NextResponse.json({
+      signals,
+      peers,
+      groups: myGroups,
+      unreadCounts,
+      serverTime: new Date().toISOString()
+    });
   } catch (err) {
     console.error('[GET /api/messenger/signal]', err);
     return NextResponse.json({ error: 'Failed to poll signals' }, { status: 500 });

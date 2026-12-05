@@ -42,7 +42,15 @@ export interface MessengerMessageRecord {
   file_mime: string;
   file_size: number;
   file_data: string;
+  delivered_to?: string[];
+  read_by?: string[];
   created_at: string;
+}
+
+export interface MessageReceiptSummary {
+  id: string;
+  delivered_to: string[];
+  read_by: string[];
 }
 
 export interface MessengerSignalRecord {
@@ -529,21 +537,202 @@ export async function listRoomMessages(roomId: string, afterIso?: string): Promi
 }
 
 export async function addMessengerMessage(msg: MessengerMessageRecord): Promise<MessengerMessageRecord> {
+  const normalized: MessengerMessageRecord = {
+    ...msg,
+    delivered_to: Array.isArray(msg.delivered_to) ? msg.delivered_to : [],
+    read_by: Array.isArray(msg.read_by) ? msg.read_by : []
+  };
+
   if (isSupabaseConfigured()) {
     try {
       const supabase = createAdminSupabaseClient();
-      await supabase.from('messenger_messages').insert([msg]);
+      const { error } = await supabase.from('messenger_messages').insert([normalized]);
+      if (error && (error.message.includes('delivered_to') || error.message.includes('read_by'))) {
+        // Fallback if DB hasn't added receipt columns yet
+        const legacy = { ...normalized } as Record<string, unknown>;
+        delete legacy.delivered_to;
+        delete legacy.read_by;
+        await supabase.from('messenger_messages').insert([legacy]);
+      }
     } catch (err) {
       console.error('[Supabase insert messenger_messages]', err);
     }
   }
   const db = readLocalDb();
-  if (!db.messages.some((m) => m.id === msg.id)) {
-    db.messages.push(msg);
+  if (!db.messages.some((m) => m.id === normalized.id)) {
+    db.messages.push(normalized);
     if (db.messages.length > 500) db.messages = db.messages.slice(-500);
     writeLocalDb(db);
   }
-  return msg;
+  return normalized;
+}
+
+/**
+ * Mark messages in a room from other senders as delivered & read by `readerUserId`.
+ * Returns lightweight receipt summaries (NO file_data!) for sender tick updates.
+ */
+export async function markRoomMessagesReadAndGetReceipts(
+  roomId: string,
+  readerUserId: string,
+  markRead: boolean
+): Promise<MessageReceiptSummary[]> {
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      const { data, error } = await supabase
+        .from('messenger_messages')
+        .select('id, sender_id, delivered_to, read_by')
+        .eq('room_id', roomId)
+        .order('created_at', { ascending: false })
+        .limit(60);
+
+      if (!error && Array.isArray(data)) {
+        const updates: { id: string; delivered_to: string[]; read_by: string[] }[] = [];
+        const summaries: MessageReceiptSummary[] = [];
+
+        for (const row of data as {
+          id: string;
+          sender_id: string;
+          delivered_to?: string[] | null;
+          read_by?: string[] | null;
+        }[]) {
+          const delivered = Array.isArray(row.delivered_to) ? [...row.delivered_to] : [];
+          const read = Array.isArray(row.read_by) ? [...row.read_by] : [];
+          let changed = false;
+
+          if (row.sender_id !== readerUserId) {
+            if (!delivered.includes(readerUserId)) {
+              delivered.push(readerUserId);
+              changed = true;
+            }
+            if (markRead && !read.includes(readerUserId)) {
+              read.push(readerUserId);
+              changed = true;
+            }
+          }
+
+          if (changed) {
+            updates.push({ id: row.id, delivered_to: delivered, read_by: read });
+          }
+          summaries.push({ id: row.id, delivered_to: delivered, read_by: read });
+        }
+
+        if (updates.length > 0) {
+          await Promise.all(
+            updates.map((u) =>
+              supabase
+                .from('messenger_messages')
+                .update({ delivered_to: u.delivered_to, read_by: u.read_by })
+                .eq('id', u.id)
+            )
+          );
+        }
+        return summaries;
+      }
+    } catch {
+      // fallback to local memory below
+    }
+  }
+
+  const db = readLocalDb();
+  let modified = false;
+  const summaries: MessageReceiptSummary[] = [];
+  for (const m of db.messages) {
+    if (m.room_id !== roomId) continue;
+    const delivered = Array.isArray(m.delivered_to) ? [...m.delivered_to] : [];
+    const read = Array.isArray(m.read_by) ? [...m.read_by] : [];
+    if (m.sender_id !== readerUserId) {
+      if (!delivered.includes(readerUserId)) {
+        delivered.push(readerUserId);
+        modified = true;
+      }
+      if (markRead && !read.includes(readerUserId)) {
+        read.push(readerUserId);
+        modified = true;
+      }
+      m.delivered_to = delivered;
+      m.read_by = read;
+    }
+    summaries.push({ id: m.id, delivered_to: delivered, read_by: read });
+  }
+  if (modified) writeLocalDb(db);
+  return summaries.slice(-60);
+}
+
+/**
+ * Lightweight unread count & auto-delivery marker when user is online in the app.
+ */
+export async function getUnreadCountsAndMarkDelivered(
+  userId: string,
+  allowedRoomIds: string[]
+): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  if (allowedRoomIds.length === 0) return counts;
+
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      const { data, error } = await supabase
+        .from('messenger_messages')
+        .select('id, room_id, sender_id, delivered_to, read_by')
+        .in('room_id', allowedRoomIds)
+        .neq('sender_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(120);
+
+      if (!error && Array.isArray(data)) {
+        const toDeliver: { id: string; delivered_to: string[] }[] = [];
+        for (const row of data as {
+          id: string;
+          room_id: string;
+          delivered_to?: string[] | null;
+          read_by?: string[] | null;
+        }[]) {
+          const delivered = Array.isArray(row.delivered_to) ? [...row.delivered_to] : [];
+          const read = Array.isArray(row.read_by) ? row.read_by : [];
+          if (!delivered.includes(userId)) {
+            delivered.push(userId);
+            toDeliver.push({ id: row.id, delivered_to: delivered });
+          }
+          if (!read.includes(userId)) {
+            counts[row.room_id] = (counts[row.room_id] || 0) + 1;
+          }
+        }
+        if (toDeliver.length > 0) {
+          await Promise.all(
+            toDeliver.slice(0, 20).map((u) =>
+              supabase
+                .from('messenger_messages')
+                .update({ delivered_to: u.delivered_to })
+                .eq('id', u.id)
+            )
+          );
+        }
+        return counts;
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  const allowedSet = new Set(allowedRoomIds);
+  const db = readLocalDb();
+  let modified = false;
+  for (const m of db.messages) {
+    if (!allowedSet.has(m.room_id) || m.sender_id === userId) continue;
+    const delivered = Array.isArray(m.delivered_to) ? [...m.delivered_to] : [];
+    const read = Array.isArray(m.read_by) ? m.read_by : [];
+    if (!delivered.includes(userId)) {
+      delivered.push(userId);
+      m.delivered_to = delivered;
+      modified = true;
+    }
+    if (!read.includes(userId)) {
+      counts[m.room_id] = (counts[m.room_id] || 0) + 1;
+    }
+  }
+  if (modified) writeLocalDb(db);
+  return counts;
 }
 
 // ==================== WEBRTC SIGNALS & INCOMING CALLS ====================

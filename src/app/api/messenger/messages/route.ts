@@ -7,6 +7,7 @@ import {
   listMessengerUsers,
   listRoomMessages,
   loadMessengerSettings,
+  markRoomMessagesReadAndGetReceipts,
   touchMessengerUserPresence,
   usersShareGroup,
   type MessengerGroupRecord,
@@ -63,10 +64,15 @@ export async function GET(req: NextRequest) {
     }
 
     const after = req.nextUrl.searchParams.get('after') || undefined;
-    await touchMessengerUserPresence(me.id);
-    const messages = await listRoomMessages(roomId, after);
+    const markRead = req.nextUrl.searchParams.get('markRead') !== '0';
 
-    return NextResponse.json({ messages });
+    const [messages, receipts] = await Promise.all([
+      listRoomMessages(roomId, after),
+      markRoomMessagesReadAndGetReceipts(roomId, me.id, markRead),
+      touchMessengerUserPresence(me.id)
+    ]);
+
+    return NextResponse.json({ messages, receipts });
   } catch (err) {
     console.error('[GET /api/messenger/messages]', err);
     return NextResponse.json({ error: 'Failed to load messages' }, { status: 500 });

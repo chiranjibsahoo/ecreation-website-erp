@@ -217,8 +217,12 @@ CREATE TABLE IF NOT EXISTS public.messenger_messages (
   file_mime TEXT DEFAULT '',
   file_size BIGINT DEFAULT 0,
   file_data TEXT DEFAULT '',
+  delivered_to JSONB DEFAULT '[]'::jsonb,
+  read_by JSONB DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ DEFAULT now()
 );
+ALTER TABLE public.messenger_messages ADD COLUMN IF NOT EXISTS delivered_to JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.messenger_messages ADD COLUMN IF NOT EXISTS read_by JSONB DEFAULT '[]'::jsonb;
 CREATE TABLE IF NOT EXISTS public.messenger_signals (
   id TEXT PRIMARY KEY,
   call_id TEXT NOT NULL,

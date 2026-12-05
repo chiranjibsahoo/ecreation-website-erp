@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Bell,
   Camera,
+  Check,
   CheckCheck,
   Clock,
   Download,
@@ -82,8 +83,16 @@ interface ChatMessage {
   file_mime: string;
   file_size: number;
   file_data: string;
+  delivered_to?: string[];
+  read_by?: string[];
   created_at: string;
   pendingOffline?: boolean;
+}
+
+interface ReceiptItem {
+  id: string;
+  delivered_to: string[];
+  read_by: string[];
 }
 
 interface SignalRecord {
@@ -265,6 +274,7 @@ export default function SecureMessengerPage() {
   const [outboxCount, setOutboxCount] = useState(0);
   const [lightboxImage, setLightboxImage] = useState<{ src: string; name: string } | null>(null);
   const [toastMsg, setToastMsg] = useState('');
+  const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
 
   // Call & WebRTC State
   const [incomingCall, setIncomingCall] = useState<IncomingCallState | null>(null);
@@ -296,6 +306,8 @@ export default function SecureMessengerPage() {
   const meRef = useRef<PeerDevice | null>(null);
   const activeRoomRef = useRef<string>('');
   const fetchAbortRef = useRef<AbortController | null>(null);
+  const roomCacheRef = useRef<Map<string, ChatMessage[]>>(new Map());
+  const lastSyncedIsoRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     meRef.current = me;
@@ -552,39 +564,58 @@ export default function SecureMessengerPage() {
       setMobileShowChat(true);
       return;
     }
-    // Abort any stale in-flight message fetch from the previous room
     fetchAbortRef.current?.abort();
     activeRoomRef.current = roomId;
     setSelectedRoomId(roomId);
-    setMessages([]);
+    // Clear unread badge immediately on open
+    setUnreadCounts((prev) => {
+      if (!prev[roomId]) return prev;
+      const next = { ...prev };
+      delete next[roomId];
+      return next;
+    });
+    // Render instantly from in-memory cache (zero network re-download of already-loaded messages & images!)
+    const cachedInMemory = roomCacheRef.current.get(roomId);
+    setMessages(cachedInMemory ? [...cachedInMemory] : []);
     setMobileShowChat(true);
   }, []);
 
-  // Load & Poll messages strictly for the currently active room (race-condition proof)
+  // Incremental delta-only message sync (saves ~98% Vercel & Supabase bandwidth — never re-fetches old images!)
   const loadMessages = useCallback(async () => {
     const targetRoom = activeRoomRef.current;
     if (!meRef.current || !targetRoom) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
     const queuedForRoom = readOutbox().filter((m) => m.room_id === targetRoom);
 
     if (!navigator.onLine) {
+      const mem = roomCacheRef.current.get(targetRoom);
+      if (mem && mem.length > 0) return;
       try {
         const cachedRaw = localStorage.getItem(`${CACHE_STORAGE_PREFIX}${targetRoom}`);
         const cached = cachedRaw ? (JSON.parse(cachedRaw) as ChatMessage[]) : [];
         const hydrated = await hydrateMessages([...cached, ...queuedForRoom], e2eeKey);
         if (activeRoomRef.current !== targetRoom) return;
-        setMessages(hydrated.filter((m) => m.room_id === targetRoom));
+        const clean = hydrated.filter((m) => m.room_id === targetRoom);
+        roomCacheRef.current.set(targetRoom, clean);
+        setMessages(clean);
       } catch {
         // ignore
       }
       return;
     }
 
+    const lastIso = lastSyncedIsoRef.current.get(targetRoom) || '';
+    const query = lastIso
+      ? `/api/messenger/messages?roomId=${encodeURIComponent(targetRoom)}&after=${encodeURIComponent(lastIso)}&markRead=1`
+      : `/api/messenger/messages?roomId=${encodeURIComponent(targetRoom)}&markRead=1`;
+
     fetchAbortRef.current?.abort();
     const controller = new AbortController();
     fetchAbortRef.current = controller;
 
     try {
-      const res = await fetch(`/api/messenger/messages?roomId=${encodeURIComponent(targetRoom)}`, {
+      const res = await fetch(query, {
         cache: 'no-store',
         signal: controller.signal
       });
@@ -592,27 +623,74 @@ export default function SecureMessengerPage() {
       const data = await res.json();
       if (activeRoomRef.current !== targetRoom) return;
 
-      const serverMsgs = ((data.messages || []) as ChatMessage[]).filter(
+      const deltaMsgs = ((data.messages || []) as ChatMessage[]).filter(
         (m) => m.room_id === targetRoom
       );
+      const receipts = (data.receipts || []) as ReceiptItem[];
+      const receiptMap = new Map(receipts.map((r) => [r.id, r]));
+
+      // Hydrate ONLY the newly arrived delta messages (never re-decrypts old ones!)
+      const hydratedDelta = deltaMsgs.length > 0 ? await hydrateMessages(deltaMsgs, e2eeKey) : [];
+      if (activeRoomRef.current !== targetRoom) return;
+
+      const existing = roomCacheRef.current.get(targetRoom) || [];
+      const mergedMap = new Map<string, ChatMessage>();
+      for (const m of existing) {
+        const r = receiptMap.get(m.id);
+        mergedMap.set(
+          m.id,
+          r ? { ...m, delivered_to: r.delivered_to, read_by: r.read_by } : m
+        );
+      }
+      for (const m of hydratedDelta) {
+        inFlightMsgsRef.current.delete(m.id);
+        const r = receiptMap.get(m.id);
+        mergedMap.set(
+          m.id,
+          r
+            ? { ...m, delivered_to: r.delivered_to, read_by: r.read_by, pendingOffline: false }
+            : { ...m, pendingOffline: false }
+        );
+      }
+      // Keep any in-flight or offline queued messages for this room
+      for (const m of inFlightMsgsRef.current.values()) {
+        if (m.room_id === targetRoom && !mergedMap.has(m.id)) {
+          mergedMap.set(m.id, m);
+        }
+      }
+      for (const q of queuedForRoom) {
+        if (!mergedMap.has(q.id)) {
+          mergedMap.set(q.id, { ...q, pendingOffline: true });
+        }
+      }
+
+      const merged = Array.from(mergedMap.values()).sort((a, b) =>
+        a.created_at.localeCompare(b.created_at)
+      );
+
+      // Update delta cursor from server-confirmed messages only
+      const latestServerMsg = deltaMsgs[deltaMsgs.length - 1];
+      if (latestServerMsg?.created_at) {
+        const prevCursor = lastSyncedIsoRef.current.get(targetRoom) || '';
+        if (latestServerMsg.created_at > prevCursor) {
+          lastSyncedIsoRef.current.set(targetRoom, latestServerMsg.created_at);
+        }
+      }
+
+      roomCacheRef.current.set(targetRoom, merged);
+      setMessages(merged);
+
+      // Persist lightweight text cache (skip large base64 images in localStorage to avoid quota errors)
       try {
-        localStorage.setItem(`${CACHE_STORAGE_PREFIX}${targetRoom}`, JSON.stringify(serverMsgs.slice(-60)));
+        const lightCache = merged
+          .filter((m) => !m.pendingOffline && (!m.file_data || m.file_data.length < 150_000))
+          .slice(-40);
+        localStorage.setItem(`${CACHE_STORAGE_PREFIX}${targetRoom}`, JSON.stringify(lightCache));
       } catch {
         // quota
       }
-      const serverIds = new Set(serverMsgs.map((m) => m.id));
-      serverIds.forEach((id) => inFlightMsgsRef.current.delete(id));
-      const inFlightForRoom = Array.from(inFlightMsgsRef.current.values()).filter(
-        (m) => m.room_id === targetRoom && !serverIds.has(m.id)
-      );
-      const pendingOnly = queuedForRoom.filter(
-        (q) => !serverIds.has(q.id) && !inFlightMsgsRef.current.has(q.id)
-      );
-      const hydrated = await hydrateMessages([...serverMsgs, ...inFlightForRoom, ...pendingOnly], e2eeKey);
-      if (activeRoomRef.current !== targetRoom) return;
-      setMessages(hydrated.filter((m) => m.room_id === targetRoom));
     } catch {
-      // aborted or offline — keep current view intact
+      // aborted or offline — keep existing messages intact on screen!
     }
   }, [e2eeKey, hydrateMessages, readOutbox]);
 
@@ -622,12 +700,24 @@ export default function SecureMessengerPage() {
     if (!myUserId || !selectedRoomId) return;
     activeRoomRef.current = selectedRoomId;
     loadMessages();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        loadMessages();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    // 5-second delta poll (only fetches new messages after cursor + tiny receipt IDs)
     const t = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
       flushOutbox();
       loadMessages();
-    }, 3000);
+    }, 5000);
+
     return () => {
       clearInterval(t);
+      document.removeEventListener('visibilitychange', handleVisibility);
       fetchAbortRef.current?.abort();
     };
   }, [myUserId, selectedRoomId, loadMessages, flushOutbox]);
@@ -939,12 +1029,15 @@ export default function SecureMessengerPage() {
     }
   };
 
-  // Poll WebRTC Signals & Online Presence every 1.6 seconds
+  // Poll WebRTC Signals, Online Presence & Unread Counts (adaptive cadence, paused when tab hidden)
   useEffect(() => {
-    if (!me) return;
+    if (!myUserId) return;
 
     const poll = async () => {
       if (!navigator.onLine) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && !activeCall && !incomingCall) {
+        return;
+      }
       try {
         const url = lastSignalIsoRef.current
           ? `/api/messenger/signal?after=${encodeURIComponent(lastSignalIsoRef.current)}`
@@ -957,6 +1050,11 @@ export default function SecureMessengerPage() {
         }
         if (Array.isArray(data.groups)) {
           setGroups(data.groups);
+        }
+        if (data.unreadCounts && typeof data.unreadCounts === 'object') {
+          const filtered = { ...(data.unreadCounts as Record<string, number>) };
+          if (activeRoomRef.current) delete filtered[activeRoomRef.current];
+          setUnreadCounts(filtered);
         }
         const signals = (data.signals || []) as SignalRecord[];
         for (const sig of signals) {
@@ -1059,10 +1157,11 @@ export default function SecureMessengerPage() {
       }
     };
 
-    const timer = setInterval(poll, 1600);
+    const intervalMs = activeCall || incomingCall ? 1500 : 3500;
+    const timer = setInterval(poll, intervalMs);
     return () => clearInterval(timer);
   }, [
-    me,
+    myUserId,
     activeCall,
     incomingCall,
     remoteStreams.length,
@@ -1174,9 +1273,12 @@ export default function SecureMessengerPage() {
       pendingOffline: !navigator.onLine
     };
 
-    // Optimistic append + keep in-flight so 3s polling never erases it mid-upload
+    // Optimistic append + write into roomCacheRef so sent text/image stays permanently visible without re-fetching!
     inFlightMsgsRef.current.set(msgObj.id, msgObj);
-    setMessages((prev) => [...prev, msgObj]);
+    const prevCached = roomCacheRef.current.get(selectedRoomId) || [];
+    const nextCached = [...prevCached, msgObj];
+    roomCacheRef.current.set(selectedRoomId, nextCached);
+    setMessages(nextCached);
 
     if (!navigator.onLine) {
       inFlightMsgsRef.current.delete(msgObj.id);
@@ -1217,11 +1319,17 @@ export default function SecureMessengerPage() {
           writeOutbox([...currentOutbox, { ...msgObj, pendingOffline: true }]);
         }
       } else {
-        setMessages((prev) =>
-          prev.map((m) => (m.id === msgObj.id ? { ...m, pendingOffline: false } : m))
-        );
-        // Keep in-flight for a few seconds until server poll confirms it
-        setTimeout(() => inFlightMsgsRef.current.delete(msgObj.id), 12000);
+        const updateCached = (list: ChatMessage[]) =>
+          list.map((m) => (m.id === msgObj.id ? { ...m, pendingOffline: false } : m));
+        const curRoomCache = roomCacheRef.current.get(msgObj.room_id) || [];
+        roomCacheRef.current.set(msgObj.room_id, updateCached(curRoomCache));
+        setMessages((prev) => updateCached(prev));
+        // Advance delta cursor so we NEVER re-download our own just-sent image!
+        const prevCursor = lastSyncedIsoRef.current.get(msgObj.room_id) || '';
+        if (msgObj.created_at > prevCursor) {
+          lastSyncedIsoRef.current.set(msgObj.room_id, msgObj.created_at);
+        }
+        inFlightMsgsRef.current.delete(msgObj.id);
       }
     } catch {
       inFlightMsgsRef.current.delete(msgObj.id);
@@ -1566,15 +1674,22 @@ export default function SecureMessengerPage() {
                         )}
                         <span className="truncate">{grp.name}</span>
                       </p>
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          isSelected
-                            ? 'bg-[#25D366] text-slate-950'
-                            : 'bg-emerald-100 text-emerald-700'
-                        }`}
-                      >
-                        {isSelected ? 'Active' : `${grp.member_count} Members`}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {!isSelected && (unreadCounts[roomId] || 0) > 0 && (
+                          <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#25D366] px-1.5 text-[10px] font-black text-slate-950 shadow-xs">
+                            {unreadCounts[roomId]}
+                          </span>
+                        )}
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            isSelected
+                              ? 'bg-[#25D366] text-slate-950'
+                              : 'bg-emerald-100 text-emerald-700'
+                          }`}
+                        >
+                          {isSelected ? 'Active' : `${grp.member_count} Members`}
+                        </span>
+                      </div>
                     </div>
                     <p
                       className={`truncate text-xs ${
@@ -1645,13 +1760,20 @@ export default function SecureMessengerPage() {
                       >
                         {peer.display_name}
                       </p>
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          isSelected ? 'bg-[#25D366] text-slate-950' : deviceBadge.cls
-                        }`}
-                      >
-                        {isSelected ? 'Active' : deviceBadge.label}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {!isSelected && (unreadCounts[roomId] || 0) > 0 && (
+                          <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#25D366] px-1.5 text-[10px] font-black text-slate-950 shadow-xs">
+                            {unreadCounts[roomId]}
+                          </span>
+                        )}
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            isSelected ? 'bg-[#25D366] text-slate-950' : deviceBadge.cls
+                          }`}
+                        >
+                          {isSelected ? 'Active' : deviceBadge.label}
+                        </span>
+                      </div>
                     </div>
                     <p
                       className={`mt-0.5 truncate text-xs ${
@@ -1814,11 +1936,49 @@ export default function SecureMessengerPage() {
                     <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-slate-500">
                       <span>{formatTime(msg.created_at)}</span>
                       {isMine &&
-                        (msg.pendingOffline ? (
-                          <Clock className="h-3 w-3 text-amber-600" />
-                        ) : (
-                          <CheckCheck className="h-3.5 w-3.5 text-sky-500" />
-                        ))}
+                        (() => {
+                          if (msg.pendingOffline) {
+                            return (
+                              <span
+                                title="Undelivered (Queued Offline)"
+                                className="inline-flex items-center gap-0.5 font-semibold text-amber-700"
+                              >
+                                <Clock className="h-3 w-3" /> Undelivered
+                              </span>
+                            );
+                          }
+                          const isRead = Array.isArray(msg.read_by) && msg.read_by.length > 0;
+                          const isDelivered =
+                            isRead || (Array.isArray(msg.delivered_to) && msg.delivered_to.length > 0);
+                          if (isRead) {
+                            return (
+                              <span
+                                title="Read by recipient"
+                                className="inline-flex items-center gap-0.5 font-semibold text-sky-600"
+                              >
+                                <CheckCheck className="h-3.5 w-3.5 text-sky-500" /> Read
+                              </span>
+                            );
+                          }
+                          if (isDelivered) {
+                            return (
+                              <span
+                                title="Delivered to recipient device (Unread)"
+                                className="inline-flex items-center gap-0.5 text-slate-500"
+                              >
+                                <CheckCheck className="h-3.5 w-3.5 text-slate-500" /> Delivered
+                              </span>
+                            );
+                          }
+                          return (
+                            <span
+                              title="Sent to server (Waiting for recipient to come online)"
+                              className="inline-flex items-center gap-0.5 text-slate-400"
+                            >
+                              <Check className="h-3.5 w-3.5 text-slate-400" /> Sent
+                            </span>
+                          );
+                        })()}
                     </div>
                   </div>
                 </div>

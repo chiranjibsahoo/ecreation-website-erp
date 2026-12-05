@@ -41,8 +41,16 @@ CREATE TABLE IF NOT EXISTS public.messenger_messages (
   file_mime TEXT DEFAULT '',
   file_size BIGINT DEFAULT 0,
   file_data TEXT DEFAULT '',
+  delivered_to JSONB DEFAULT '[]'::jsonb,
+  read_by JSONB DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- Safe upgrade if messenger_messages already existed
+ALTER TABLE public.messenger_messages
+  ADD COLUMN IF NOT EXISTS delivered_to JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.messenger_messages
+  ADD COLUMN IF NOT EXISTS read_by JSONB DEFAULT '[]'::jsonb;
 
 CREATE INDEX IF NOT EXISTS idx_messenger_messages_room_created
   ON public.messenger_messages (room_id, created_at DESC);
