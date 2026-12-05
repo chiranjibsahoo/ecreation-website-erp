@@ -1053,3 +1053,31 @@ export async function listDailyActivities(
     .sort((a, b) => b.activity_date.localeCompare(a.activity_date))
     .slice(0, days);
 }
+
+export async function listAllDailyActivities(sinceDateIso?: string, limit = 500): Promise<MessengerDailyActivityRecord[]> {
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      let q = supabase
+        .from('messenger_daily_activity')
+        .select('*')
+        .order('activity_date', { ascending: false })
+        .limit(limit);
+      if (sinceDateIso) {
+        q = q.gte('activity_date', sinceDateIso);
+      }
+      const { data, error } = await q;
+      if (!error && Array.isArray(data)) {
+        return data as MessengerDailyActivityRecord[];
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  const db = readLocalDb();
+  return db.dailyActivities
+    .filter((a) => !sinceDateIso || a.activity_date >= sinceDateIso)
+    .sort((a, b) => b.activity_date.localeCompare(a.activity_date))
+    .slice(0, limit);
+}

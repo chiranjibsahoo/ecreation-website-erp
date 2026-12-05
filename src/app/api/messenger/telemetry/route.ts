@@ -5,6 +5,7 @@ import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from '@/lib/auth/adminS
 import { getAuthenticatedMessengerUser } from '@/lib/messenger/messengerAuth';
 import {
   getMessengerStorageHealth,
+  listAllDailyActivities,
   listDailyActivities,
   listGpsLogs,
   listMessengerUsers,
@@ -30,6 +31,8 @@ export async function GET(req: NextRequest) {
   }
 
   try {
+    const mode = req.nextUrl.searchParams.get('mode') || '';
+    const range = req.nextUrl.searchParams.get('range') || 'weekly';
     const userId = req.nextUrl.searchParams.get('userId') || '';
     const dateFilter = req.nextUrl.searchParams.get('date') || undefined;
 
@@ -49,6 +52,29 @@ export async function GET(req: NextRequest) {
       is_active: u.is_active,
       last_seen_at: u.last_seen_at
     }));
+
+    // Multi-user Social Activity Report Mode (daily | weekly | monthly | total)
+    if (mode === 'report') {
+      let sinceIso: string | undefined;
+      const now = new Date();
+      if (range === 'daily') {
+        sinceIso = now.toISOString().slice(0, 10);
+      } else if (range === 'weekly') {
+        const d = new Date(now.getTime() - 6 * 86400_000);
+        sinceIso = d.toISOString().slice(0, 10);
+      } else if (range === 'monthly') {
+        const d = new Date(now.getTime() - 29 * 86400_000);
+        sinceIso = d.toISOString().slice(0, 10);
+      }
+      const activities = await listAllDailyActivities(sinceIso, 500);
+      return NextResponse.json({
+        range,
+        sinceDate: sinceIso || 'all',
+        users: registeredUsers,
+        activities,
+        storageHealth
+      });
+    }
 
     const targetId =
       userId ||

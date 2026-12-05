@@ -3,14 +3,15 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ExternalLink, Lock, MapPin, MessageSquareLock, ShieldCheck, Sliders, Smartphone } from 'lucide-react';
+import { BarChart3, ExternalLink, Lock, MapPin, MessageSquareLock, ShieldCheck, Sliders, Smartphone } from 'lucide-react';
 
 const TABS = [
   { label: 'Overview', href: '/admin/messenger', icon: MessageSquareLock },
   { label: 'Private Access Groups', href: '/admin/messenger/groups', icon: Lock },
   { label: 'Mobiles & Desktops', href: '/admin/messenger/users', icon: Smartphone },
-  { label: 'GPS & Social Activity', href: '/admin/messenger/tracking', icon: MapPin },
-  { label: 'Settings, Add-on & APK/PWA', href: '/admin/messenger/settings', icon: Sliders }
+  { label: 'GPS & Live Map', href: '/admin/messenger/tracking', icon: MapPin },
+  { label: 'Social Activity Report', href: '/admin/messenger/social-report', icon: BarChart3 },
+  { label: 'Settings & APK/PWA', href: '/admin/messenger/settings', icon: Sliders }
 ];
 
 export function MessengerSubNav({ version }: { version?: string }) {
