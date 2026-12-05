@@ -156,6 +156,49 @@ function formatTime(iso: string): string {
   }
 }
 
+/**
+ * WhatsApp-style client-side HD image compression so large 5-10MB phone camera photos
+ * compress cleanly to ~150-350KB (staying well under Vercel's 4.5MB serverless payload limit).
+ */
+async function compressImageToDataUrl(file: File, maxDim = 1280, quality = 0.78): Promise<{ dataUrl: string; size: number; mime: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read image file'));
+    reader.onload = () => {
+      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawUrl) return reject(new Error('Empty image'));
+      // If already small (< 450KB), send as-is to preserve exact PNG/GIF/WebP quality
+      if (file.size <= 450 * 1024) {
+        return resolve({ dataUrl: rawUrl, size: file.size, mime: file.type || 'image/jpeg' });
+      }
+      const img = new Image();
+      img.onerror = () => resolve({ dataUrl: rawUrl, size: file.size, mime: file.type || 'image/jpeg' });
+      img.onload = () => {
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (w > maxDim || h > maxDim) {
+          const ratio = Math.min(maxDim / w, maxDim / h);
+          w = Math.max(1, Math.round(w * ratio));
+          h = Math.max(1, Math.round(h * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          return resolve({ dataUrl: rawUrl, size: file.size, mime: file.type || 'image/jpeg' });
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        const approxBytes = Math.round((compressed.length * 3) / 4);
+        resolve({ dataUrl: compressed, size: approxBytes, mime: 'image/jpeg' });
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
@@ -248,7 +291,8 @@ export default function SecureMessengerPage() {
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const docInputRef = useRef<HTMLInputElement | null>(null);
   const ringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const loadedVersionRef = useRef<string>('1.0.0');
+  const loadedVersionRef = useRef<string>('1.1.0');
+  const inFlightMsgsRef = useRef<Map<string, ChatMessage>>(new Map());
 
   const showToast = useCallback((text: string) => {
     setToastMsg(text);
@@ -518,8 +562,15 @@ export default function SecureMessengerPage() {
         // quota
       }
       const serverIds = new Set(serverMsgs.map((m) => m.id));
-      const pendingOnly = queuedForRoom.filter((q) => !serverIds.has(q.id));
-      const hydrated = await hydrateMessages([...serverMsgs, ...pendingOnly], e2eeKey);
+      // Clear any in-flight messages that have now appeared on the server
+      serverIds.forEach((id) => inFlightMsgsRef.current.delete(id));
+      const inFlightForRoom = Array.from(inFlightMsgsRef.current.values()).filter(
+        (m) => m.room_id === selectedRoomId && !serverIds.has(m.id)
+      );
+      const pendingOnly = queuedForRoom.filter(
+        (q) => !serverIds.has(q.id) && !inFlightMsgsRef.current.has(q.id)
+      );
+      const hydrated = await hydrateMessages([...serverMsgs, ...inFlightForRoom, ...pendingOnly], e2eeKey);
       setMessages(hydrated);
     } catch {
       // keep existing
@@ -1078,10 +1129,12 @@ export default function SecureMessengerPage() {
       pendingOffline: !navigator.onLine
     };
 
-    // Optimistic append
+    // Optimistic append + keep in-flight so 3s polling never erases it mid-upload
+    inFlightMsgsRef.current.set(msgObj.id, msgObj);
     setMessages((prev) => [...prev, msgObj]);
 
     if (!navigator.onLine) {
+      inFlightMsgsRef.current.delete(msgObj.id);
       const currentOutbox = readOutbox();
       writeOutbox([...currentOutbox, msgObj]);
       showToast('Offline — queued securely and will auto-send when online.');
@@ -1108,15 +1161,25 @@ export default function SecureMessengerPage() {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        showToast(err.error || 'Could not send message. Saved to offline queue.');
-        const currentOutbox = readOutbox();
-        writeOutbox([...currentOutbox, { ...msgObj, pendingOffline: true }]);
+        if (res.status === 413) {
+          inFlightMsgsRef.current.delete(msgObj.id);
+          setMessages((prev) => prev.filter((m) => m.id !== msgObj.id));
+          showToast('File is too large for fast upload (max 3 MB for documents).');
+        } else {
+          showToast(err.error || 'Could not send message. Saved to offline queue.');
+          inFlightMsgsRef.current.delete(msgObj.id);
+          const currentOutbox = readOutbox();
+          writeOutbox([...currentOutbox, { ...msgObj, pendingOffline: true }]);
+        }
       } else {
         setMessages((prev) =>
           prev.map((m) => (m.id === msgObj.id ? { ...m, pendingOffline: false } : m))
         );
+        // Keep in-flight for a few seconds until server poll confirms it
+        setTimeout(() => inFlightMsgsRef.current.delete(msgObj.id), 12000);
       }
     } catch {
+      inFlightMsgsRef.current.delete(msgObj.id);
       const currentOutbox = readOutbox();
       writeOutbox([...currentOutbox, { ...msgObj, pendingOffline: true }]);
       showToast('Connection lost — saved in offline outbox.');
@@ -1141,19 +1204,40 @@ export default function SecureMessengerPage() {
       showToast('File sharing is disabled by Admin.');
       return;
     }
-    const maxBytes = Math.max(1, settings.max_file_mb || 10) * 1024 * 1024;
-    if (file.size > maxBytes) {
-      showToast(`File too large. Max allowed is ${settings.max_file_mb} MB.`);
+
+    if (kind === 'image') {
+      showToast(`Compressing & sending image (${file.name})...`);
+      try {
+        const { dataUrl, size, mime } = await compressImageToDataUrl(file, 1280, 0.78);
+        await sendPayload({
+          text: '',
+          messageType: 'image',
+          fileName: file.name,
+          fileMime: mime,
+          fileSize: size,
+          fileData: dataUrl
+        });
+      } catch {
+        showToast('Could not process this image. Please try another photo.');
+      }
       return;
     }
 
+    // Document check (keep under 3 MB raw so base64 stays under Vercel's 4.5 MB limit)
+    const maxDocMb = Math.min(3, Math.max(1, settings.max_file_mb || 3));
+    if (file.size > maxDocMb * 1024 * 1024) {
+      showToast(`Document too large. Max allowed size is ${maxDocMb} MB.`);
+      return;
+    }
+
+    showToast(`Uploading document (${file.name})...`);
     const reader = new FileReader();
     reader.onload = async () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (!dataUrl) return;
       await sendPayload({
-        text: kind === 'image' ? `Shared an image: ${file.name}` : `Shared a document: ${file.name}`,
-        messageType: kind,
+        text: '',
+        messageType: 'document',
         fileName: file.name,
         fileMime: file.type || 'application/octet-stream',
         fileSize: file.size,
@@ -1412,7 +1496,7 @@ export default function SecureMessengerPage() {
                     setMobileShowChat(true);
                   }}
                   className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50 ${
-                    isSelected ? 'bg-emerald-50/80' : ''
+                    isSelected ? 'border-l-4 border-l-[#00A884] bg-emerald-50' : 'border-l-4 border-l-transparent'
                   }`}
                 >
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow-sm">
@@ -1464,7 +1548,7 @@ export default function SecureMessengerPage() {
                     setMobileShowChat(true);
                   }}
                   className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50 ${
-                    isSelected ? 'bg-emerald-50/80' : ''
+                    isSelected ? 'border-l-4 border-l-[#00A884] bg-emerald-50' : 'border-l-4 border-l-transparent'
                   }`}
                 >
                   <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-800 text-sm font-bold text-white">
@@ -1531,15 +1615,20 @@ export default function SecureMessengerPage() {
                 )}
               </div>
               <div className="min-w-0">
-                <h2 className="truncate text-sm font-bold text-slate-900">{activeChatTitle}</h2>
-                <p className="flex items-center gap-1 text-[11px] text-slate-500">
+                <div className="flex items-center gap-2">
+                  <span className="rounded bg-[#075E54] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                    {activeChatGroup ? 'Group' : 'Direct'}
+                  </span>
+                  <h2 className="truncate text-sm font-black text-slate-950">{activeChatTitle}</h2>
+                </div>
+                <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-600">
                   <Lock className="h-3 w-3 text-emerald-600" />
                   {activeChatPeer
-                    ? activeChatPeer.is_online
-                      ? 'Online • End-to-End Encrypted'
-                      : 'Offline Ready • End-to-End Encrypted'
+                    ? `Messaging ${activeChatPeer.display_name} (${activeChatPeer.login_id}) • ${
+                        activeChatPeer.is_online ? 'Online' : 'Offline Ready'
+                      }`
                     : activeChatGroup
-                    ? `Private Group (${activeChatGroup.member_count} Members) • Isolated & Encrypted`
+                    ? `Sending to all ${activeChatGroup.member_count} members in ${activeChatGroup.name}`
                     : 'Private Encrypted Channel'}
                 </p>
               </div>
@@ -1655,63 +1744,78 @@ export default function SecureMessengerPage() {
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Composer Bar */}
-          <form
-            onSubmit={handleSendText}
-            className="flex shrink-0 items-center gap-2 border-t border-slate-200 bg-[#F0F2F5] px-3 py-2.5 sm:px-4"
-          >
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => handleFileAttach(e, 'image')}
-            />
-            <input
-              ref={docInputRef}
-              type="file"
-              accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip,.csv"
-              className="hidden"
-              onChange={(e) => handleFileAttach(e, 'document')}
-            />
-
-            {settings.allow_file_share && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => imageInputRef.current?.click()}
-                  title="Send Image"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-200"
-                >
-                  <ImageIcon className="h-5 w-5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => docInputRef.current?.click()}
-                  title="Send Document"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-200"
-                >
-                  <FileText className="h-5 w-5" />
-                </button>
-              </>
-            )}
-
-            <input
-              type="text"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={isOnline ? 'Type an encrypted message...' : 'Offline — message will queue & auto-send...'}
-              className="flex-1 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 outline-none focus:border-[#00A884]"
-            />
-
-            <button
-              type="submit"
-              disabled={!draft.trim() || sending}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow transition hover:bg-[#008F6F] disabled:opacity-50"
+          {/* Active Recipient Bar + Composer */}
+          <div className="shrink-0 border-t border-slate-200 bg-[#F0F2F5]">
+            <div className="flex items-center justify-between border-b border-slate-200/70 bg-emerald-50/80 px-4 py-1 text-[11px] font-semibold text-emerald-900">
+              <span className="truncate">
+                Sending to: <strong>{activeChatTitle}</strong>
+                {activeChatPeer ? ` (@${activeChatPeer.login_id})` : ' (Private Group)'}
+              </span>
+              {sending && <span className="shrink-0 text-emerald-700">Uploading...</span>}
+            </div>
+            <form
+              onSubmit={handleSendText}
+              className="flex items-center gap-2 px-3 py-2.5 sm:px-4"
             >
-              <Send className="h-4 w-4" />
-            </button>
-          </form>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => handleFileAttach(e, 'image')}
+              />
+              <input
+                ref={docInputRef}
+                type="file"
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip,.csv"
+                className="hidden"
+                onChange={(e) => handleFileAttach(e, 'document')}
+              />
+
+              {settings.allow_file_share && (
+                <>
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => imageInputRef.current?.click()}
+                    title="Send Image"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-200 disabled:opacity-50"
+                  >
+                    <ImageIcon className="h-5 w-5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => docInputRef.current?.click()}
+                    title="Send Document"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-200 disabled:opacity-50"
+                  >
+                    <FileText className="h-5 w-5" />
+                  </button>
+                </>
+              )}
+
+              <input
+                type="text"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={
+                  isOnline
+                    ? `Message ${activeChatTitle}...`
+                    : `Offline — message to ${activeChatTitle} will auto-send...`
+                }
+                className="flex-1 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 outline-none focus:border-[#00A884]"
+              />
+
+              <button
+                type="submit"
+                disabled={!draft.trim() || sending}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow transition hover:bg-[#008F6F] disabled:opacity-50"
+              >
+                <Send className="h-4 w-4" />
+              </button>
+            </form>
+          </div>
         </section>
       </div>
 
