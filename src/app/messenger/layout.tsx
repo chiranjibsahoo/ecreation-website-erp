@@ -4,6 +4,10 @@ export const metadata: Metadata = {
   title: 'Ecreation SecureComm — Private Encrypted Messenger',
   description: 'Authorized private end-to-end encrypted messaging, file sharing, and WebRTC calling.',
   manifest: '/messenger-manifest.webmanifest',
+  icons: {
+    icon: '/icons/messenger-192.png',
+    apple: '/icons/messenger-apple-touch.png'
+  },
   robots: {
     index: false,
     follow: false,

@@ -1900,34 +1900,34 @@ export default function SecureMessengerPage() {
 
   // ==================== MAIN WHATSAPP-STYLE MESSENGER UI ====================
   return (
-    <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#EFEAE2]">
-      {/* Top Emerald Bar */}
-      <header className="flex shrink-0 items-center justify-between bg-[#075E54] px-3 py-2.5 text-white shadow-md sm:px-5">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#00A884] font-bold text-white shadow">
+    <div className="flex h-[100dvh] w-full max-w-[100vw] flex-col overflow-hidden bg-[#EFEAE2]">
+      {/* Top Emerald Bar (Responsive + iPhone Notch Safe-Area) */}
+      <header className="flex shrink-0 items-center justify-between gap-2 bg-[#075E54] px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] text-white shadow-md sm:px-5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-sm font-bold text-white shadow">
             {me.display_name.charAt(0).toUpperCase()}
           </div>
-          <div className="leading-tight">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-bold tracking-tight sm:text-base">{settings.app_name}</span>
-              <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-100">
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-sm font-bold tracking-tight sm:text-base">{settings.app_name}</span>
+              <span className="shrink-0 rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-100">
                 v{settings.app_version}
               </span>
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-emerald-100/90">
-              <span>{me.display_name}</span>
-              <span>•</span>
+            <div className="flex items-center gap-1.5 truncate text-[11px] text-emerald-100/90">
+              <span className="truncate">{me.display_name}</span>
+              <span className="shrink-0">•</span>
               {isOnline ? (
-                <span className="inline-flex items-center gap-1 text-emerald-200">
+                <span className="inline-flex shrink-0 items-center gap-1 text-emerald-200">
                   <Wifi className="h-3 w-3" /> Online
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 text-amber-300">
-                  <WifiOff className="h-3 w-3" /> Offline Mode
+                <span className="inline-flex shrink-0 items-center gap-1 text-amber-300">
+                  <WifiOff className="h-3 w-3" /> Offline
                 </span>
               )}
               {outboxCount > 0 && (
-                <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] text-amber-200">
+                <span className="shrink-0 rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] text-amber-200">
                   {outboxCount} queued
                 </span>
               )}
@@ -1935,7 +1935,7 @@ export default function SecureMessengerPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {needsUsageAccess && (
             <button
               onClick={() => window.MessengerBridge?.openUsageAccessSettings?.()}
@@ -2185,47 +2185,47 @@ export default function SecureMessengerPage() {
             mobileShowChat ? 'flex' : 'hidden md:flex'
           } min-w-0 flex-1 flex-col bg-[#EFEAE2]`}
         >
-          {/* Chat Header */}
-          <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-[#F0F2F5] px-3 py-2.5 sm:px-5">
-            <div className="flex min-w-0 items-center gap-2.5">
+          {/* Chat Header (Single-line responsive — never breaks on narrow phones) */}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-[#F0F2F5] px-2.5 py-2 sm:px-5 sm:py-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <button
                 onClick={() => setMobileShowChat(false)}
-                className="rounded-full p-1.5 text-slate-600 hover:bg-slate-200 md:hidden"
+                className="shrink-0 rounded-full p-1.5 text-slate-600 hover:bg-slate-200 md:hidden"
               >
                 <ArrowLeft className="h-5 w-5" />
               </button>
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white sm:h-10 sm:w-10">
                 {activeChatGroup ? (
-                  <Users className="h-5 w-5" />
+                  <Users className="h-4 w-4 sm:h-5 sm:w-5" />
                 ) : activeChatPeer?.device_type === 'desktop' ? (
-                  <Monitor className="h-5 w-5" />
+                  <Monitor className="h-4 w-4 sm:h-5 sm:w-5" />
                 ) : activeChatPeer?.device_type === 'laptop' ? (
-                  <Laptop className="h-5 w-5" />
+                  <Laptop className="h-4 w-4 sm:h-5 sm:w-5" />
                 ) : (
-                  <Smartphone className="h-5 w-5" />
+                  <Smartphone className="h-4 w-4 sm:h-5 sm:w-5" />
                 )}
               </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="rounded bg-[#075E54] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="shrink-0 rounded bg-[#075E54] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
                     {activeChatGroup ? 'Group' : 'Direct'}
                   </span>
                   <h2 className="truncate text-sm font-black text-slate-950">{activeChatTitle}</h2>
                 </div>
-                <p className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-600">
-                  <Lock className="h-3 w-3 text-emerald-600" />
-                  {activeChatPeer
-                    ? `Messaging ${activeChatPeer.display_name} (${activeChatPeer.login_id}) • ${
-                        activeChatPeer.is_online ? 'Online' : 'Offline Ready'
-                      }`
-                    : activeChatGroup
-                    ? `Sending to all ${activeChatGroup.member_count} members in ${activeChatGroup.name}`
-                    : 'Private Encrypted Channel'}
+                <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-slate-600">
+                  <Lock className="h-3 w-3 shrink-0 text-emerald-600" />
+                  <span className="truncate">
+                    {activeChatPeer
+                      ? `${activeChatPeer.is_online ? 'Online' : 'Offline Ready'} • @${activeChatPeer.login_id}`
+                      : activeChatGroup
+                      ? `${activeChatGroup.member_count} members • Encrypted Group`
+                      : 'Private Encrypted Channel'}
+                  </span>
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
               {settings.allow_audio_call && (
                 <button
                   onClick={() => startCall('audio')}
@@ -2373,9 +2373,9 @@ export default function SecureMessengerPage() {
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Active Recipient Bar + Composer */}
-          <div className="shrink-0 border-t border-slate-200 bg-[#F0F2F5]">
-            <div className="flex items-center justify-between border-b border-slate-200/70 bg-emerald-50/80 px-4 py-1 text-[11px] font-semibold text-emerald-900">
+          {/* Active Recipient Bar + Responsive Composer (Send button always visible on all phones!) */}
+          <div className="w-full shrink-0 overflow-hidden border-t border-slate-200 bg-[#F0F2F5] pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200/70 bg-emerald-50/80 px-3 py-1 text-[11px] font-semibold text-emerald-900 sm:px-4">
               <span className="truncate">
                 Sending to: <strong>{activeChatTitle}</strong>
                 {activeChatPeer ? ` (@${activeChatPeer.login_id})` : ' (Private Group)'}
@@ -2384,7 +2384,7 @@ export default function SecureMessengerPage() {
             </div>
             <form
               onSubmit={handleSendText}
-              className="flex items-center gap-2 px-3 py-2.5 sm:px-4"
+              className="flex w-full min-w-0 items-center gap-1.5 px-2 pt-2 sm:gap-2 sm:px-4 sm:py-2.5"
             >
               <input
                 ref={imageInputRef}
@@ -2408,7 +2408,7 @@ export default function SecureMessengerPage() {
                     disabled={sending}
                     onClick={() => imageInputRef.current?.click()}
                     title="Send Image"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-200 disabled:opacity-50"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-200 disabled:opacity-50 sm:h-10 sm:w-10"
                   >
                     <ImageIcon className="h-5 w-5" />
                   </button>
@@ -2417,7 +2417,7 @@ export default function SecureMessengerPage() {
                     disabled={sending}
                     onClick={() => docInputRef.current?.click()}
                     title="Send Document"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-200 disabled:opacity-50"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-200 disabled:opacity-50 sm:h-10 sm:w-10"
                   >
                     <FileText className="h-5 w-5" />
                   </button>
@@ -2431,15 +2431,16 @@ export default function SecureMessengerPage() {
                 placeholder={
                   isOnline
                     ? `Message ${activeChatTitle}...`
-                    : `Offline — message to ${activeChatTitle} will auto-send...`
+                    : `Offline — queued for ${activeChatTitle}...`
                 }
-                className="flex-1 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 outline-none focus:border-[#00A884]"
+                className="min-w-0 w-full flex-1 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-[#00A884] sm:px-4 sm:py-2.5"
               />
 
               <button
                 type="submit"
+                aria-label="Send message"
                 disabled={!draft.trim() || sending}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow transition hover:bg-[#008F6F] disabled:opacity-50"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow-md transition hover:bg-[#008F6F] disabled:bg-[#00A884]/45"
               >
                 <Send className="h-4 w-4" />
               </button>
