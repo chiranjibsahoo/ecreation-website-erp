@@ -31,6 +31,8 @@ import {
   Users,
   Video,
   VideoOff,
+  Volume2,
+  VolumeX,
   Wifi,
   WifiOff,
   X
@@ -368,6 +370,7 @@ export default function SecureMessengerPage() {
   const [toastMsg, setToastMsg] = useState('');
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [needsUsageAccess, setNeedsUsageAccess] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
 
   // Call & WebRTC State
   const [incomingCall, setIncomingCall] = useState<IncomingCallState | null>(null);
@@ -401,6 +404,92 @@ export default function SecureMessengerPage() {
   const fetchAbortRef = useRef<AbortController | null>(null);
   const roomCacheRef = useRef<Map<string, ChatMessage[]>>(new Map());
   const lastSyncedIsoRef = useRef<Map<string, string>>(new Map());
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const soundEnabledRef = useRef<boolean>(true);
+  const prevTotalUnreadRef = useRef<number>(-1);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  // Unlock Web Audio on first tap/keypress (required by iPhone Safari & Android Chrome)
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('ecreation_msg_sound_on');
+      if (saved === '0') {
+        setSoundEnabled(false);
+        soundEnabledRef.current = false;
+      }
+    } catch {
+      // ignore
+    }
+
+    const unlockAudio = () => {
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!audioCtxRef.current) {
+          audioCtxRef.current = new AudioCtx();
+        }
+        if (audioCtxRef.current.state === 'suspended') {
+          audioCtxRef.current.resume().catch(() => {});
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('keydown', unlockAudio);
+    };
+  }, []);
+
+  // Pleasant WhatsApp-style 2-note musical chime when a new message arrives
+  const playMessageChime = useCallback(() => {
+    if (!soundEnabledRef.current) return;
+    try {
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        navigator.vibrate(110);
+      }
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioCtx();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+
+      const now = ctx.currentTime;
+      const notes = [
+        { freq: 659.25, start: 0, dur: 0.16 }, // E5
+        { freq: 880.0, start: 0.11, dur: 0.28 } // A5
+      ];
+      for (const n of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(n.freq, now + n.start);
+        gain.gain.setValueAtTime(0.001, now + n.start);
+        gain.gain.exponentialRampToValueAtTime(0.14, now + n.start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + n.start + n.dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + n.start);
+        osc.stop(now + n.start + n.dur + 0.02);
+      }
+    } catch {
+      // ignore if browser blocks autoplay before gesture
+    }
+  }, []);
 
   useEffect(() => {
     meRef.current = me;
@@ -721,6 +810,18 @@ export default function SecureMessengerPage() {
       );
       const receipts = (data.receipts || []) as ReceiptItem[];
       const receiptMap = new Map(receipts.map((r) => [r.id, r]));
+
+      // Play pleasant chime if a genuinely new incoming message arrived after initial load
+      if (lastIso && deltaMsgs.length > 0 && meRef.current) {
+        const hasNewIncoming = deltaMsgs.some(
+          (m) =>
+            m.sender_id !== meRef.current?.id &&
+            !(roomCacheRef.current.get(targetRoom) || []).some((old) => old.id === m.id)
+        );
+        if (hasNewIncoming) {
+          playMessageChime();
+        }
+      }
 
       // Hydrate ONLY the newly arrived delta messages (never re-decrypts old ones!)
       const hydratedDelta = deltaMsgs.length > 0 ? await hydrateMessages(deltaMsgs, e2eeKey) : [];
@@ -1311,6 +1412,12 @@ export default function SecureMessengerPage() {
         if (data.unreadCounts && typeof data.unreadCounts === 'object') {
           const filtered = { ...(data.unreadCounts as Record<string, number>) };
           if (activeRoomRef.current) delete filtered[activeRoomRef.current];
+          const totalUnread = Object.values(filtered).reduce((a, b) => a + (Number(b) || 0), 0);
+          if (prevTotalUnreadRef.current >= 0 && totalUnread > prevTotalUnreadRef.current) {
+            playMessageChime();
+            showToast('New encrypted message received!');
+          }
+          prevTotalUnreadRef.current = totalUnread;
           setUnreadCounts(filtered);
         }
         const signals = (data.signals || []) as SignalRecord[];
@@ -1952,6 +2059,32 @@ export default function SecureMessengerPage() {
               <Download className="h-3.5 w-3.5" /> Install App
             </button>
           )}
+          <button
+            onClick={() => {
+              const next = !soundEnabled;
+              setSoundEnabled(next);
+              soundEnabledRef.current = next;
+              try {
+                localStorage.setItem('ecreation_msg_sound_on', next ? '1' : '0');
+              } catch {
+                // ignore
+              }
+              if (next) {
+                playMessageChime();
+                showToast('Message sound ON');
+              } else {
+                showToast('Message sound muted');
+              }
+            }}
+            title={soundEnabled ? 'Mute Message Sound' : 'Unmute Message Sound'}
+            className={`rounded-full p-2 transition ${
+              soundEnabled
+                ? 'bg-white/10 text-emerald-100 hover:bg-white/20'
+                : 'bg-amber-400/20 text-amber-200 hover:bg-amber-400/30'
+            }`}
+          >
+            {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </button>
           {notifPermission !== 'granted' && (
             <button
               onClick={enableNotifications}
