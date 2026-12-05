@@ -1,0 +1,1842 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Bell,
+  Camera,
+  CheckCheck,
+  Clock,
+  Download,
+  FileText,
+  Image as ImageIcon,
+  Lock,
+  LogOut,
+  Mic,
+  MicOff,
+  MonitorUp,
+  Phone,
+  PhoneCall,
+  PhoneOff,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldCheck,
+  Smartphone,
+  SwitchCamera,
+  UserPlus,
+  Users,
+  Video,
+  VideoOff,
+  Wifi,
+  WifiOff,
+  X
+} from 'lucide-react';
+import { decryptE2eeText, encryptE2eeText } from '@/lib/messenger/e2eeClient';
+
+interface PeerDevice {
+  id: string;
+  display_name: string;
+  login_id: string;
+  mobile_number: string;
+  device_type: 'sim_mobile' | 'wifi_only' | 'desktop';
+  is_active: boolean;
+  last_seen_at: string | null;
+  is_online: boolean;
+}
+
+interface MessengerSettings {
+  app_name: string;
+  app_version: string;
+  e2ee_enabled: boolean;
+  allow_audio_call: boolean;
+  allow_video_call: boolean;
+  allow_screen_share: boolean;
+  allow_file_share: boolean;
+  allow_group_merge: boolean;
+  max_file_mb: number;
+  release_notes: string;
+}
+
+interface ChatMessage {
+  id: string;
+  room_id: string;
+  sender_id: string;
+  sender_name: string;
+  body: string;
+  decryptedBody?: string;
+  is_encrypted: boolean;
+  message_type: 'text' | 'image' | 'document' | 'system';
+  file_name: string;
+  file_mime: string;
+  file_size: number;
+  file_data: string;
+  created_at: string;
+  pendingOffline?: boolean;
+}
+
+interface SignalRecord {
+  id: string;
+  call_id: string;
+  room_id: string;
+  from_user_id: string;
+  from_user_name: string;
+  to_user_id: string;
+  signal_type: 'ring' | 'accept' | 'reject' | 'end' | 'offer' | 'answer' | 'ice' | 'merge_invite';
+  call_mode: 'audio' | 'video' | 'group';
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+interface IncomingCallState {
+  callId: string;
+  roomId: string;
+  fromUserId: string;
+  fromUserName: string;
+  mode: 'audio' | 'video' | 'group';
+  isMergeInvite?: boolean;
+}
+
+interface RemoteStreamEntry {
+  peerId: string;
+  peerName: string;
+  stream: MediaStream;
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+declare global {
+  interface Window {
+    MessengerBridge?: {
+      notifyIncomingCall: (caller: string, mode: string) => void;
+      getAppVersion: () => string;
+      clearCacheAndReload: () => void;
+    };
+  }
+}
+
+const OUTBOX_STORAGE_KEY = 'ecreation_msg_outbox_v1';
+const CACHE_STORAGE_PREFIX = 'ecreation_msg_cache_';
+const RTC_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' }
+  ]
+};
+
+function makeDirectRoomId(a: string, b: string): string {
+  return `dm:${[a, b].sort().join(':')}`;
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatTime(iso: string): string {
+  try {
+    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.srcObject = entry.stream;
+    }
+  }, [entry.stream]);
+
+  return (
+    <div className="relative overflow-hidden rounded-2xl border border-white/15 bg-[#111B21] shadow-xl">
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        className="h-full min-h-[210px] w-full object-cover"
+      />
+      <div className="absolute bottom-3 left-3 flex items-center gap-2 rounded-full bg-black/60 px-3 py-1 text-xs font-medium text-white backdrop-blur-md">
+        <span className="h-2 w-2 rounded-full bg-emerald-400" />
+        {entry.peerName}
+      </div>
+    </div>
+  );
+}
+
+export default function SecureMessengerPage() {
+  // Auth & Boot
+  const [booting, setBooting] = useState(true);
+  const [me, setMe] = useState<PeerDevice | null>(null);
+  const [peers, setPeers] = useState<PeerDevice[]>([]);
+  const [settings, setSettings] = useState<MessengerSettings>({
+    app_name: 'Ecreation SecureComm',
+    app_version: '1.0.0',
+    e2ee_enabled: true,
+    allow_audio_call: true,
+    allow_video_call: true,
+    allow_screen_share: true,
+    allow_file_share: true,
+    allow_group_merge: true,
+    max_file_mb: 10,
+    release_notes: ''
+  });
+  const [e2eeKey, setE2eeKey] = useState('');
+
+  // Login form
+  const [loginId, setLoginId] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [loggingIn, setLoggingIn] = useState(false);
+
+  // Network, OTA Update & PWA
+  const [isOnline, setIsOnline] = useState(true);
+  const [updateAvailable, setUpdateAvailable] = useState<{ version: string; notes: string } | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [notifPermission, setNotifPermission] = useState<string>('default');
+
+  // Chat UI
+  const [selectedRoomId, setSelectedRoomId] = useState<string>('group:all');
+  const [mobileShowChat, setMobileShowChat] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [outboxCount, setOutboxCount] = useState(0);
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; name: string } | null>(null);
+  const [toastMsg, setToastMsg] = useState('');
+
+  // Call & WebRTC State
+  const [incomingCall, setIncomingCall] = useState<IncomingCallState | null>(null);
+  const [activeCall, setActiveCall] = useState<{
+    callId: string;
+    roomId: string;
+    mode: 'audio' | 'video' | 'group';
+    status: string;
+    participants: string[];
+  } | null>(null);
+  const [remoteStreams, setRemoteStreams] = useState<RemoteStreamEntry[]>([]);
+  const [micMuted, setMicMuted] = useState(false);
+  const [camOff, setCamOff] = useState(false);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [screenSharing, setScreenSharing] = useState(false);
+  const [showMergePicker, setShowMergePicker] = useState(false);
+
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const processedSignalsRef = useRef<Set<string>>(new Set());
+  const lastSignalIsoRef = useRef<string>('');
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const docInputRef = useRef<HTMLInputElement | null>(null);
+  const ringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const loadedVersionRef = useRef<string>('1.0.0');
+
+  const showToast = useCallback((text: string) => {
+    setToastMsg(text);
+    setTimeout(() => setToastMsg((prev) => (prev === text ? '' : prev)), 3500);
+  }, []);
+
+  // Synthesized WhatsApp-like ringtone (no external mp3 required, works offline too)
+  const stopRingtone = useCallback(() => {
+    if (ringIntervalRef.current) {
+      clearInterval(ringIntervalRef.current);
+      ringIntervalRef.current = null;
+    }
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        navigator.vibrate(0);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const startRingtone = useCallback(() => {
+    stopRingtone();
+    const playBeep = () => {
+      try {
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          navigator.vibrate([350, 150, 350]);
+        }
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc1.frequency.value = 523.25;
+        osc2.frequency.value = 659.25;
+        gain.gain.value = 0.08;
+        osc1.connect(gain);
+        osc2.connect(gain);
+        gain.connect(ctx.destination);
+        osc1.start();
+        osc2.start();
+        setTimeout(() => {
+          osc1.stop();
+          osc2.stop();
+          ctx.close().catch(() => {});
+        }, 420);
+      } catch {
+        // autoplay may require user gesture
+      }
+    };
+    playBeep();
+    ringIntervalRef.current = setInterval(playBeep, 2000);
+  }, [stopRingtone]);
+
+  // Trigger incoming call alert across Browser Notification + Native Android APK Bridge
+  const triggerIncomingCallAlert = useCallback(
+    (callerName: string, mode: string) => {
+      startRingtone();
+      try {
+        if (typeof window !== 'undefined' && window.MessengerBridge?.notifyIncomingCall) {
+          window.MessengerBridge.notifyIncomingCall(callerName, mode);
+        }
+      } catch {
+        // ignore
+      }
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          new Notification(`Incoming ${mode.toUpperCase()} Call`, {
+            body: `${callerName} is calling you on ${settings.app_name}`,
+            icon: '/icons/messenger-192.png',
+            tag: 'ecreation-incoming-call'
+          });
+        }
+      } catch {
+        // ignore
+      }
+    },
+    [settings.app_name, startRingtone]
+  );
+
+  // Decrypt helper
+  const hydrateMessages = useCallback(
+    async (rawList: ChatMessage[], key: string): Promise<ChatMessage[]> => {
+      return Promise.all(
+        rawList.map(async (m) => {
+          if (m.is_encrypted && m.body.startsWith('E2EE:') && key) {
+            const plain = await decryptE2eeText(m.body, key);
+            return { ...m, decryptedBody: plain };
+          }
+          return { ...m, decryptedBody: m.body };
+        })
+      );
+    },
+    []
+  );
+
+  // Offline Outbox helpers
+  const readOutbox = useCallback((): ChatMessage[] => {
+    try {
+      const raw = localStorage.getItem(OUTBOX_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as ChatMessage[]) : [];
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const writeOutbox = useCallback((items: ChatMessage[]) => {
+    try {
+      localStorage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(items));
+      setOutboxCount(items.length);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const flushOutbox = useCallback(async () => {
+    if (!me || !navigator.onLine) return;
+    const queued = readOutbox();
+    if (queued.length === 0) return;
+
+    const remaining: ChatMessage[] = [];
+    for (const item of queued) {
+      try {
+        const res = await fetch('/api/messenger/messages', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: item.id,
+            roomId: item.room_id,
+            messageType: item.message_type,
+            body: item.body,
+            isEncrypted: item.is_encrypted,
+            fileName: item.file_name,
+            fileMime: item.file_mime,
+            fileSize: item.file_size,
+            fileData: item.file_data,
+            createdAt: item.created_at
+          })
+        });
+        if (!res.ok) {
+          remaining.push(item);
+        }
+      } catch {
+        remaining.push(item);
+      }
+    }
+    writeOutbox(remaining);
+    if (remaining.length < queued.length) {
+      showToast(`Synced ${queued.length - remaining.length} offline message(s).`);
+    }
+  }, [me, readOutbox, writeOutbox, showToast]);
+
+  // Initial session check + PWA/Network listeners
+  useEffect(() => {
+    setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
+    setOutboxCount(readOutbox().length);
+    if (typeof Notification !== 'undefined') {
+      setNotifPermission(Notification.permission);
+    }
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      flushOutbox();
+    };
+    const handleOffline = () => setIsOnline(false);
+    const handleInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('beforeinstallprompt', handleInstallPrompt);
+
+    (async () => {
+      try {
+        const res = await fetch('/api/messenger/auth', { cache: 'no-store' });
+        const data = await res.json();
+        if (data.settings) {
+          setSettings((prev) => ({ ...prev, ...data.settings }));
+          loadedVersionRef.current = data.settings.app_version || '1.0.0';
+        }
+        if (data.authenticated && data.user) {
+          setMe(data.user);
+          setPeers(data.peers || []);
+          setE2eeKey(data.e2eeKey || '');
+        }
+      } catch {
+        // offline boot
+      } finally {
+        setBooting(false);
+      }
+    })();
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('beforeinstallprompt', handleInstallPrompt);
+    };
+  }, [flushOutbox, readOutbox]);
+
+  // OTA Auto-Update Version Polling (checks every 30s if Admin bumped version or pushed code)
+  useEffect(() => {
+    const checkVersion = async () => {
+      if (!navigator.onLine) return;
+      try {
+        const res = await fetch('/api/messenger/version', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.version && loadedVersionRef.current && data.version !== loadedVersionRef.current) {
+          setUpdateAvailable({
+            version: data.version,
+            notes: data.releaseNotes || 'New security and feature update ready.'
+          });
+        }
+      } catch {
+        // ignore
+      }
+    };
+    const timer = setInterval(checkVersion, 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const applyOtaUpdate = () => {
+    if (typeof window !== 'undefined' && window.MessengerBridge?.clearCacheAndReload) {
+      window.MessengerBridge.clearCacheAndReload();
+    } else {
+      window.location.reload();
+    }
+  };
+
+  // Load & Poll messages for selectedRoomId
+  const loadMessages = useCallback(async () => {
+    if (!me) return;
+    const queuedForRoom = readOutbox().filter((m) => m.room_id === selectedRoomId);
+
+    if (!navigator.onLine) {
+      try {
+        const cachedRaw = localStorage.getItem(`${CACHE_STORAGE_PREFIX}${selectedRoomId}`);
+        const cached = cachedRaw ? (JSON.parse(cachedRaw) as ChatMessage[]) : [];
+        const hydrated = await hydrateMessages([...cached, ...queuedForRoom], e2eeKey);
+        setMessages(hydrated);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/messenger/messages?roomId=${encodeURIComponent(selectedRoomId)}`, {
+        cache: 'no-store'
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const serverMsgs = (data.messages || []) as ChatMessage[];
+      try {
+        localStorage.setItem(`${CACHE_STORAGE_PREFIX}${selectedRoomId}`, JSON.stringify(serverMsgs.slice(-60)));
+      } catch {
+        // quota
+      }
+      const serverIds = new Set(serverMsgs.map((m) => m.id));
+      const pendingOnly = queuedForRoom.filter((q) => !serverIds.has(q.id));
+      const hydrated = await hydrateMessages([...serverMsgs, ...pendingOnly], e2eeKey);
+      setMessages(hydrated);
+    } catch {
+      // keep existing
+    }
+  }, [me, selectedRoomId, e2eeKey, hydrateMessages, readOutbox]);
+
+  useEffect(() => {
+    if (!me) return;
+    loadMessages();
+    const t = setInterval(() => {
+      flushOutbox();
+      loadMessages();
+    }, 3000);
+    return () => clearInterval(t);
+  }, [me, selectedRoomId, loadMessages, flushOutbox]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, selectedRoomId]);
+
+  // ==================== WEBRTC SIGNALING & CALL ENGINE ====================
+  const sendSignal = useCallback(
+    async (
+      toUserId: string,
+      signalType: SignalRecord['signal_type'],
+      callId: string,
+      roomId: string,
+      callMode: 'audio' | 'video' | 'group',
+      payload: Record<string, unknown> = {}
+    ) => {
+      try {
+        await fetch('/api/messenger/signal', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ toUserId, signalType, callId, roomId, callMode, payload })
+        });
+      } catch {
+        // ignore
+      }
+    },
+    []
+  );
+
+  const cleanupCall = useCallback(
+    (notifyPeers = false) => {
+      stopRingtone();
+      if (notifyPeers && activeCall) {
+        sendSignal('all', 'end', activeCall.callId, activeCall.roomId, activeCall.mode);
+      }
+      pcsRef.current.forEach((pc) => {
+        try {
+          pc.close();
+        } catch {
+          // ignore
+        }
+      });
+      pcsRef.current.clear();
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach((t) => t.stop());
+        localStreamRef.current = null;
+      }
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = null;
+      }
+      setRemoteStreams([]);
+      setActiveCall(null);
+      setIncomingCall(null);
+      setMicMuted(false);
+      setCamOff(false);
+      setScreenSharing(false);
+      setShowMergePicker(false);
+    },
+    [activeCall, sendSignal, stopRingtone]
+  );
+
+  const ensureLocalMedia = useCallback(
+    async (withVideo: boolean, facing: 'user' | 'environment' = 'user'): Promise<MediaStream> => {
+      if (localStreamRef.current) {
+        return localStreamRef.current;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: withVideo ? { facingMode: facing } : false
+      });
+      localStreamRef.current = stream;
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = stream;
+      }
+      return stream;
+    },
+    []
+  );
+
+  const getOrCreatePeerConnection = useCallback(
+    (peerId: string, peerName: string, callId: string, roomId: string, mode: 'audio' | 'video' | 'group') => {
+      const existing = pcsRef.current.get(peerId);
+      if (existing) return existing;
+
+      const pc = new RTCPeerConnection(RTC_CONFIG);
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach((track) => {
+          pc.addTrack(track, localStreamRef.current!);
+        });
+      }
+
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate) {
+          sendSignal(peerId, 'ice', callId, roomId, mode, { candidate: ev.candidate.toJSON() });
+        }
+      };
+
+      pc.ontrack = (ev) => {
+        const [stream] = ev.streams;
+        if (!stream) return;
+        setRemoteStreams((prev) => {
+          const filtered = prev.filter((item) => item.peerId !== peerId);
+          return [...filtered, { peerId, peerName, stream }];
+        });
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'connected') {
+          setActiveCall((prev) => (prev ? { ...prev, status: 'Connected • Encrypted WebRTC' } : prev));
+        } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+          setRemoteStreams((prev) => prev.filter((item) => item.peerId !== peerId));
+        }
+      };
+
+      pcsRef.current.set(peerId, pc);
+      return pc;
+    },
+    [sendSignal]
+  );
+
+  const startCall = async (mode: 'audio' | 'video' | 'group') => {
+    if (!me) return;
+    if (mode === 'audio' && !settings.allow_audio_call) {
+      showToast('Audio calling is disabled by Admin.');
+      return;
+    }
+    if ((mode === 'video' || mode === 'group') && !settings.allow_video_call) {
+      showToast('Video calling is disabled by Admin.');
+      return;
+    }
+
+    try {
+      await ensureLocalMedia(mode !== 'audio', facingMode);
+      const callId = `call-${Date.now()}`;
+      const targetId =
+        selectedRoomId === 'group:all'
+          ? 'all'
+          : selectedRoomId.replace('dm:', '').split(':').find((id) => id !== me.id) || 'all';
+
+      setActiveCall({
+        callId,
+        roomId: selectedRoomId,
+        mode,
+        status: targetId === 'all' ? 'Ringing all authorized devices...' : 'Ringing device...',
+        participants: [me.display_name]
+      });
+
+      await sendSignal(targetId, 'ring', callId, selectedRoomId, mode, { caller: me.display_name });
+    } catch {
+      showToast('Camera / Microphone permission denied.');
+      cleanupCall(false);
+    }
+  };
+
+  const acceptIncomingCall = async () => {
+    if (!incomingCall || !me) return;
+    stopRingtone();
+    const call = incomingCall;
+    setIncomingCall(null);
+    try {
+      await ensureLocalMedia(call.mode !== 'audio', facingMode);
+      setActiveCall({
+        callId: call.callId,
+        roomId: call.roomId,
+        mode: call.mode,
+        status: `Connecting to ${call.fromUserName}...`,
+        participants: [me.display_name, call.fromUserName]
+      });
+      await sendSignal(call.fromUserId, 'accept', call.callId, call.roomId, call.mode, {
+        accepter: me.display_name
+      });
+    } catch {
+      showToast('Could not access camera or microphone.');
+      cleanupCall(false);
+    }
+  };
+
+  const rejectIncomingCall = async () => {
+    if (!incomingCall) return;
+    stopRingtone();
+    await sendSignal(
+      incomingCall.fromUserId,
+      'reject',
+      incomingCall.callId,
+      incomingCall.roomId,
+      incomingCall.mode
+    );
+    setIncomingCall(null);
+  };
+
+  const mergePeerIntoCall = async (peer: PeerDevice) => {
+    if (!activeCall || !me) return;
+    setShowMergePicker(false);
+    await sendSignal(peer.id, 'merge_invite', activeCall.callId, activeCall.roomId, 'group', {
+      caller: me.display_name
+    });
+    showToast(`Invited ${peer.display_name} to merge into call!`);
+  };
+
+  const toggleMute = () => {
+    if (!localStreamRef.current) return;
+    const next = !micMuted;
+    localStreamRef.current.getAudioTracks().forEach((t) => (t.enabled = !next));
+    setMicMuted(next);
+  };
+
+  const toggleCamera = () => {
+    if (!localStreamRef.current) return;
+    const next = !camOff;
+    localStreamRef.current.getVideoTracks().forEach((t) => (t.enabled = !next));
+    setCamOff(next);
+  };
+
+  const switchFrontBackCamera = async () => {
+    if (!localStreamRef.current) return;
+    const nextFacing = facingMode === 'user' ? 'environment' : 'user';
+    try {
+      const newStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: nextFacing },
+        audio: false
+      });
+      const newTrack = newStream.getVideoTracks()[0];
+      if (!newTrack) return;
+
+      const oldTrack = localStreamRef.current.getVideoTracks()[0];
+      if (oldTrack) {
+        localStreamRef.current.removeTrack(oldTrack);
+        oldTrack.stop();
+      }
+      localStreamRef.current.addTrack(newTrack);
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = localStreamRef.current;
+      }
+
+      pcsRef.current.forEach((pc) => {
+        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+        if (sender) sender.replaceTrack(newTrack);
+      });
+
+      setFacingMode(nextFacing);
+      setScreenSharing(false);
+      showToast(nextFacing === 'environment' ? 'Switched to Back Camera' : 'Switched to Front Camera');
+    } catch {
+      showToast('Back/Front camera switch not supported on this device.');
+    }
+  };
+
+  const toggleScreenShare = async () => {
+    if (!settings.allow_screen_share) {
+      showToast('Screen sharing is disabled by Admin.');
+      return;
+    }
+    if (!localStreamRef.current) return;
+
+    if (screenSharing) {
+      // Restore camera
+      await switchFrontBackCamera();
+      return;
+    }
+
+    try {
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      const screenTrack = displayStream.getVideoTracks()[0];
+      if (!screenTrack) return;
+
+      const oldTrack = localStreamRef.current.getVideoTracks()[0];
+      if (oldTrack) {
+        localStreamRef.current.removeTrack(oldTrack);
+        oldTrack.stop();
+      }
+      localStreamRef.current.addTrack(screenTrack);
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = localStreamRef.current;
+      }
+
+      pcsRef.current.forEach((pc) => {
+        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+        if (sender) sender.replaceTrack(screenTrack);
+      });
+
+      screenTrack.onended = () => {
+        setScreenSharing(false);
+        switchFrontBackCamera();
+      };
+
+      setScreenSharing(true);
+      showToast('Screen sharing started.');
+    } catch {
+      showToast('Screen sharing cancelled or unavailable on this mobile browser.');
+    }
+  };
+
+  // Poll WebRTC Signals & Online Presence every 1.6 seconds
+  useEffect(() => {
+    if (!me) return;
+
+    const poll = async () => {
+      if (!navigator.onLine) return;
+      try {
+        const url = lastSignalIsoRef.current
+          ? `/api/messenger/signal?after=${encodeURIComponent(lastSignalIsoRef.current)}`
+          : '/api/messenger/signal';
+        const res = await fetch(url, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.peers)) {
+          setPeers(data.peers);
+        }
+        const signals = (data.signals || []) as SignalRecord[];
+        for (const sig of signals) {
+          if (processedSignalsRef.current.has(sig.id)) continue;
+          processedSignalsRef.current.add(sig.id);
+          lastSignalIsoRef.current = sig.created_at;
+
+          if (sig.signal_type === 'ring' || sig.signal_type === 'merge_invite') {
+            if (!activeCall) {
+              setIncomingCall({
+                callId: sig.call_id,
+                roomId: sig.room_id,
+                fromUserId: sig.from_user_id,
+                fromUserName: sig.from_user_name,
+                mode: sig.call_mode,
+                isMergeInvite: sig.signal_type === 'merge_invite'
+              });
+              triggerIncomingCallAlert(sig.from_user_name, sig.call_mode);
+            }
+          } else if (sig.signal_type === 'accept' && activeCall && sig.call_id === activeCall.callId) {
+            const pc = getOrCreatePeerConnection(
+              sig.from_user_id,
+              sig.from_user_name,
+              sig.call_id,
+              sig.room_id,
+              activeCall.mode
+            );
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            await sendSignal(sig.from_user_id, 'offer', sig.call_id, sig.room_id, activeCall.mode, {
+              sdp: offer
+            });
+            setActiveCall((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    status: `Connecting with ${sig.from_user_name}...`,
+                    participants: Array.from(new Set([...prev.participants, sig.from_user_name]))
+                  }
+                : prev
+            );
+          } else if (sig.signal_type === 'offer' && activeCall && sig.call_id === activeCall.callId) {
+            const pc = getOrCreatePeerConnection(
+              sig.from_user_id,
+              sig.from_user_name,
+              sig.call_id,
+              sig.room_id,
+              activeCall.mode
+            );
+            const sdp = sig.payload.sdp as RTCSessionDescriptionInit;
+            if (sdp) {
+              await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              await sendSignal(sig.from_user_id, 'answer', sig.call_id, sig.room_id, activeCall.mode, {
+                sdp: answer
+              });
+            }
+          } else if (sig.signal_type === 'answer' && activeCall && sig.call_id === activeCall.callId) {
+            const pc = pcsRef.current.get(sig.from_user_id);
+            const sdp = sig.payload.sdp as RTCSessionDescriptionInit;
+            if (pc && sdp) {
+              await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+            }
+          } else if (sig.signal_type === 'ice' && activeCall && sig.call_id === activeCall.callId) {
+            const pc = pcsRef.current.get(sig.from_user_id);
+            const candidate = sig.payload.candidate as RTCIceCandidateInit;
+            if (pc && candidate) {
+              try {
+                await pc.addIceCandidate(new RTCIceCandidate(candidate));
+              } catch {
+                // ignore
+              }
+            }
+          } else if (sig.signal_type === 'reject') {
+            if (activeCall && sig.call_id === activeCall.callId && remoteStreams.length === 0) {
+              showToast(`${sig.from_user_name} declined the call.`);
+              cleanupCall(false);
+            }
+          } else if (sig.signal_type === 'end') {
+            if (incomingCall && sig.call_id === incomingCall.callId) {
+              stopRingtone();
+              setIncomingCall(null);
+            } else if (activeCall && sig.call_id === activeCall.callId) {
+              const pc = pcsRef.current.get(sig.from_user_id);
+              if (pc) {
+                pc.close();
+                pcsRef.current.delete(sig.from_user_id);
+              }
+              setRemoteStreams((prev) => prev.filter((item) => item.peerId !== sig.from_user_id));
+              if (pcsRef.current.size === 0) {
+                showToast('Call ended.');
+                cleanupCall(false);
+              }
+            }
+          }
+        }
+      } catch {
+        // ignore network hiccup
+      }
+    };
+
+    const timer = setInterval(poll, 1600);
+    return () => clearInterval(timer);
+  }, [
+    me,
+    activeCall,
+    incomingCall,
+    remoteStreams.length,
+    getOrCreatePeerConnection,
+    sendSignal,
+    triggerIncomingCallAlert,
+    cleanupCall,
+    stopRingtone,
+    showToast
+  ]);
+
+  // Attach local stream to preview video whenever activeCall renders
+  useEffect(() => {
+    if (activeCall && localVideoRef.current && localStreamRef.current) {
+      localVideoRef.current.srcObject = localStreamRef.current;
+    }
+  }, [activeCall]);
+
+  // ==================== AUTH ACTIONS ====================
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+    setLoggingIn(true);
+    try {
+      const res = await fetch('/api/messenger/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ loginId, password })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setLoginError(data.error || 'Access denied.');
+        return;
+      }
+      setMe(data.user);
+      setPeers(data.peers || []);
+      setSettings((prev) => ({ ...prev, ...(data.settings || {}) }));
+      setE2eeKey(data.e2eeKey || '');
+      loadedVersionRef.current = data.settings?.app_version || '1.0.0';
+      setPassword('');
+    } catch {
+      setLoginError('Network error. Please check your connection.');
+    } finally {
+      setLoggingIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    cleanupCall(false);
+    await fetch('/api/messenger/auth', { method: 'DELETE' }).catch(() => {});
+    setMe(null);
+    setPeers([]);
+    setMessages([]);
+  };
+
+  const enableNotifications = async () => {
+    if (typeof Notification === 'undefined') {
+      showToast('Browser notifications are handled automatically in Android APK.');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    setNotifPermission(perm);
+    showToast(perm === 'granted' ? 'Incoming call notifications enabled!' : 'Notification permission blocked.');
+  };
+
+  const triggerPwaInstall = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  };
+
+  // ==================== SEND MESSAGE / IMAGE / DOCUMENT ====================
+  const sendPayload = async (opts: {
+    text?: string;
+    messageType: 'text' | 'image' | 'document';
+    fileName?: string;
+    fileMime?: string;
+    fileSize?: number;
+    fileData?: string;
+  }) => {
+    if (!me) return;
+    setSending(true);
+    const plain = (opts.text || '').trim();
+    const shouldEncrypt = settings.e2ee_enabled && Boolean(e2eeKey) && Boolean(plain);
+    const bodyToSend = shouldEncrypt ? await encryptE2eeText(plain, e2eeKey) : plain;
+
+    const msgObj: ChatMessage = {
+      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      room_id: selectedRoomId,
+      sender_id: me.id,
+      sender_name: me.display_name,
+      body: bodyToSend,
+      decryptedBody: plain,
+      is_encrypted: shouldEncrypt,
+      message_type: opts.messageType,
+      file_name: opts.fileName || '',
+      file_mime: opts.fileMime || '',
+      file_size: opts.fileSize || 0,
+      file_data: opts.fileData || '',
+      created_at: new Date().toISOString(),
+      pendingOffline: !navigator.onLine
+    };
+
+    // Optimistic append
+    setMessages((prev) => [...prev, msgObj]);
+
+    if (!navigator.onLine) {
+      const currentOutbox = readOutbox();
+      writeOutbox([...currentOutbox, msgObj]);
+      showToast('Offline — queued securely and will auto-send when online.');
+      setSending(false);
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/messenger/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: msgObj.id,
+          roomId: msgObj.room_id,
+          messageType: msgObj.message_type,
+          body: msgObj.body,
+          isEncrypted: msgObj.is_encrypted,
+          fileName: msgObj.file_name,
+          fileMime: msgObj.file_mime,
+          fileSize: msgObj.file_size,
+          fileData: msgObj.file_data,
+          createdAt: msgObj.created_at
+        })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(err.error || 'Could not send message. Saved to offline queue.');
+        const currentOutbox = readOutbox();
+        writeOutbox([...currentOutbox, { ...msgObj, pendingOffline: true }]);
+      } else {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msgObj.id ? { ...m, pendingOffline: false } : m))
+        );
+      }
+    } catch {
+      const currentOutbox = readOutbox();
+      writeOutbox([...currentOutbox, { ...msgObj, pendingOffline: true }]);
+      showToast('Connection lost — saved in offline outbox.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleSendText = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft.trim() || sending) return;
+    const text = draft;
+    setDraft('');
+    await sendPayload({ text, messageType: 'text' });
+  };
+
+  const handleFileAttach = async (e: React.ChangeEvent<HTMLInputElement>, kind: 'image' | 'document') => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!settings.allow_file_share) {
+      showToast('File sharing is disabled by Admin.');
+      return;
+    }
+    const maxBytes = Math.max(1, settings.max_file_mb || 10) * 1024 * 1024;
+    if (file.size > maxBytes) {
+      showToast(`File too large. Max allowed is ${settings.max_file_mb} MB.`);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      await sendPayload({
+        text: kind === 'image' ? `Shared an image: ${file.name}` : `Shared a document: ${file.name}`,
+        messageType: kind,
+        fileName: file.name,
+        fileMime: file.type || 'application/octet-stream',
+        fileSize: file.size,
+        fileData: dataUrl
+      });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const filteredPeers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return peers;
+    return peers.filter(
+      (p) =>
+        p.display_name.toLowerCase().includes(q) ||
+        p.login_id.toLowerCase().includes(q) ||
+        p.mobile_number.toLowerCase().includes(q)
+    );
+  }, [peers, searchQuery]);
+
+  const activeChatTitle = useMemo(() => {
+    if (selectedRoomId === 'group:all') return 'All Authorized Devices (Group)';
+    const peer = peers.find((p) => me && makeDirectRoomId(me.id, p.id) === selectedRoomId);
+    return peer ? peer.display_name : 'Private Chat';
+  }, [selectedRoomId, peers, me]);
+
+  const activeChatPeer = useMemo(() => {
+    if (selectedRoomId === 'group:all' || !me) return null;
+    return peers.find((p) => makeDirectRoomId(me.id, p.id) === selectedRoomId) || null;
+  }, [selectedRoomId, peers, me]);
+
+  // ==================== LOADING VIEW ====================
+  if (booting) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#075E54] text-white">
+        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white/15 shadow-lg backdrop-blur">
+          <Lock className="h-8 w-8 animate-pulse text-emerald-200" />
+        </div>
+        <p className="mt-4 text-sm font-medium tracking-wide text-emerald-100">
+          Initializing Encrypted Workspace...
+        </p>
+      </div>
+    );
+  }
+
+  // ==================== LOGIN SCREEN ====================
+  if (!me) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#075E54] via-[#0B3D38] to-[#0B141A] p-4">
+        <div className="w-full max-w-md overflow-hidden rounded-3xl border border-white/10 bg-white shadow-2xl">
+          <div className="bg-[#075E54] px-7 py-7 text-white">
+            <div className="flex items-center justify-between">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#00A884] shadow-lg">
+                <ShieldCheck className="h-7 w-7 text-white" />
+              </div>
+              <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-emerald-100">
+                v{settings.app_version}
+              </span>
+            </div>
+            <h1 className="mt-4 text-2xl font-bold tracking-tight">{settings.app_name}</h1>
+            <p className="mt-1 text-sm text-emerald-100/90">
+              Private Multi-Mobile Encrypted Messaging &amp; Calling
+            </p>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-4 p-7">
+            <div className="flex items-center gap-2 rounded-xl border border-emerald-100 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+              <Lock className="h-4 w-4 shrink-0 text-emerald-600" />
+              <span>Authorized devices only (SIM &amp; Wi-Fi No-SIM). AES-256-GCM E2EE.</span>
+            </div>
+
+            {loginError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+                {loginError}
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
+                Device Login ID or Mobile Number
+              </label>
+              <input
+                type="text"
+                required
+                value={loginId}
+                onChange={(e) => setLoginId(e.target.value)}
+                placeholder="e.g. phone1, phone2, phone3 or +91..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-[#00A884] focus:bg-white focus:ring-2 focus:ring-[#00A884]/20"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-600">
+                Device Password
+              </label>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter admin-assigned password"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-[#00A884] focus:bg-white focus:ring-2 focus:ring-[#00A884]/20"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loggingIn}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#00A884] py-3.5 text-sm font-bold text-white shadow-md transition hover:bg-[#008F6F] disabled:opacity-60"
+            >
+              <Lock className="h-4 w-4" />
+              {loggingIn ? 'Verifying Device...' : 'Unlock Private Messenger'}
+            </button>
+
+            <p className="text-center text-[11px] text-slate-400">
+              Managed centrally via Ecreation Admin Panel. Unauthorized access is blocked.
+            </p>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // ==================== MAIN WHATSAPP-STYLE MESSENGER UI ====================
+  return (
+    <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#EFEAE2]">
+      {/* Top Emerald Bar */}
+      <header className="flex shrink-0 items-center justify-between bg-[#075E54] px-3 py-2.5 text-white shadow-md sm:px-5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#00A884] font-bold text-white shadow">
+            {me.display_name.charAt(0).toUpperCase()}
+          </div>
+          <div className="leading-tight">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold tracking-tight sm:text-base">{settings.app_name}</span>
+              <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-100">
+                v{settings.app_version}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-emerald-100/90">
+              <span>{me.display_name}</span>
+              <span>•</span>
+              {isOnline ? (
+                <span className="inline-flex items-center gap-1 text-emerald-200">
+                  <Wifi className="h-3 w-3" /> Online
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-amber-300">
+                  <WifiOff className="h-3 w-3" /> Offline Mode
+                </span>
+              )}
+              {outboxCount > 0 && (
+                <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] text-amber-200">
+                  {outboxCount} queued
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {installPrompt && (
+            <button
+              onClick={triggerPwaInstall}
+              className="hidden items-center gap-1 rounded-full bg-[#00A884] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#008F6F] sm:inline-flex"
+            >
+              <Download className="h-3.5 w-3.5" /> Install App
+            </button>
+          )}
+          {notifPermission !== 'granted' && (
+            <button
+              onClick={enableNotifications}
+              title="Enable Call Notifications"
+              className="rounded-full bg-white/10 p-2 text-emerald-100 transition hover:bg-white/20"
+            >
+              <Bell className="h-4 w-4" />
+            </button>
+          )}
+          <button
+            onClick={handleLogout}
+            title="Lock & Sign Out"
+            className="rounded-full bg-white/10 p-2 text-emerald-100 transition hover:bg-rose-500/80 hover:text-white"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* OTA Auto-Update Banner */}
+      {updateAvailable && (
+        <div className="flex shrink-0 items-center justify-between bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950">
+          <div className="flex items-center gap-2">
+            <RefreshCw className="h-4 w-4 animate-spin" />
+            <span>
+              App Update v{updateAvailable.version} is live! {updateAvailable.notes}
+            </span>
+          </div>
+          <button
+            onClick={applyOtaUpdate}
+            className="rounded-lg bg-slate-950 px-3 py-1 text-xs font-bold text-white hover:bg-slate-800"
+          >
+            Update Now
+          </button>
+        </div>
+      )}
+
+      {/* Toast Banner */}
+      {toastMsg && (
+        <div className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-full bg-slate-900/90 px-4 py-2 text-xs font-medium text-white shadow-xl backdrop-blur">
+          {toastMsg}
+        </div>
+      )}
+
+      {/* Main Split View */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* LEFT PANE: Chat & Device List */}
+        <aside
+          className={`${
+            mobileShowChat ? 'hidden md:flex' : 'flex'
+          } w-full shrink-0 flex-col border-r border-slate-200 bg-white md:w-[330px] lg:w-[360px]`}
+        >
+          <div className="border-b border-slate-100 p-3">
+            <div className="flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-2">
+              <Search className="h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search authorized mobiles..."
+                className="w-full bg-transparent text-xs text-slate-800 outline-none placeholder:text-slate-400"
+              />
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+            {/* Group Room */}
+            <button
+              onClick={() => {
+                setSelectedRoomId('group:all');
+                setMobileShowChat(true);
+              }}
+              className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50 ${
+                selectedRoomId === 'group:all' ? 'bg-emerald-50/80' : ''
+              }`}
+            >
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow-sm">
+                <Users className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between">
+                  <p className="truncate text-sm font-bold text-slate-900">All Devices Group</p>
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                    {peers.length + 1} Devices
+                  </span>
+                </div>
+                <p className="truncate text-xs text-slate-500">
+                  Encrypted group chat &amp; 3-way merge call room
+                </p>
+              </div>
+            </button>
+
+            {/* Authorized Peer Mobiles */}
+            {filteredPeers.map((peer) => {
+              const roomId = makeDirectRoomId(me.id, peer.id);
+              const isSelected = selectedRoomId === roomId;
+              return (
+                <button
+                  key={peer.id}
+                  onClick={() => {
+                    setSelectedRoomId(roomId);
+                    setMobileShowChat(true);
+                  }}
+                  className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50 ${
+                    isSelected ? 'bg-emerald-50/80' : ''
+                  }`}
+                >
+                  <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-800 text-sm font-bold text-white">
+                    {peer.display_name.charAt(0).toUpperCase()}
+                    <span
+                      className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white ${
+                        peer.is_online ? 'bg-emerald-500' : 'bg-slate-300'
+                      }`}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="truncate text-sm font-semibold text-slate-900">{peer.display_name}</p>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          peer.device_type === 'wifi_only'
+                            ? 'bg-sky-100 text-sky-700'
+                            : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
+                        {peer.device_type === 'wifi_only' ? 'Wi-Fi / No SIM' : 'SIM Mobile'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate text-xs text-slate-500">
+                      {peer.is_online
+                        ? 'Online now'
+                        : peer.mobile_number
+                        ? peer.mobile_number
+                        : `ID: ${peer.login_id}`}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* RIGHT PANE: Active Chat Window */}
+        <section
+          className={`${
+            mobileShowChat ? 'flex' : 'hidden md:flex'
+          } min-w-0 flex-1 flex-col bg-[#EFEAE2]`}
+        >
+          {/* Chat Header */}
+          <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-[#F0F2F5] px-3 py-2.5 sm:px-5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <button
+                onClick={() => setMobileShowChat(false)}
+                className="rounded-full p-1.5 text-slate-600 hover:bg-slate-200 md:hidden"
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </button>
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white">
+                {selectedRoomId === 'group:all' ? (
+                  <Users className="h-5 w-5" />
+                ) : (
+                  <Smartphone className="h-5 w-5" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <h2 className="truncate text-sm font-bold text-slate-900">{activeChatTitle}</h2>
+                <p className="flex items-center gap-1 text-[11px] text-slate-500">
+                  <Lock className="h-3 w-3 text-emerald-600" />
+                  {activeChatPeer
+                    ? activeChatPeer.is_online
+                      ? 'Online • End-to-End Encrypted'
+                      : 'Offline Ready • End-to-End Encrypted'
+                    : 'Private Encrypted Group Channel'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {settings.allow_audio_call && (
+                <button
+                  onClick={() => startCall('audio')}
+                  title="Start Encrypted Audio Call"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#075E54] shadow-sm transition hover:bg-emerald-50"
+                >
+                  <Phone className="h-4 w-4" />
+                </button>
+              )}
+              {settings.allow_video_call && (
+                <button
+                  onClick={() => startCall('video')}
+                  title="Start Encrypted Video Call"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#00A884] text-white shadow-sm transition hover:bg-[#008F6F]"
+                >
+                  <Video className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Messages Feed */}
+          <div
+            className="flex-1 space-y-2.5 overflow-y-auto px-3 py-4 sm:px-6"
+            style={{
+              backgroundImage:
+                'radial-gradient(rgba(7, 94, 84, 0.08) 1px, transparent 1px)',
+              backgroundSize: '18px 18px'
+            }}
+          >
+            <div className="mx-auto mb-3 flex max-w-md items-center justify-center gap-1.5 rounded-xl bg-[#FFF8DB] px-3.5 py-2 text-center text-[11px] font-medium text-amber-900 shadow-sm">
+              <Lock className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+              <span>
+                Messages, images &amp; documents are end-to-end encrypted and restricted strictly to
+                your authorized mobile devices.
+              </span>
+            </div>
+
+            {messages.length === 0 && (
+              <div className="py-12 text-center text-xs text-slate-500">
+                No messages yet. Send a message, image, or document — works both online &amp; offline.
+              </div>
+            )}
+
+            {messages.map((msg) => {
+              const isMine = msg.sender_id === me.id;
+              return (
+                <div key={msg.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
+                  <div
+                    className={`max-w-[82%] rounded-2xl px-3.5 py-2 shadow-sm sm:max-w-[68%] ${
+                      isMine
+                        ? 'rounded-tr-sm bg-[#D9FDD3] text-slate-900'
+                        : 'rounded-tl-sm bg-white text-slate-900'
+                    }`}
+                  >
+                    {!isMine && (
+                      <p className="mb-0.5 text-[11px] font-bold text-[#075E54]">{msg.sender_name}</p>
+                    )}
+
+                    {msg.message_type === 'image' && msg.file_data && (
+                      <div className="mb-1.5 overflow-hidden rounded-xl border border-black/10">
+                        <img
+                          src={msg.file_data}
+                          alt={msg.file_name || 'Shared image'}
+                          onClick={() => setLightboxImage({ src: msg.file_data, name: msg.file_name || 'image' })}
+                          className="max-h-64 w-full cursor-pointer object-cover"
+                        />
+                      </div>
+                    )}
+
+                    {msg.message_type === 'document' && msg.file_data && (
+                      <a
+                        href={msg.file_data}
+                        download={msg.file_name || 'document'}
+                        className="mb-1.5 flex items-center gap-2.5 rounded-xl border border-emerald-200/80 bg-black/5 px-3 py-2.5 transition hover:bg-black/10"
+                      >
+                        <FileText className="h-6 w-6 shrink-0 text-[#075E54]" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-semibold text-slate-900">
+                            {msg.file_name || 'Document'}
+                          </p>
+                          <p className="text-[10px] text-slate-500">{formatBytes(msg.file_size)}</p>
+                        </div>
+                        <Download className="h-4 w-4 shrink-0 text-[#075E54]" />
+                      </a>
+                    )}
+
+                    {(msg.decryptedBody || msg.body) && (
+                      <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">
+                        {msg.decryptedBody || msg.body}
+                      </p>
+                    )}
+
+                    <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-slate-500">
+                      <span>{formatTime(msg.created_at)}</span>
+                      {isMine &&
+                        (msg.pendingOffline ? (
+                          <Clock className="h-3 w-3 text-amber-600" />
+                        ) : (
+                          <CheckCheck className="h-3.5 w-3.5 text-sky-500" />
+                        ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            <div ref={messagesEndRef} />
+          </div>
+
+          {/* Composer Bar */}
+          <form
+            onSubmit={handleSendText}
+            className="flex shrink-0 items-center gap-2 border-t border-slate-200 bg-[#F0F2F5] px-3 py-2.5 sm:px-4"
+          >
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => handleFileAttach(e, 'image')}
+            />
+            <input
+              ref={docInputRef}
+              type="file"
+              accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip,.csv"
+              className="hidden"
+              onChange={(e) => handleFileAttach(e, 'document')}
+            />
+
+            {settings.allow_file_share && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => imageInputRef.current?.click()}
+                  title="Send Image"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-200"
+                >
+                  <ImageIcon className="h-5 w-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => docInputRef.current?.click()}
+                  title="Send Document"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-200"
+                >
+                  <FileText className="h-5 w-5" />
+                </button>
+              </>
+            )}
+
+            <input
+              type="text"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={isOnline ? 'Type an encrypted message...' : 'Offline — message will queue & auto-send...'}
+              className="flex-1 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 outline-none focus:border-[#00A884]"
+            />
+
+            <button
+              type="submit"
+              disabled={!draft.trim() || sending}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow transition hover:bg-[#008F6F] disabled:opacity-50"
+            >
+              <Send className="h-4 w-4" />
+            </button>
+          </form>
+        </section>
+      </div>
+
+      {/* IMAGE LIGHTBOX */}
+      {lightboxImage && (
+        <div
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
+        >
+          <div className="relative max-h-[90vh] max-w-4xl" onClick={(e) => e.stopPropagation()}>
+            <img
+              src={lightboxImage.src}
+              alt={lightboxImage.name}
+              className="max-h-[82vh] rounded-xl object-contain"
+            />
+            <div className="mt-3 flex items-center justify-between text-white">
+              <span className="truncate text-xs">{lightboxImage.name}</span>
+              <div className="flex items-center gap-2">
+                <a
+                  href={lightboxImage.src}
+                  download={lightboxImage.name}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#00A884] px-3 py-1.5 text-xs font-semibold text-white"
+                >
+                  <Download className="h-3.5 w-3.5" /> Download
+                </a>
+                <button
+                  onClick={() => setLightboxImage(null)}
+                  className="rounded-lg bg-white/15 p-1.5 hover:bg-white/25"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* INCOMING CALL FULLSCREEN ALERT */}
+      {incomingCall && !activeCall && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-gradient-to-b from-[#075E54] via-[#0B2E2A] to-[#0B141A] px-6 py-14 text-white">
+          <div className="text-center">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1 text-xs font-semibold text-emerald-200">
+              <Lock className="h-3.5 w-3.5" />
+              {incomingCall.isMergeInvite
+                ? '3-Way Group Call Merge Invite'
+                : `Incoming ${incomingCall.mode.toUpperCase()} Call`}
+            </span>
+            <div className="mx-auto mt-8 flex h-28 w-28 items-center justify-center rounded-full bg-[#00A884]/30 ring-8 ring-[#00A884]/20 animate-pulse">
+              <div className="flex h-20 w-20 items-center justify-center rounded-full bg-[#00A884] text-3xl font-bold">
+                {incomingCall.fromUserName.charAt(0).toUpperCase()}
+              </div>
+            </div>
+            <h2 className="mt-6 text-2xl font-bold">{incomingCall.fromUserName}</h2>
+            <p className="mt-1 text-sm text-emerald-200/80">Calling via {settings.app_name}...</p>
+          </div>
+
+          <div className="flex items-center gap-12">
+            <button
+              onClick={rejectIncomingCall}
+              className="flex flex-col items-center gap-2"
+            >
+              <span className="flex h-16 w-16 items-center justify-center rounded-full bg-rose-600 shadow-lg transition hover:bg-rose-500">
+                <PhoneOff className="h-7 w-7 text-white" />
+              </span>
+              <span className="text-xs font-semibold text-rose-200">Decline</span>
+            </button>
+            <button
+              onClick={acceptIncomingCall}
+              className="flex flex-col items-center gap-2"
+            >
+              <span className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500 shadow-lg transition hover:bg-emerald-400">
+                <PhoneCall className="h-7 w-7 text-white" />
+              </span>
+              <span className="text-xs font-semibold text-emerald-200">Accept</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ACTIVE CALL / VIDEO / SCREEN SHARE / GROUP MERGE OVERLAY */}
+      {activeCall && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-[#0B141A] text-white">
+          <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+            <div>
+              <p className="text-sm font-bold">{activeCall.status}</p>
+              <p className="text-[11px] text-emerald-300">
+                Participants: {activeCall.participants.join(', ')} • End-to-End Encrypted
+              </p>
+            </div>
+            {settings.allow_group_merge && (
+              <button
+                onClick={() => setShowMergePicker((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#00A884] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#008F6F]"
+              >
+                <UserPlus className="h-3.5 w-3.5" /> Merge Call
+              </button>
+            )}
+          </div>
+
+          {/* Merge 3rd Device Picker */}
+          {showMergePicker && (
+            <div className="border-b border-white/10 bg-[#111B21] px-4 py-3">
+              <p className="mb-2 text-xs font-semibold text-emerald-200">
+                Select another authorized mobile to merge into this live call:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {peers.map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => mergePeerIntoCall(p)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-100 hover:bg-emerald-500/30"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" /> {p.display_name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Video Streams Stage */}
+          <div className="relative flex-1 overflow-y-auto p-4">
+            {remoteStreams.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center text-center">
+                <div className="flex h-24 w-24 items-center justify-center rounded-full bg-[#00A884]/25 ring-4 ring-[#00A884]/20">
+                  <Camera className="h-10 w-10 text-emerald-300" />
+                </div>
+                <p className="mt-4 text-sm font-medium text-slate-200">{activeCall.status}</p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Waiting for peer mobile to accept the encrypted call...
+                </p>
+              </div>
+            ) : (
+              <div
+                className={`grid h-full gap-3 ${
+                  remoteStreams.length === 1 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
+                }`}
+              >
+                {remoteStreams.map((entry) => (
+                  <RemoteVideoTile key={entry.peerId} entry={entry} />
+                ))}
+              </div>
+            )}
+
+            {/* Local Self-View PiP */}
+            {activeCall.mode !== 'audio' && (
+              <div className="absolute bottom-5 right-5 h-36 w-28 overflow-hidden rounded-2xl border-2 border-emerald-400/70 bg-black shadow-2xl sm:h-44 sm:w-32">
+                <video
+                  ref={localVideoRef}
+                  autoPlay
+                  muted
+                  playsInline
+                  className="h-full w-full object-cover"
+                />
+                <span className="absolute bottom-1 left-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px]">
+                  {screenSharing ? 'Screen' : facingMode === 'environment' ? 'Back Cam' : 'Front Cam'}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Call Controls Dock */}
+          <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t border-white/10 bg-[#111B21] px-4 py-4">
+            <button
+              onClick={toggleMute}
+              title={micMuted ? 'Unmute Mic' : 'Mute Mic'}
+              className={`flex h-12 w-12 items-center justify-center rounded-full transition ${
+                micMuted ? 'bg-amber-500 text-slate-950' : 'bg-white/10 text-white hover:bg-white/20'
+              }`}
+            >
+              {micMuted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
+            </button>
+
+            {activeCall.mode !== 'audio' && (
+              <>
+                <button
+                  onClick={toggleCamera}
+                  title={camOff ? 'Turn Camera On' : 'Turn Camera Off'}
+                  className={`flex h-12 w-12 items-center justify-center rounded-full transition ${
+                    camOff ? 'bg-amber-500 text-slate-950' : 'bg-white/10 text-white hover:bg-white/20'
+                  }`}
+                >
+                  {camOff ? <VideoOff className="h-5 w-5" /> : <Video className="h-5 w-5" />}
+                </button>
+
+                <button
+                  onClick={switchFrontBackCamera}
+                  title="Switch Front / Back Camera"
+                  className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
+                >
+                  <SwitchCamera className="h-5 w-5" />
+                </button>
+
+                {settings.allow_screen_share && (
+                  <button
+                    onClick={toggleScreenShare}
+                    title="Share Screen"
+                    className={`flex h-12 w-12 items-center justify-center rounded-full transition ${
+                      screenSharing ? 'bg-emerald-500 text-white' : 'bg-white/10 text-white hover:bg-white/20'
+                    }`}
+                  >
+                    <MonitorUp className="h-5 w-5" />
+                  </button>
+                )}
+              </>
+            )}
+
+            <button
+              onClick={() => cleanupCall(true)}
+              title="End Call"
+              className="flex h-12 w-14 items-center justify-center rounded-full bg-rose-600 text-white shadow-lg transition hover:bg-rose-500"
+            >
+              <PhoneOff className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

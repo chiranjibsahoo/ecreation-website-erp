@@ -1,0 +1,26 @@
+{
+  "name": "Ecreation SecureComm",
+  "short_name": "SecureComm",
+  "description": "Private End-to-End Encrypted Multi-Mobile Messenger, Image & Document Sharing, Video/Audio & Group Calls.",
+  "start_url": "/messenger",
+  "scope": "/messenger",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#EFEAE2",
+  "theme_color": "#075E54",
+  "categories": ["communication", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/messenger-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/messenger-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

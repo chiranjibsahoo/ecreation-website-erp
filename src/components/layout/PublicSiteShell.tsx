@@ -14,11 +14,11 @@ import { CookieConsent } from '@/components/layout/CookieConsent';
 
 export const PublicSiteShell = ({ children }: { children: React.ReactNode }) => {
   const pathname = usePathname();
-  const isAdminPanel = pathname?.startsWith('/admin');
+  const isStandaloneApp = pathname?.startsWith('/admin') || pathname?.startsWith('/messenger');
 
-  // Inside Admin Panel (/admin/*), render a 100% clean, dedicated ERP workspace
+  // Inside Admin Panel (/admin/*) and Private Messenger (/messenger/*), render a 100% clean standalone workspace
   // without public website header, footer, left/right floating rails, enquiry buttons, or chatbot.
-  if (isAdminPanel) {
+  if (isStandaloneApp) {
     return <main className="flex-1">{children}</main>;
   }
 

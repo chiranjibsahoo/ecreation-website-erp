@@ -8,17 +8,17 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: '*',
         allow: '/',
-        disallow: ['/admin', '/admin/', '/login', '/api/'],
+        disallow: ['/admin', '/admin/', '/messenger', '/messenger/', '/login', '/api/'],
       },
       {
         userAgent: 'Googlebot',
         allow: '/',
-        disallow: ['/admin', '/admin/', '/login', '/api/'],
+        disallow: ['/admin', '/admin/', '/messenger', '/messenger/', '/login', '/api/'],
       },
       {
         userAgent: 'Bingbot',
         allow: '/',
-        disallow: ['/admin', '/admin/', '/login', '/api/'],
+        disallow: ['/admin', '/admin/', '/messenger', '/messenger/', '/login', '/api/'],
       },
     ],
     sitemap: `${baseUrl}/sitemap.xml`,

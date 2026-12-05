@@ -19,7 +19,10 @@ import {
   Mail,
   Menu,
   X,
-  ChevronRight
+  ChevronRight,
+  MessageSquareLock,
+  Smartphone,
+  Sliders
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Logo } from '@/components/common/Logo';
@@ -113,6 +116,14 @@ export default function AdminLayout({
         { label: 'Services CMS', href: '/admin/services', icon: Layers },
         { label: 'Projects CMS', href: '/admin/projects', icon: Briefcase },
         { label: 'Blog CMS', href: '/admin/blog', icon: FileText }
+      ]
+    },
+    {
+      heading: 'Secure Messenger App',
+      items: [
+        { label: 'Messenger Overview', href: '/admin/messenger', icon: MessageSquareLock },
+        { label: 'Mobile Devices & Logins', href: '/admin/messenger/users', icon: Smartphone },
+        { label: 'Messenger Settings & APK', href: '/admin/messenger/settings', icon: Sliders }
       ]
     },
     {

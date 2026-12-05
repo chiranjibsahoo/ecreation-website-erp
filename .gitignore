@@ -47,3 +47,6 @@ next-env.d.ts
 # android apk intermediate build & keystore
 /android-admin-app/build/
 /android-admin-app/*.keystore
+/android-messenger-app/build/
+/android-messenger-app/*.keystore
+*.idsig
