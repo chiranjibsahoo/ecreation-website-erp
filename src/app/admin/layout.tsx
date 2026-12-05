@@ -20,6 +20,7 @@ import {
   Menu,
   X,
   ChevronRight,
+  ChevronDown,
   MessageSquareLock,
   Smartphone,
   Sliders,
@@ -46,8 +47,14 @@ export default function AdminLayout({
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [userEmail, setUserEmail] = useState<string>('admin@ecreation.in');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Accordion state: null by default (all submenus minimized; only one group maximized at a time)
+  const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
   const router = useRouter();
   const pathname = usePathname();
+
+  const toggleGroup = (heading: string) => {
+    setExpandedGroup((prev) => (prev === heading ? null : heading));
+  };
 
   useEffect(() => {
     const authStatus = localStorage.getItem('ecreation_admin_auth');
@@ -174,48 +181,98 @@ export default function AdminLayout({
         </div>
       </div>
 
-      {/* Left Menu Navigation Groups */}
-      <nav aria-label="Admin Sidebar Navigation" className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-        {navGroups.map((group) => (
-          <div key={group.heading} className="space-y-1.5">
-            <div className="px-2.5 text-[10px] font-mono font-black uppercase tracking-wider text-stone-500">
-              {group.heading}
-            </div>
-            <div className="space-y-1">
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const isActive = pathname === item.href;
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className={`group flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold transition-all duration-150 ${
-                      isActive
-                        ? 'bg-stone-950 text-amber-400 shadow-md border border-amber-500/40'
-                        : 'text-stone-800 hover:bg-white/90 hover:text-stone-950 border border-transparent hover:border-amber-500/30'
+      {/* Left Menu Accordion Groups (Default minimized; strictly 1 maximized at a time) */}
+      <nav aria-label="Admin Sidebar Navigation" className="flex-1 overflow-y-auto px-3 py-3 space-y-2">
+        {navGroups.map((group) => {
+          const isOpen = expandedGroup === group.heading;
+          const hasActiveChild = group.items.some((item) => pathname === item.href);
+          const GroupIcon = group.items[0]?.icon || LayoutDashboard;
+
+          return (
+            <div
+              key={group.heading}
+              className={`rounded-2xl border transition-all ${
+                isOpen
+                  ? 'border-amber-500/45 bg-white/80 shadow-xs'
+                  : 'border-amber-500/20 bg-white/55 hover:bg-white/85'
+              }`}
+            >
+              {/* Primary Menu Header (Click to Maximize / Minimize) */}
+              <button
+                type="button"
+                onClick={() => toggleGroup(group.heading)}
+                aria-expanded={isOpen}
+                className="flex w-full items-center justify-between gap-2 px-3 py-3 text-left cursor-pointer"
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                      isOpen || hasActiveChild
+                        ? 'bg-stone-950 text-amber-400'
+                        : 'bg-amber-100/80 text-amber-800'
                     }`}
                   >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          isActive ? 'text-amber-400' : 'text-amber-700 group-hover:text-amber-600'
+                    <GroupIcon className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="truncate text-xs font-black tracking-tight text-stone-900">
+                    {group.heading}
+                  </span>
+                  {hasActiveChild && !isOpen && (
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" title="Active section" />
+                  )}
+                </span>
+
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <span className="rounded-full bg-stone-100 px-1.5 py-0.5 text-[10px] font-bold text-stone-500">
+                    {group.items.length}
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 text-stone-500 transition-transform duration-200 ${
+                      isOpen ? 'rotate-180 text-stone-950' : ''
+                    }`}
+                  />
+                </span>
+              </button>
+
+              {/* Collapsible Submenu */}
+              {isOpen && (
+                <div className="space-y-1 border-t border-amber-500/15 px-2 py-2">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = pathname === item.href;
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        className={`group flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-xs font-bold transition-all duration-150 ${
+                          isActive
+                            ? 'bg-stone-950 text-amber-400 shadow-sm border border-amber-500/40'
+                            : 'text-stone-700 hover:bg-amber-50/90 hover:text-stone-950 border border-transparent'
                         }`}
-                      />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    <ChevronRight
-                      className={`w-3.5 h-3.5 shrink-0 transition-transform ${
-                        isActive
-                          ? 'text-amber-400 opacity-100'
-                          : 'text-stone-400 opacity-0 group-hover:opacity-100 group-hover:translate-x-0.5'
-                      }`}
-                    />
-                  </Link>
-                );
-              })}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Icon
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              isActive ? 'text-amber-400' : 'text-amber-700 group-hover:text-amber-600'
+                            }`}
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        <ChevronRight
+                          className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                            isActive
+                              ? 'text-amber-400 opacity-100'
+                              : 'text-stone-400 opacity-0 group-hover:opacity-100 group-hover:translate-x-0.5'
+                          }`}
+                        />
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </nav>
 
       {/* Sidebar Bottom Actions */}
