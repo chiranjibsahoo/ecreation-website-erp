@@ -1537,24 +1537,50 @@ export default function SecureMessengerPage() {
                 <button
                   key={grp.id}
                   onClick={() => selectChatRoom(roomId)}
-                  className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50 ${
-                    isSelected ? 'border-l-4 border-l-[#00A884] bg-emerald-50' : 'border-l-4 border-l-transparent'
+                  className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition ${
+                    isSelected
+                      ? 'border-l-4 border-l-[#25D366] bg-[#075E54] text-white shadow-inner'
+                      : 'border-l-4 border-l-transparent bg-white hover:bg-emerald-50/70'
                   }`}
                 >
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow-sm">
+                  <div
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow-sm ${
+                      isSelected ? 'ring-2 ring-[#25D366]' : ''
+                    }`}
+                  >
                     <Users className="h-5 w-5" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="flex items-center gap-1 truncate text-sm font-bold text-slate-900">
-                        {grp.is_private && <Lock className="h-3 w-3 shrink-0 text-emerald-700" />}
+                      <p
+                        className={`flex items-center gap-1 truncate text-sm font-bold ${
+                          isSelected ? 'text-white' : 'text-slate-900'
+                        }`}
+                      >
+                        {grp.is_private && (
+                          <Lock
+                            className={`h-3 w-3 shrink-0 ${
+                              isSelected ? 'text-[#25D366]' : 'text-emerald-700'
+                            }`}
+                          />
+                        )}
                         <span className="truncate">{grp.name}</span>
                       </p>
-                      <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                        {grp.member_count} Members
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          isSelected
+                            ? 'bg-[#25D366] text-slate-950'
+                            : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
+                        {isSelected ? 'Active' : `${grp.member_count} Members`}
                       </span>
                     </div>
-                    <p className="truncate text-xs text-slate-500">
+                    <p
+                      className={`truncate text-xs ${
+                        isSelected ? 'text-emerald-100' : 'text-slate-500'
+                      }`}
+                    >
                       {grp.description || 'Private encrypted group & merge call room'}
                     </p>
                   </div>
@@ -1586,11 +1612,17 @@ export default function SecureMessengerPage() {
                 <button
                   key={peer.id}
                   onClick={() => selectChatRoom(roomId)}
-                  className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50 ${
-                    isSelected ? 'border-l-4 border-l-[#00A884] bg-emerald-50' : 'border-l-4 border-l-transparent'
+                  className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition ${
+                    isSelected
+                      ? 'border-l-4 border-l-[#25D366] bg-[#075E54] text-white shadow-inner'
+                      : 'border-l-4 border-l-transparent bg-white hover:bg-emerald-50/70'
                   }`}
                 >
-                  <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-800 text-sm font-bold text-white">
+                  <div
+                    className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white ${
+                      isSelected ? 'bg-[#00A884] ring-2 ring-[#25D366]' : 'bg-slate-800'
+                    }`}
+                  >
                     {peer.device_type === 'desktop' ? (
                       <Monitor className="h-5 w-5" />
                     ) : peer.device_type === 'laptop' ? (
@@ -1599,21 +1631,33 @@ export default function SecureMessengerPage() {
                       peer.display_name.charAt(0).toUpperCase()
                     )}
                     <span
-                      className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white ${
-                        peer.is_online ? 'bg-emerald-500' : 'bg-slate-300'
-                      }`}
+                      className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 ${
+                        isSelected ? 'border-[#075E54]' : 'border-white'
+                      } ${peer.is_online ? 'bg-[#25D366]' : 'bg-slate-300'}`}
                     />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="truncate text-sm font-semibold text-slate-900">{peer.display_name}</p>
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${deviceBadge.cls}`}
+                      <p
+                        className={`truncate text-sm font-bold ${
+                          isSelected ? 'text-white' : 'text-slate-900'
+                        }`}
                       >
-                        {deviceBadge.label}
+                        {peer.display_name}
+                      </p>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          isSelected ? 'bg-[#25D366] text-slate-950' : deviceBadge.cls
+                        }`}
+                      >
+                        {isSelected ? 'Active' : deviceBadge.label}
                       </span>
                     </div>
-                    <p className="mt-0.5 truncate text-xs text-slate-500">
+                    <p
+                      className={`mt-0.5 truncate text-xs ${
+                        isSelected ? 'text-emerald-100' : 'text-slate-500'
+                      }`}
+                    >
                       {peer.is_online
                         ? 'Online now'
                         : peer.mobile_number
