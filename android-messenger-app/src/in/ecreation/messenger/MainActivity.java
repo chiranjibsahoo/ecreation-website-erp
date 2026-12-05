@@ -3,22 +3,29 @@ package in.ecreation.messenger;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AppOpsManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.usage.UsageStats;
+import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Process;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -31,9 +38,14 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 
+import java.util.Calendar;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.0.0";
+    private static final String APP_VERSION = "1.2.0";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final int FILE_CHOOSER_CODE = 2001;
     private static final int PERMISSION_REQUEST_CODE = 2002;
@@ -77,6 +89,7 @@ public class MainActivity extends Activity {
         settings.setDatabaseEnabled(true);
         settings.setAllowFileAccess(true);
         settings.setAllowContentAccess(true);
+        settings.setGeolocationEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setUserAgentString(settings.getUserAgentString() + " EcreationMessengerAPK/" + APP_VERSION);
@@ -111,8 +124,19 @@ public class MainActivity extends Activity {
     private void requestRequiredPermissions() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             String[] perms = Build.VERSION.SDK_INT >= 33
-                    ? new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS}
-                    : new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO};
+                    ? new String[]{
+                        Manifest.permission.CAMERA,
+                        Manifest.permission.RECORD_AUDIO,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    }
+                    : new String[]{
+                        Manifest.permission.CAMERA,
+                        Manifest.permission.RECORD_AUDIO,
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    };
             boolean needs = false;
             for (String p : perms) {
                 if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) {
@@ -268,6 +292,116 @@ public class MainActivity extends Activity {
         public void onPermissionRequest(PermissionRequest request) {
             request.grant(request.getResources());
         }
+
+        @Override
+        public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+            callback.invoke(origin, true, false);
+        }
+    }
+
+    boolean hasUsageStatsAccess() {
+        try {
+            AppOpsManager appOps = (AppOpsManager) getSystemService(Context.APP_OPS_SERVICE);
+            if (appOps == null) return false;
+            int mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), getPackageName());
+            return mode == AppOpsManager.MODE_ALLOWED;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    void openUsageStatsSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception ignored) {
+        }
+    }
+
+    int getBatteryPercent() {
+        try {
+            BatteryManager bm = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
+            if (bm != null) {
+                return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            }
+        } catch (Exception ignored) {
+        }
+        return -1;
+    }
+
+    private static String mapPackageToFriendlyName(String pkg) {
+        if (pkg == null) return null;
+        String p = pkg.toLowerCase();
+        if (p.contains("instagram")) return "Instagram";
+        if (p.contains("youtube")) return "YouTube";
+        if (p.contains("facebook.katana") || p.contains("facebook.lite") || p.contains("facebook.orca")) return "Facebook";
+        if (p.contains("whatsapp")) return "WhatsApp";
+        if (p.contains("snapchat")) return "Snapchat";
+        if (p.contains("telegram")) return "Telegram";
+        if (p.contains("twitter") || p.equals("com.x.android")) return "X (Twitter)";
+        if (p.contains("chrome")) return "Chrome";
+        if (p.contains("musically") || p.contains("tiktok")) return "TikTok";
+        if (p.contains("moj") || p.contains("sharechat")) return "Moj / ShareChat";
+        if (p.contains("josh")) return "Josh";
+        if (p.contains("netflix")) return "Netflix";
+        if (p.contains("hotstar") || p.contains("jio.media")) return "Hotstar / JioCinema";
+        if (p.contains("in.ecreation.messenger")) return "SecureComm";
+        if (p.contains("pubg") || p.contains("freefire") || p.contains("bgmi") || p.contains("supercell") || p.contains("roblox")) return "Games";
+        return null;
+    }
+
+    String collectDailySocialUsageJson() {
+        try {
+            if (!hasUsageStatsAccess()) {
+                return "{\"permissionRequired\":true,\"totalScreenMinutes\":0,\"appBreakdown\":{}}";
+            }
+            UsageStatsManager usm = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
+            if (usm == null) {
+                return "{\"permissionRequired\":false,\"totalScreenMinutes\":0,\"appBreakdown\":{}}";
+            }
+
+            Calendar cal = Calendar.getInstance();
+            cal.set(Calendar.HOUR_OF_DAY, 0);
+            cal.set(Calendar.MINUTE, 0);
+            cal.set(Calendar.SECOND, 0);
+            cal.set(Calendar.MILLISECOND, 0);
+            long start = cal.getTimeInMillis();
+            long end = System.currentTimeMillis();
+
+            List<UsageStats> stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end);
+            Map<String, Long> totalsMs = new HashMap<String, Long>();
+            long grandTotalMs = 0L;
+
+            if (stats != null) {
+                for (UsageStats s : stats) {
+                    long fg = s.getTotalTimeInForeground();
+                    if (fg < 60000L) continue;
+                    grandTotalMs += fg;
+                    String label = mapPackageToFriendlyName(s.getPackageName());
+                    if (label == null) label = "Other Apps";
+                    Long prev = totalsMs.get(label);
+                    totalsMs.put(label, (prev == null ? 0L : prev) + fg);
+                }
+            }
+
+            StringBuilder sb = new StringBuilder();
+            sb.append("{\"permissionRequired\":false,\"totalScreenMinutes\":");
+            sb.append(Math.round(grandTotalMs / 60000.0));
+            sb.append(",\"appBreakdown\":{");
+            boolean first = true;
+            for (Map.Entry<String, Long> entry : totalsMs.entrySet()) {
+                long mins = Math.round(entry.getValue() / 60000.0);
+                if (mins <= 0) continue;
+                if (!first) sb.append(",");
+                first = false;
+                sb.append("\"").append(entry.getKey().replace("\"", "")).append("\":").append(mins);
+            }
+            sb.append("}}");
+            return sb.toString();
+        } catch (Exception e) {
+            return "{\"permissionRequired\":false,\"totalScreenMinutes\":0,\"appBreakdown\":{}}";
+        }
     }
 
     private static class ReloadTask implements Runnable {
@@ -303,6 +437,26 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void clearCacheAndReload() {
             activity.runOnUiThread(new ReloadTask(activity));
+        }
+
+        @JavascriptInterface
+        public boolean hasUsageStatsPermission() {
+            return activity.hasUsageStatsAccess();
+        }
+
+        @JavascriptInterface
+        public void openUsageAccessSettings() {
+            activity.openUsageStatsSettings();
+        }
+
+        @JavascriptInterface
+        public String getDailySocialUsageJson() {
+            return activity.collectDailySocialUsageJson();
+        }
+
+        @JavascriptInterface
+        public int getBatteryPercent() {
+            return activity.getBatteryPercent();
         }
     }
 }

@@ -1,0 +1,216 @@
+import crypto from 'crypto';
+import { cookies } from 'next/headers';
+import { NextRequest, NextResponse } from 'next/server';
+import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from '@/lib/auth/adminSession';
+import { getAuthenticatedMessengerUser } from '@/lib/messenger/messengerAuth';
+import {
+  getMessengerStorageHealth,
+  listDailyActivities,
+  listGpsLogs,
+  listMessengerUsers,
+  saveGpsLogsBatch,
+  touchMessengerUserPresence,
+  upsertDailyActivity,
+  type MessengerGpsLogRecord
+} from '@/lib/messenger/messengerStore';
+
+async function requireAdmin(): Promise<boolean> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(ADMIN_SESSION_COOKIE)?.value;
+  return verifyAdminSessionToken(token).valid;
+}
+
+/**
+ * GET /api/messenger/telemetry?userId=...&date=YYYY-MM-DD
+ * Admin-only endpoint to inspect GPS movement history & Daily Social/Screen Time summaries from Supabase.
+ */
+export async function GET(req: NextRequest) {
+  if (!(await requireAdmin())) {
+    return NextResponse.json({ error: 'Admin authentication required.' }, { status: 401 });
+  }
+
+  try {
+    const userId = req.nextUrl.searchParams.get('userId') || '';
+    const dateFilter = req.nextUrl.searchParams.get('date') || undefined;
+
+    const [users, storageHealth] = await Promise.all([
+      listMessengerUsers(),
+      getMessengerStorageHealth()
+    ]);
+
+    const registeredUsers = users.map((u) => ({
+      id: u.id,
+      display_name: u.display_name,
+      login_id: u.login_id,
+      mobile_number: u.mobile_number,
+      device_type: u.device_type,
+      gps_tracking_enabled: u.gps_tracking_enabled,
+      activity_tracking_enabled: u.activity_tracking_enabled,
+      is_active: u.is_active,
+      last_seen_at: u.last_seen_at
+    }));
+
+    const targetId =
+      userId ||
+      registeredUsers.find((u) => u.gps_tracking_enabled || u.activity_tracking_enabled)?.id ||
+      registeredUsers[0]?.id ||
+      '';
+
+    if (!targetId) {
+      return NextResponse.json({
+        users: registeredUsers,
+        selectedUserId: '',
+        gpsLogs: [],
+        dailyActivities: [],
+        storageHealth
+      });
+    }
+
+    const [gpsLogs, dailyActivities] = await Promise.all([
+      listGpsLogs(targetId, dateFilter, 120),
+      listDailyActivities(targetId, 14)
+    ]);
+
+    return NextResponse.json({
+      users: registeredUsers,
+      selectedUserId: targetId,
+      gpsLogs,
+      latestGps: gpsLogs[0] || null,
+      dailyActivities,
+      storageHealth
+    });
+  } catch (err) {
+    console.error('[GET /api/messenger/telemetry]', err);
+    return NextResponse.json({ error: 'Failed to load tracking telemetry.' }, { status: 500 });
+  }
+}
+
+/**
+ * POST /api/messenger/telemetry
+ * Device-authenticated low-bandwidth endpoint.
+ * Strictly accepts GPS points ONLY if user.gps_tracking_enabled === true,
+ * and Daily Social/Screen Activity ONLY if user.activity_tracking_enabled === true.
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const session = await getAuthenticatedMessengerUser();
+    if (!session) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const users = await listMessengerUsers();
+    const me = users.find((u) => u.id === session.userId && u.is_active);
+    if (!me) {
+      return NextResponse.json({ error: 'Device revoked' }, { status: 401 });
+    }
+
+    const body = await req.json();
+    let gpsSaved = 0;
+    let activitySaved = false;
+    let persistedToSupabase = false;
+
+    // 1. GPS Batch (ONLY if this specific device is registered for GPS tracking!)
+    if (Array.isArray(body.gpsPoints) && body.gpsPoints.length > 0) {
+      if (!me.gps_tracking_enabled) {
+        return NextResponse.json(
+          { error: 'GPS tracking is not enabled for this device.' },
+          { status: 403 }
+        );
+      }
+
+      const validLogs: MessengerGpsLogRecord[] = body.gpsPoints
+        .slice(0, 30)
+        .filter(
+          (p: Record<string, unknown>) =>
+            typeof p.lat === 'number' &&
+            typeof p.lng === 'number' &&
+            !Number.isNaN(p.lat) &&
+            !Number.isNaN(p.lng)
+        )
+        .map((p: Record<string, unknown>) => ({
+          id:
+            typeof p.id === 'string' && p.id.length > 6
+              ? p.id
+              : `gps-${crypto.randomUUID().slice(0, 12)}`,
+          user_id: me.id,
+          lat: Number(p.lat),
+          lng: Number(p.lng),
+          accuracy: Math.round(Number(p.accuracy || 0)),
+          speed: Number(Number(p.speed || 0).toFixed(2)),
+          battery_pct: typeof p.batteryPct === 'number' ? Math.round(p.batteryPct) : -1,
+          recorded_at:
+            typeof p.recordedAt === 'string' && !Number.isNaN(Date.parse(p.recordedAt))
+              ? p.recordedAt
+              : new Date().toISOString()
+        }));
+
+      if (validLogs.length > 0) {
+        const res = await saveGpsLogsBatch(validLogs);
+        gpsSaved = res.savedCount;
+        persistedToSupabase = persistedToSupabase || res.persistedToSupabase;
+      }
+    }
+
+    // 2. Daily Social & Screen View Time Summary (ONLY if this device is registered for Activity tracking!)
+    if (body.dailyActivity && typeof body.dailyActivity === 'object') {
+      if (!me.activity_tracking_enabled) {
+        return NextResponse.json(
+          { error: 'Social & screen time tracking is not enabled for this device.' },
+          { status: 403 }
+        );
+      }
+
+      const act = body.dailyActivity as {
+        date?: string;
+        totalScreenMinutes?: number;
+        appBreakdown?: Record<string, number>;
+        source?: string;
+      };
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const activityDate =
+        typeof act.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(act.date)
+          ? act.date
+          : todayIso;
+
+      const cleanBreakdown: Record<string, number> = {};
+      if (act.appBreakdown && typeof act.appBreakdown === 'object') {
+        for (const [appName, mins] of Object.entries(act.appBreakdown)) {
+          const val = Math.max(0, Math.round(Number(mins) || 0));
+          if (val > 0 && appName.trim()) {
+            cleanBreakdown[appName.trim().slice(0, 40)] = val;
+          }
+        }
+      }
+
+      const computedTotal = Object.values(cleanBreakdown).reduce((a, b) => a + b, 0);
+      const totalScreenMinutes = Math.max(
+        computedTotal,
+        Math.round(Number(act.totalScreenMinutes || 0))
+      );
+
+      const res = await upsertDailyActivity({
+        id: `${me.id}:${activityDate}`,
+        user_id: me.id,
+        activity_date: activityDate,
+        total_screen_minutes: totalScreenMinutes,
+        app_breakdown: cleanBreakdown,
+        source: String(act.source || 'android_apk').slice(0, 30),
+        updated_at: new Date().toISOString()
+      });
+      activitySaved = true;
+      persistedToSupabase = persistedToSupabase || res.persistedToSupabase;
+    }
+
+    await touchMessengerUserPresence(me.id);
+
+    return NextResponse.json({
+      success: true,
+      gpsSaved,
+      activitySaved,
+      persistedToSupabase
+    });
+  } catch (err) {
+    console.error('[POST /api/messenger/telemetry]', err);
+    return NextResponse.json({ error: 'Failed to save telemetry.' }, { status: 500 });
+  }
+}

@@ -19,15 +19,21 @@ CREATE TABLE IF NOT EXISTS public.messenger_users (
   mobile_number TEXT DEFAULT '',
   device_type TEXT NOT NULL DEFAULT 'sim_mobile', -- 'sim_mobile' | 'wifi_only' | 'desktop' | 'laptop'
   group_ids JSONB DEFAULT '["grp-core"]'::jsonb,
+  gps_tracking_enabled BOOLEAN DEFAULT false,
+  activity_tracking_enabled BOOLEAN DEFAULT false,
   is_active BOOLEAN DEFAULT true,
   last_seen_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ DEFAULT now(),
   updated_at TIMESTAMPTZ DEFAULT now()
 );
 
--- Safe upgrade if table already existed from v1.0.0
+-- Safe upgrade if table already existed from v1.0.0 / v1.1.0
 ALTER TABLE public.messenger_users
   ADD COLUMN IF NOT EXISTS group_ids JSONB DEFAULT '["grp-core"]'::jsonb;
+ALTER TABLE public.messenger_users
+  ADD COLUMN IF NOT EXISTS gps_tracking_enabled BOOLEAN DEFAULT false;
+ALTER TABLE public.messenger_users
+  ADD COLUMN IF NOT EXISTS activity_tracking_enabled BOOLEAN DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS public.messenger_messages (
   id TEXT PRIMARY KEY,
@@ -94,12 +100,43 @@ ALTER TABLE public.messenger_settings
 ALTER TABLE public.messenger_settings
   ADD COLUMN IF NOT EXISTS strict_group_isolation BOOLEAN DEFAULT true;
 
+-- 6. GPS LOCATION HISTORY (Only for GPS-registered devices, distance-filtered for low bandwidth)
+CREATE TABLE IF NOT EXISTS public.messenger_gps_logs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  lat DOUBLE PRECISION NOT NULL,
+  lng DOUBLE PRECISION NOT NULL,
+  accuracy DOUBLE PRECISION DEFAULT 0,
+  speed DOUBLE PRECISION DEFAULT 0,
+  battery_pct INTEGER DEFAULT -1,
+  recorded_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_messenger_gps_user_time
+  ON public.messenger_gps_logs (user_id, recorded_at DESC);
+
+-- 7. DAILY SOCIAL ACTIVITY & SCREEN VIEW TIME SUMMARY (1 compact row per device per day)
+CREATE TABLE IF NOT EXISTS public.messenger_daily_activity (
+  id TEXT PRIMARY KEY, -- '<userId>:<YYYY-MM-DD>'
+  user_id TEXT NOT NULL,
+  activity_date TEXT NOT NULL, -- 'YYYY-MM-DD'
+  total_screen_minutes INTEGER DEFAULT 0,
+  app_breakdown JSONB DEFAULT '{}'::jsonb, -- {"Instagram": 35, "YouTube": 48, "Facebook": 12, ...}
+  source TEXT DEFAULT 'android_apk',
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_messenger_activity_user_date
+  ON public.messenger_daily_activity (user_id, activity_date DESC);
+
 -- Enable Row Level Security (only server-side service role accesses tables)
 ALTER TABLE public.messenger_groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.messenger_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.messenger_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.messenger_signals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.messenger_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.messenger_gps_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.messenger_daily_activity ENABLE ROW LEVEL SECURITY;
 
 INSERT INTO public.messenger_groups (id, name, description, is_private, is_active)
 VALUES

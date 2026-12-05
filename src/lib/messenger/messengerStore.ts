@@ -24,9 +24,32 @@ export interface MessengerUserRecord {
   mobile_number: string;
   device_type: DeviceType;
   group_ids: string[];
+  gps_tracking_enabled: boolean;
+  activity_tracking_enabled: boolean;
   is_active: boolean;
   last_seen_at: string | null;
   created_at: string;
+  updated_at: string;
+}
+
+export interface MessengerGpsLogRecord {
+  id: string;
+  user_id: string;
+  lat: number;
+  lng: number;
+  accuracy: number;
+  speed: number;
+  battery_pct: number;
+  recorded_at: string;
+}
+
+export interface MessengerDailyActivityRecord {
+  id: string; // '<userId>:<YYYY-MM-DD>'
+  user_id: string;
+  activity_date: string; // 'YYYY-MM-DD'
+  total_screen_minutes: number;
+  app_breakdown: Record<string, number>;
+  source: string;
   updated_at: string;
 }
 
@@ -89,7 +112,7 @@ export const MESSENGER_MANIFEST_PATH = '/messenger-manifest.webmanifest';
 export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   id: 'default',
   app_name: 'Ecreation SecureComm',
-  app_version: '1.1.0',
+  app_version: '1.2.0',
   max_devices: 10,
   strict_group_isolation: true,
   e2ee_enabled: true,
@@ -100,7 +123,7 @@ export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   allow_group_merge: true,
   max_file_mb: 10,
   release_notes:
-    'v1.1.0 — Added Desktop & Laptop device login, expandable device limits, and strict Group-Wise Privatization.',
+    'v1.2.0 — Opt-in Registered GPS Location History, Daily Social & Screen View Time Summary, and Ultra-Low Bandwidth Delta Sync.',
   updated_at: '2026-12-05T00:00:00.000Z'
 };
 
@@ -109,6 +132,8 @@ interface LocalMessengerDb {
   users: MessengerUserRecord[];
   messages: MessengerMessageRecord[];
   signals: MessengerSignalRecord[];
+  gpsLogs: MessengerGpsLogRecord[];
+  dailyActivities: MessengerDailyActivityRecord[];
   settings: MessengerSettingsRecord;
 }
 
@@ -188,6 +213,8 @@ function getDefaultUsers(): MessengerUserRecord[] {
       mobile_number: '+91 90000 00001',
       device_type: 'sim_mobile',
       group_ids: ['grp-core'],
+      gps_tracking_enabled: false,
+      activity_tracking_enabled: false,
       is_active: true,
       last_seen_at: null,
       created_at: ts,
@@ -201,6 +228,8 @@ function getDefaultUsers(): MessengerUserRecord[] {
       mobile_number: '+91 90000 00002',
       device_type: 'sim_mobile',
       group_ids: ['grp-core'],
+      gps_tracking_enabled: false,
+      activity_tracking_enabled: false,
       is_active: true,
       last_seen_at: null,
       created_at: ts,
@@ -214,6 +243,8 @@ function getDefaultUsers(): MessengerUserRecord[] {
       mobile_number: '',
       device_type: 'wifi_only',
       group_ids: ['grp-core'],
+      gps_tracking_enabled: false,
+      activity_tracking_enabled: false,
       is_active: true,
       last_seen_at: null,
       created_at: ts,
@@ -227,6 +258,8 @@ function getDefaultUsers(): MessengerUserRecord[] {
       mobile_number: '',
       device_type: 'desktop',
       group_ids: ['grp-core', 'grp-office'],
+      gps_tracking_enabled: false,
+      activity_tracking_enabled: false,
       is_active: true,
       last_seen_at: null,
       created_at: ts,
@@ -247,6 +280,8 @@ function normalizeUserRecord(u: Partial<MessengerUserRecord>): MessengerUserReco
       ? u.device_type
       : 'sim_mobile') as DeviceType,
     group_ids: rawGroups.length > 0 ? Array.from(new Set(rawGroups)) : ['grp-core'],
+    gps_tracking_enabled: Boolean(u.gps_tracking_enabled ?? false),
+    activity_tracking_enabled: Boolean(u.activity_tracking_enabled ?? false),
     is_active: u.is_active ?? true,
     last_seen_at: u.last_seen_at || null,
     created_at: u.created_at || new Date().toISOString(),
@@ -269,6 +304,8 @@ function readLocalDb(): LocalMessengerDb {
             : getDefaultUsers(),
         messages: Array.isArray(parsed.messages) ? parsed.messages : [],
         signals: Array.isArray(parsed.signals) ? parsed.signals : [],
+        gpsLogs: Array.isArray(parsed.gpsLogs) ? parsed.gpsLogs : [],
+        dailyActivities: Array.isArray(parsed.dailyActivities) ? parsed.dailyActivities : [],
         settings: parsed.settings
           ? { ...DEFAULT_MESSENGER_SETTINGS, ...parsed.settings }
           : DEFAULT_MESSENGER_SETTINGS
@@ -285,6 +322,8 @@ function readLocalDb(): LocalMessengerDb {
       users: getDefaultUsers(),
       messages: [],
       signals: [],
+      gpsLogs: [],
+      dailyActivities: [],
       settings: DEFAULT_MESSENGER_SETTINGS
     };
     writeLocalDb(memoryDb);
@@ -832,4 +871,133 @@ export async function saveMessengerSettings(
   db.settings = updated;
   writeLocalDb(db);
   return updated;
+}
+
+// ==================== GPS LOCATION HISTORY (OPT-IN REGISTERED DEVICES ONLY) ====================
+export async function saveGpsLogsBatch(
+  logs: MessengerGpsLogRecord[]
+): Promise<{ savedCount: number; persistedToSupabase: boolean }> {
+  if (!logs || logs.length === 0) return { savedCount: 0, persistedToSupabase: false };
+  let persistedToSupabase = false;
+
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      const { error } = await supabase
+        .from('messenger_gps_logs')
+        .upsert(logs, { onConflict: 'id' });
+      if (!error) persistedToSupabase = true;
+    } catch (err) {
+      console.error('[Supabase upsert messenger_gps_logs]', err);
+    }
+  }
+
+  const db = readLocalDb();
+  const existingIds = new Set(db.gpsLogs.map((g) => g.id));
+  for (const item of logs) {
+    if (!existingIds.has(item.id)) {
+      db.gpsLogs.push(item);
+      existingIds.add(item.id);
+    }
+  }
+  if (db.gpsLogs.length > 1000) db.gpsLogs = db.gpsLogs.slice(-1000);
+  writeLocalDb(db);
+  return { savedCount: logs.length, persistedToSupabase };
+}
+
+export async function listGpsLogs(
+  userId: string,
+  dateFilter?: string,
+  limit = 120
+): Promise<MessengerGpsLogRecord[]> {
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      let q = supabase
+        .from('messenger_gps_logs')
+        .select('*')
+        .eq('user_id', userId)
+        .order('recorded_at', { ascending: false })
+        .limit(limit);
+      if (dateFilter) {
+        q = q
+          .gte('recorded_at', `${dateFilter}T00:00:00.000Z`)
+          .lte('recorded_at', `${dateFilter}T23:59:59.999Z`);
+      }
+      const { data, error } = await q;
+      if (!error && Array.isArray(data)) {
+        return data as MessengerGpsLogRecord[];
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  const db = readLocalDb();
+  return db.gpsLogs
+    .filter((g) => g.user_id === userId && (!dateFilter || g.recorded_at.startsWith(dateFilter)))
+    .sort((a, b) => b.recorded_at.localeCompare(a.recorded_at))
+    .slice(0, limit);
+}
+
+// ==================== DAILY SOCIAL ACTIVITY & SCREEN TIME SUMMARY ====================
+export async function upsertDailyActivity(
+  record: MessengerDailyActivityRecord
+): Promise<{ record: MessengerDailyActivityRecord; persistedToSupabase: boolean }> {
+  const clean: MessengerDailyActivityRecord = {
+    ...record,
+    id: `${record.user_id}:${record.activity_date}`,
+    total_screen_minutes: Math.max(0, Math.round(record.total_screen_minutes || 0)),
+    app_breakdown: record.app_breakdown || {},
+    updated_at: new Date().toISOString()
+  };
+
+  let persistedToSupabase = false;
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      const { error } = await supabase
+        .from('messenger_daily_activity')
+        .upsert([clean], { onConflict: 'id' });
+      if (!error) persistedToSupabase = true;
+    } catch (err) {
+      console.error('[Supabase upsert messenger_daily_activity]', err);
+    }
+  }
+
+  const db = readLocalDb();
+  const idx = db.dailyActivities.findIndex((a) => a.id === clean.id);
+  if (idx >= 0) db.dailyActivities[idx] = clean;
+  else db.dailyActivities.push(clean);
+  if (db.dailyActivities.length > 365) db.dailyActivities = db.dailyActivities.slice(-365);
+  writeLocalDb(db);
+  return { record: clean, persistedToSupabase };
+}
+
+export async function listDailyActivities(
+  userId: string,
+  days = 14
+): Promise<MessengerDailyActivityRecord[]> {
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      const { data, error } = await supabase
+        .from('messenger_daily_activity')
+        .select('*')
+        .eq('user_id', userId)
+        .order('activity_date', { ascending: false })
+        .limit(days);
+      if (!error && Array.isArray(data)) {
+        return data as MessengerDailyActivityRecord[];
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  const db = readLocalDb();
+  return db.dailyActivities
+    .filter((a) => a.user_id === userId)
+    .sort((a, b) => b.activity_date.localeCompare(a.activity_date))
+    .slice(0, days);
 }

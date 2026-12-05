@@ -30,6 +30,8 @@ function toPublicPeer(u: MessengerUserRecord, sharedGroups?: string[]) {
     mobile_number: u.mobile_number,
     device_type: u.device_type,
     group_ids: sharedGroups ?? u.group_ids,
+    gps_tracking_enabled: Boolean(u.gps_tracking_enabled),
+    activity_tracking_enabled: Boolean(u.activity_tracking_enabled),
     is_active: u.is_active,
     last_seen_at: u.last_seen_at,
     is_online: isOnline

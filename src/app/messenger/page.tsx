@@ -44,6 +44,8 @@ interface PeerDevice {
   mobile_number: string;
   device_type: 'sim_mobile' | 'wifi_only' | 'desktop' | 'laptop';
   group_ids?: string[];
+  gps_tracking_enabled?: boolean;
+  activity_tracking_enabled?: boolean;
   is_active: boolean;
   last_seen_at: string | null;
   is_online: boolean;
@@ -134,12 +136,28 @@ declare global {
       notifyIncomingCall: (caller: string, mode: string) => void;
       getAppVersion: () => string;
       clearCacheAndReload: () => void;
+      hasUsageStatsPermission?: () => boolean;
+      openUsageAccessSettings?: () => void;
+      getDailySocialUsageJson?: () => string;
+      getBatteryPercent?: () => number;
     };
   }
 }
 
 const OUTBOX_STORAGE_KEY = 'ecreation_msg_outbox_v1';
+const GPS_QUEUE_STORAGE_KEY = 'ecreation_gps_queue_v1';
 const CACHE_STORAGE_PREFIX = 'ecreation_msg_cache_';
+
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -275,6 +293,7 @@ export default function SecureMessengerPage() {
   const [lightboxImage, setLightboxImage] = useState<{ src: string; name: string } | null>(null);
   const [toastMsg, setToastMsg] = useState('');
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
+  const [needsUsageAccess, setNeedsUsageAccess] = useState(false);
 
   // Call & WebRTC State
   const [incomingCall, setIncomingCall] = useState<IncomingCallState | null>(null);
@@ -721,6 +740,170 @@ export default function SecureMessengerPage() {
       fetchAbortRef.current?.abort();
     };
   }, [myUserId, selectedRoomId, loadMessages, flushOutbox]);
+
+  // ==================== OPT-IN LOW-BANDWIDTH GPS & DAILY SOCIAL ACTIVITY SYNC ====================
+  // Runs STRICTLY for devices registered by Admin (gps_tracking_enabled / activity_tracking_enabled)
+  const gpsEnabled = Boolean(me?.gps_tracking_enabled);
+  const activityEnabled = Boolean(me?.activity_tracking_enabled);
+
+  useEffect(() => {
+    if (!myUserId || (!gpsEnabled && !activityEnabled)) return;
+
+    let lastSentLat = 0;
+    let lastSentLng = 0;
+    let lastGpsSentMs = 0;
+    let webActiveMins = 0;
+
+    const uploadTelemetry = async (payload: Record<string, unknown>) => {
+      if (!navigator.onLine) return false;
+      try {
+        const res = await fetch('/api/messenger/telemetry', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    };
+
+    const flushGpsQueue = async (freshPoint?: Record<string, unknown>) => {
+      let queued: Record<string, unknown>[] = [];
+      try {
+        const raw = localStorage.getItem(GPS_QUEUE_STORAGE_KEY);
+        queued = raw ? (JSON.parse(raw) as Record<string, unknown>[]) : [];
+      } catch {
+        queued = [];
+      }
+      if (freshPoint) queued.push(freshPoint);
+      if (queued.length === 0) return;
+
+      const ok = await uploadTelemetry({ gpsPoints: queued.slice(-25) });
+      if (ok) {
+        try {
+          localStorage.removeItem(GPS_QUEUE_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+      } else {
+        try {
+          localStorage.setItem(GPS_QUEUE_STORAGE_KEY, JSON.stringify(queued.slice(-25)));
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const captureGpsOnce = () => {
+      if (!gpsEnabled || typeof navigator === 'undefined' || !navigator.geolocation) return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          const nowMs = Date.now();
+          const movedMeters =
+            lastSentLat !== 0 || lastSentLng !== 0
+              ? haversineMeters(lastSentLat, lastSentLng, lat, lng)
+              : 9999;
+
+          // Ultra-low bandwidth gate: upload ONLY if moved >= 50m OR >= 10 minutes elapsed
+          if (movedMeters < 50 && nowMs - lastGpsSentMs < 600_000) return;
+
+          lastSentLat = lat;
+          lastSentLng = lng;
+          lastGpsSentMs = nowMs;
+
+          let batteryPct = -1;
+          try {
+            if (window.MessengerBridge?.getBatteryPercent) {
+              batteryPct = window.MessengerBridge.getBatteryPercent();
+            }
+          } catch {
+            // ignore
+          }
+
+          flushGpsQueue({
+            id: `gps-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+            lat,
+            lng,
+            accuracy: Math.round(pos.coords.accuracy || 0),
+            speed: pos.coords.speed || 0,
+            batteryPct,
+            recordedAt: new Date(nowMs).toISOString()
+          });
+        },
+        () => {
+          // location permission denied or unavailable
+        },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+      );
+    };
+
+    const syncDailyActivityOnce = async () => {
+      if (!activityEnabled) return;
+      const todayIso = new Date().toISOString().slice(0, 10);
+
+      // Prefer Native Android APK UsageStatsManager (real Instagram/YouTube/Facebook/WhatsApp breakdown)
+      if (typeof window !== 'undefined' && window.MessengerBridge?.getDailySocialUsageJson) {
+        try {
+          const rawJson = window.MessengerBridge.getDailySocialUsageJson();
+          const parsed = JSON.parse(rawJson) as {
+            permissionRequired?: boolean;
+            totalScreenMinutes?: number;
+            appBreakdown?: Record<string, number>;
+          };
+          if (parsed.permissionRequired) {
+            setNeedsUsageAccess(true);
+            return;
+          }
+          setNeedsUsageAccess(false);
+          await uploadTelemetry({
+            dailyActivity: {
+              date: todayIso,
+              totalScreenMinutes: parsed.totalScreenMinutes || 0,
+              appBreakdown: parsed.appBreakdown || {},
+              source: 'android_apk'
+            }
+          });
+          return;
+        } catch {
+          // fall through to web active time
+        }
+      }
+
+      // Web / Desktop fallback: sync active foreground minutes
+      if (webActiveMins > 0) {
+        await uploadTelemetry({
+          dailyActivity: {
+            date: todayIso,
+            totalScreenMinutes: webActiveMins,
+            appBreakdown: { 'SecureComm Web': webActiveMins },
+            source: 'web_pwa'
+          }
+        });
+      }
+    };
+
+    // Initial check
+    if (gpsEnabled) captureGpsOnce();
+    if (activityEnabled) syncDailyActivityOnce();
+
+    // GPS check every 3 minutes (only uploads if moved >= 50m or >= 10 mins)
+    const gpsTimer = gpsEnabled ? setInterval(captureGpsOnce, 180_000) : null;
+    // Daily social/screen summary upsert once every 15 minutes (1 tiny row/day)
+    const actTimer = activityEnabled
+      ? setInterval(() => {
+          if (document.visibilityState === 'visible') webActiveMins += 15;
+          syncDailyActivityOnce();
+        }, 900_000)
+      : null;
+
+    return () => {
+      if (gpsTimer) clearInterval(gpsTimer);
+      if (actTimer) clearInterval(actTimer);
+    };
+  }, [myUserId, gpsEnabled, activityEnabled]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1558,6 +1741,14 @@ export default function SecureMessengerPage() {
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2">
+          {needsUsageAccess && (
+            <button
+              onClick={() => window.MessengerBridge?.openUsageAccessSettings?.()}
+              className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow-xs hover:bg-amber-300"
+            >
+              Allow Usage Access
+            </button>
+          )}
           {installPrompt && (
             <button
               onClick={triggerPwaInstall}

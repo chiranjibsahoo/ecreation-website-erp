@@ -22,7 +22,8 @@ import {
   ChevronRight,
   MessageSquareLock,
   Smartphone,
-  Sliders
+  Sliders,
+  MapPin
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Logo } from '@/components/common/Logo';
@@ -124,6 +125,7 @@ export default function AdminLayout({
         { label: 'Messenger Overview', href: '/admin/messenger', icon: MessageSquareLock },
         { label: 'Private Access Groups', href: '/admin/messenger/groups', icon: Lock },
         { label: 'Mobiles & Desktops', href: '/admin/messenger/users', icon: Smartphone },
+        { label: 'GPS & Social Activity', href: '/admin/messenger/tracking', icon: MapPin },
         { label: 'Settings, Add-on & APK', href: '/admin/messenger/settings', icon: Sliders }
       ]
     },

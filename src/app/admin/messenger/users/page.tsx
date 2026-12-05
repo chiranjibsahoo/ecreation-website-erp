@@ -31,6 +31,8 @@ interface DeviceUser {
   mobile_number: string;
   device_type: 'sim_mobile' | 'wifi_only' | 'desktop' | 'laptop';
   group_ids: string[];
+  gps_tracking_enabled: boolean;
+  activity_tracking_enabled: boolean;
   is_active: boolean;
   is_online: boolean;
   last_seen_at: string | null;
@@ -44,6 +46,8 @@ const EMPTY_FORM = {
   mobile_number: '',
   device_type: 'sim_mobile' as 'sim_mobile' | 'wifi_only' | 'desktop' | 'laptop',
   group_ids: ['grp-core'] as string[],
+  gps_tracking_enabled: false,
+  activity_tracking_enabled: false,
   is_active: true
 };
 
@@ -149,6 +153,8 @@ export default function AdminMessengerUsersPage() {
       mobile_number: u.mobile_number,
       device_type: u.device_type,
       group_ids: u.group_ids && u.group_ids.length > 0 ? u.group_ids : groups[0] ? [groups[0].id] : [],
+      gps_tracking_enabled: Boolean(u.gps_tracking_enabled),
+      activity_tracking_enabled: Boolean(u.activity_tracking_enabled),
       is_active: u.is_active
     });
     setStatusMsg(null);
@@ -205,6 +211,8 @@ CREATE TABLE IF NOT EXISTS public.messenger_users (
   updated_at TIMESTAMPTZ DEFAULT now()
 );
 ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS group_ids JSONB DEFAULT '["grp-core"]'::jsonb;
+ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS gps_tracking_enabled BOOLEAN DEFAULT false;
+ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS activity_tracking_enabled BOOLEAN DEFAULT false;
 CREATE TABLE IF NOT EXISTS public.messenger_messages (
   id TEXT PRIMARY KEY,
   room_id TEXT NOT NULL,
@@ -256,7 +264,28 @@ ALTER TABLE public.messenger_settings ADD COLUMN IF NOT EXISTS strict_group_isol
 INSERT INTO public.messenger_groups (id, name, description, is_private, is_active) VALUES
   ('grp-core', 'Core Private Group', 'Primary private encrypted group.', true, true),
   ('grp-office', 'Office Desktop & Management', 'Private management group.', true, true)
-ON CONFLICT (id) DO NOTHING;`;
+ON CONFLICT (id) DO NOTHING;
+CREATE TABLE IF NOT EXISTS public.messenger_gps_logs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  lat DOUBLE PRECISION NOT NULL,
+  lng DOUBLE PRECISION NOT NULL,
+  accuracy DOUBLE PRECISION DEFAULT 0,
+  speed DOUBLE PRECISION DEFAULT 0,
+  battery_pct INTEGER DEFAULT -1,
+  recorded_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_messenger_gps_user_time ON public.messenger_gps_logs (user_id, recorded_at DESC);
+CREATE TABLE IF NOT EXISTS public.messenger_daily_activity (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  activity_date TEXT NOT NULL,
+  total_screen_minutes INTEGER DEFAULT 0,
+  app_breakdown JSONB DEFAULT '{}'::jsonb,
+  source TEXT DEFAULT 'android_apk',
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_messenger_activity_user_date ON public.messenger_daily_activity (user_id, activity_date DESC);`;
     navigator.clipboard?.writeText(sql);
     setCopiedSql(true);
     setTimeout(() => setCopiedSql(false), 3000);
@@ -458,6 +487,31 @@ ON CONFLICT (id) DO NOTHING;`;
               </div>
             </div>
 
+            {/* Opt-In GPS & Daily Social Activity Registration */}
+            <div className="space-y-2 rounded-xl border border-violet-200/80 bg-violet-50/50 p-3">
+              <p className="text-xs font-bold text-violet-950">
+                Optional Safety &amp; Activity Registration (Per-Device)
+              </p>
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-stone-800">
+                <input
+                  type="checkbox"
+                  checked={form.gps_tracking_enabled}
+                  onChange={(e) => setForm({ ...form, gps_tracking_enabled: e.target.checked })}
+                  className="h-4 w-4 rounded accent-emerald-600"
+                />
+                Register for GPS Location Tracking (History in Supabase)
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-stone-800">
+                <input
+                  type="checkbox"
+                  checked={form.activity_tracking_enabled}
+                  onChange={(e) => setForm({ ...form, activity_tracking_enabled: e.target.checked })}
+                  className="h-4 w-4 rounded accent-violet-600"
+                />
+                Register for Daily Social &amp; Screen Time Summary (Instagram, YouTube, etc.)
+              </label>
+            </div>
+
             <label className="flex items-center gap-2 pt-1 text-xs font-semibold text-stone-700">
               <input
                 type="checkbox"
@@ -535,6 +589,16 @@ ON CONFLICT (id) DO NOTHING;`;
                               {groupNameMap.get(gid) || gid}
                             </span>
                           ))}
+                          {u.gps_tracking_enabled && (
+                            <span className="rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-bold text-teal-800">
+                              GPS Registered
+                            </span>
+                          )}
+                          {u.activity_tracking_enabled && (
+                            <span className="rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-800">
+                              Screen-Time Active
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>

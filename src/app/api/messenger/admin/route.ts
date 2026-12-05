@@ -35,6 +35,8 @@ function sanitizeAdminUser(u: MessengerUserRecord) {
     mobile_number: u.mobile_number,
     device_type: u.device_type,
     group_ids: u.group_ids || [],
+    gps_tracking_enabled: Boolean(u.gps_tracking_enabled),
+    activity_tracking_enabled: Boolean(u.activity_tracking_enabled),
     is_active: u.is_active,
     last_seen_at: u.last_seen_at,
     is_online: u.last_seen_at ? Date.now() - new Date(u.last_seen_at).getTime() < onlineThresholdMs : false,
@@ -226,6 +228,10 @@ export async function POST(req: NextRequest) {
         mobile_number: mobileNumber,
         device_type: deviceType,
         group_ids: groupIds,
+        gps_tracking_enabled: Boolean(u.gps_tracking_enabled ?? existing?.gps_tracking_enabled ?? false),
+        activity_tracking_enabled: Boolean(
+          u.activity_tracking_enabled ?? existing?.activity_tracking_enabled ?? false
+        ),
         is_active: isActive,
         last_seen_at: existing?.last_seen_at || null,
         created_at: existing?.created_at || now,
