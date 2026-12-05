@@ -33,6 +33,14 @@ interface DeviceUser {
   group_ids: string[];
   gps_tracking_enabled: boolean;
   activity_tracking_enabled: boolean;
+  approval_status: 'unlinked' | 'pending' | 'approved' | 'rejected';
+  bound_device_id: string;
+  bound_device_model: string;
+  bound_device_os: string;
+  pending_device_id: string;
+  pending_device_model: string;
+  pending_device_os: string;
+  approved_at: string | null;
   is_active: boolean;
   is_online: boolean;
   last_seen_at: string | null;
@@ -171,6 +179,31 @@ export default function AdminMessengerUsersPage() {
     }
   };
 
+  const handleDeviceApproval = async (
+    u: DeviceUser,
+    action: 'approve_device' | 'reject_device' | 'unbind_device'
+  ) => {
+    setStatusMsg(null);
+    const res = await fetch('/api/messenger/admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, userId: u.id })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setStatusMsg({ type: 'err', text: data.error || 'Action failed.' });
+      return;
+    }
+    const label =
+      action === 'approve_device'
+        ? `Approved & bound "${u.display_name}" — GPS Tracking & Daily Social Activity auto-enabled!`
+        : action === 'reject_device'
+        ? `Rejected device request for "${u.display_name}".`
+        : `Unbound "${u.display_name}" — next login will require Admin approval.`;
+    setStatusMsg({ type: 'ok', text: label });
+    await loadData();
+  };
+
   const groupNameMap = new Map(groups.map((g) => [g.id, g.name]));
 
   const renderDeviceIcon = (type: DeviceUser['device_type']) => {
@@ -213,6 +246,14 @@ CREATE TABLE IF NOT EXISTS public.messenger_users (
 ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS group_ids JSONB DEFAULT '["grp-core"]'::jsonb;
 ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS gps_tracking_enabled BOOLEAN DEFAULT false;
 ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS activity_tracking_enabled BOOLEAN DEFAULT false;
+ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS approval_status TEXT DEFAULT 'unlinked';
+ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS bound_device_id TEXT DEFAULT '';
+ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS bound_device_model TEXT DEFAULT '';
+ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS bound_device_os TEXT DEFAULT '';
+ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS pending_device_id TEXT DEFAULT '';
+ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS pending_device_model TEXT DEFAULT '';
+ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS pending_device_os TEXT DEFAULT '';
+ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS public.messenger_messages (
   id TEXT PRIMARY KEY,
   room_id TEXT NOT NULL,
@@ -598,6 +639,65 @@ CREATE INDEX IF NOT EXISTS idx_messenger_activity_user_date ON public.messenger_
                             <span className="rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-bold text-violet-800">
                               Screen-Time Active
                             </span>
+                          )}
+                        </div>
+
+                        {/* Auto-Mapped Hardware Binding & Approval Status */}
+                        <div className="mt-2 space-y-1.5 text-[11px]">
+                          {u.approval_status === 'approved' && u.bound_device_id ? (
+                            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-emerald-900">
+                              <span className="font-bold">✓ Approved &amp; Hardware Locked:</span>
+                              <span>{u.bound_device_model || 'Bound Device'}</span>
+                              <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-stone-700">
+                                {u.bound_device_id}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => handleDeviceApproval(u, 'unbind_device')}
+                                className="ml-auto rounded bg-white px-2 py-0.5 text-[10px] font-bold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-100"
+                              >
+                                Unbind
+                              </button>
+                            </div>
+                          ) : u.approval_status === 'rejected' ? (
+                            <div className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 font-semibold text-rose-800">
+                              ✕ Device Rejected — Blocked from Messenger
+                            </div>
+                          ) : !u.pending_device_id ? (
+                            <p className="text-[11px] italic text-stone-500">
+                              Not linked yet — Waiting for user to download APK/PWA and sign in once for Admin Approval.
+                            </p>
+                          ) : null}
+
+                          {u.pending_device_id && (
+                            <div className="rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-amber-950">
+                              <p className="font-black text-amber-900">
+                                Pending Device Approval Request Detected
+                              </p>
+                              <p className="mt-0.5 text-[11px]">
+                                <strong>Device:</strong> {u.pending_device_model} ({u.pending_device_os}) •{' '}
+                                <strong>ID:</strong>{' '}
+                                <code className="rounded bg-white px-1 py-0.5 font-mono text-[10px]">
+                                  {u.pending_device_id}
+                                </code>
+                              </p>
+                              <div className="mt-2 flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeviceApproval(u, 'approve_device')}
+                                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-emerald-700"
+                                >
+                                  ✓ Approve &amp; Bind (+ Auto-Enable GPS &amp; Social)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeviceApproval(u, 'reject_device')}
+                                  className="rounded-lg bg-rose-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-rose-700"
+                                >
+                                  ✕ Reject
+                                </button>
+                              </div>
+                            </div>
                           )}
                         </div>
                       </div>

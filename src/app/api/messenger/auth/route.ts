@@ -13,6 +13,7 @@ import {
   listMessengerUsers,
   loadMessengerSettings,
   touchMessengerUserPresence,
+  upsertMessengerUser,
   usersShareGroup,
   type MessengerGroupRecord,
   type MessengerUserRecord
@@ -32,6 +33,8 @@ function toPublicPeer(u: MessengerUserRecord, sharedGroups?: string[]) {
     group_ids: sharedGroups ?? u.group_ids,
     gps_tracking_enabled: Boolean(u.gps_tracking_enabled),
     activity_tracking_enabled: Boolean(u.activity_tracking_enabled),
+    approval_status: u.approval_status || 'unlinked',
+    bound_device_model: u.bound_device_model || '',
     is_active: u.is_active,
     last_seen_at: u.last_seen_at,
     is_online: isOnline
@@ -57,7 +60,6 @@ function buildAuthorizedScope(
       member_count: allUsers.filter((u) => u.is_active && (u.group_ids || []).includes(g.id)).length
     }));
 
-  // Strict Group Privatization: only expose peers who share at least one active group with `me`
   const peers = allUsers
     .filter((u) => u.is_active && u.id !== me.id && usersShareGroup(me, u, activeGroupIdSet))
     .map((u) => toPublicPeer(u, getSharedGroupIds(me, u, activeGroupIdSet)));
@@ -65,8 +67,29 @@ function buildAuthorizedScope(
   return { myGroups, peers };
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    // Lightweight approval status poll for devices waiting on the Admin Approval screen
+    const checkApproval = req.nextUrl.searchParams.get('checkApproval') === '1';
+    if (checkApproval) {
+      const loginId = (req.nextUrl.searchParams.get('loginId') || '').trim();
+      const deviceId = (req.nextUrl.searchParams.get('deviceId') || '').trim();
+      if (!loginId || !deviceId) {
+        return NextResponse.json({ status: 'unknown' });
+      }
+      const user = await findMessengerUserByLoginId(loginId);
+      if (!user || !user.is_active) {
+        return NextResponse.json({ status: 'revoked' });
+      }
+      if (user.approval_status === 'approved' && user.bound_device_id === deviceId) {
+        return NextResponse.json({ status: 'approved' });
+      }
+      if (user.approval_status === 'rejected') {
+        return NextResponse.json({ status: 'rejected' });
+      }
+      return NextResponse.json({ status: 'pending' });
+    }
+
     const session = await getAuthenticatedMessengerUser();
     const settings = await loadMessengerSettings();
     if (!session) {
@@ -85,8 +108,14 @@ export async function GET() {
 
     const [users, groups] = await Promise.all([listMessengerUsers(), listMessengerGroups()]);
     const me = users.find((u) => u.id === session.userId && u.is_active);
-    if (!me) {
-      const res = NextResponse.json({ authenticated: false, error: 'Account disabled or revoked.' }, { status: 401 });
+    if (!me || me.approval_status !== 'approved') {
+      const res = NextResponse.json(
+        {
+          authenticated: false,
+          error: !me ? 'Account disabled or revoked.' : 'Device approval required by Admin.'
+        },
+        { status: 401 }
+      );
       res.cookies.delete(MESSENGER_SESSION_COOKIE);
       return res;
     }
@@ -113,10 +142,20 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const loginId = String(body.loginId || '').trim();
     const password = String(body.password || '').trim();
+    const deviceId = String(body.deviceId || '').trim().slice(0, 120);
+    const deviceModel = String(body.deviceModel || 'Unknown Device').trim().slice(0, 120);
+    const deviceOs = String(body.deviceOs || 'Unknown OS').trim().slice(0, 100);
 
     if (!loginId || !password) {
       return NextResponse.json(
         { error: 'Please enter both your authorized Login ID (or mobile number) and password.' },
+        { status: 400 }
+      );
+    }
+
+    if (!deviceId) {
+      return NextResponse.json(
+        { error: 'Device hardware signature missing. Please refresh the app and try again.' },
         { status: 400 }
       );
     }
@@ -137,6 +176,57 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // ==================== ZERO-TRUST 1-TO-1 DEVICE BINDING & ADMIN APPROVAL ====================
+    const isExactApprovedDevice =
+      user.approval_status === 'approved' &&
+      Boolean(user.bound_device_id) &&
+      user.bound_device_id === deviceId;
+
+    if (!isExactApprovedDevice) {
+      if (user.approval_status === 'rejected' && user.pending_device_id === deviceId) {
+        return NextResponse.json(
+          {
+            authenticated: false,
+            rejected: true,
+            error: 'This device was rejected by Admin. Access is blocked.'
+          },
+          { status: 403 }
+        );
+      }
+
+      // Auto-map incoming device hardware details against this user for Admin Approval
+      const alreadyBoundToOther =
+        user.approval_status === 'approved' &&
+        Boolean(user.bound_device_id) &&
+        user.bound_device_id !== deviceId;
+
+      await upsertMessengerUser({
+        ...user,
+        approval_status: alreadyBoundToOther ? user.approval_status : 'pending',
+        pending_device_id: deviceId,
+        pending_device_model: deviceModel,
+        pending_device_os: deviceOs
+      });
+
+      return NextResponse.json(
+        {
+          authenticated: false,
+          pendingApproval: true,
+          alreadyBoundToOther,
+          deviceId,
+          deviceModel,
+          deviceOs,
+          displayName: user.display_name,
+          loginId: user.login_id,
+          message: alreadyBoundToOther
+            ? `This account is already bound to "${user.bound_device_model || 'another device'}". Your new device (${deviceModel}) has been sent to Admin for transfer approval.`
+            : `Device detected (${deviceModel}) and mapped to ${user.display_name}. Waiting for Admin approval to unlock SecureComm.`
+        },
+        { status: 202 }
+      );
+    }
+
+    // Exact bound & approved physical device -> Issue HttpOnly session cookie
     await touchMessengerUserPresence(user.id);
     const token = createMessengerToken(user);
     const [settings, users, groups] = await Promise.all([

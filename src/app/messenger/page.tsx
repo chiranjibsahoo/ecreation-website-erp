@@ -140,13 +140,78 @@ declare global {
       openUsageAccessSettings?: () => void;
       getDailySocialUsageJson?: () => string;
       getBatteryPercent?: () => number;
+      getDeviceInfoJson?: () => string;
     };
   }
 }
 
 const OUTBOX_STORAGE_KEY = 'ecreation_msg_outbox_v1';
 const GPS_QUEUE_STORAGE_KEY = 'ecreation_gps_queue_v1';
+const DEVICE_FP_STORAGE_KEY = 'ecreation_device_fp_v1';
 const CACHE_STORAGE_PREFIX = 'ecreation_msg_cache_';
+
+function collectClientDeviceInfo(): { deviceId: string; deviceModel: string; deviceOs: string } {
+  // 1. Prefer Native Android APK Hardware ID & Model
+  if (typeof window !== 'undefined' && window.MessengerBridge?.getDeviceInfoJson) {
+    try {
+      const parsed = JSON.parse(window.MessengerBridge.getDeviceInfoJson()) as {
+        deviceId?: string;
+        deviceModel?: string;
+        deviceOs?: string;
+      };
+      if (parsed.deviceId) {
+        return {
+          deviceId: parsed.deviceId,
+          deviceModel: parsed.deviceModel || 'Android Mobile',
+          deviceOs: parsed.deviceOs || 'Android APK'
+        };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  // 2. Web / PWA / Desktop persistent unique device ID
+  let deviceId = '';
+  try {
+    deviceId = localStorage.getItem(DEVICE_FP_STORAGE_KEY) || '';
+    if (!deviceId) {
+      const rand =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID().slice(0, 12)
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      deviceId = `web-${rand}`;
+      localStorage.setItem(DEVICE_FP_STORAGE_KEY, deviceId);
+    }
+  } catch {
+    deviceId = `web-temp-${Date.now().toString(36)}`;
+  }
+
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  let os = 'Web Browser';
+  if (/Android/i.test(ua)) os = 'Android Browser / PWA';
+  else if (/iPhone|iPad/i.test(ua)) os = 'iOS / Safari PWA';
+  else if (/Windows NT 10/i.test(ua)) os = 'Windows 10/11';
+  else if (/Mac OS X/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  let browser = 'Browser';
+  if (/Edg\//i.test(ua)) browser = 'Edge';
+  else if (/Chrome\//i.test(ua)) browser = 'Chrome';
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+  else if (/Safari\//i.test(ua)) browser = 'Safari';
+
+  const screenTag =
+    typeof window !== 'undefined' && window.screen
+      ? `${window.screen.width}x${window.screen.height}`
+      : '';
+
+  return {
+    deviceId,
+    deviceModel: `${os} • ${browser}${screenTag ? ` (${screenTag})` : ''}`,
+    deviceOs: os
+  };
+}
 
 function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371000;
@@ -270,11 +335,20 @@ export default function SecureMessengerPage() {
   });
   const [e2eeKey, setE2eeKey] = useState('');
 
-  // Login form
+  // Login form + Pending Admin Approval state
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
+  const [pendingApproval, setPendingApproval] = useState<{
+    loginId: string;
+    password: string;
+    displayName: string;
+    deviceId: string;
+    deviceModel: string;
+    deviceOs: string;
+    message: string;
+  } | null>(null);
 
   // Network, OTA Update & PWA
   const [isOnline, setIsOnline] = useState(true);
@@ -1364,28 +1438,51 @@ export default function SecureMessengerPage() {
   }, [activeCall]);
 
   // ==================== AUTH ACTIONS ====================
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const performDeviceLogin = useCallback(async (idVal: string, passVal: string) => {
     setLoginError('');
     setLoggingIn(true);
     try {
+      const devInfo = collectClientDeviceInfo();
       const res = await fetch('/api/messenger/auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ loginId, password })
+        body: JSON.stringify({
+          loginId: idVal,
+          password: passVal,
+          deviceId: devInfo.deviceId,
+          deviceModel: devInfo.deviceModel,
+          deviceOs: devInfo.deviceOs
+        })
       });
       const data = await res.json();
+
+      if (data.pendingApproval) {
+        setPendingApproval({
+          loginId: data.loginId || idVal,
+          password: passVal,
+          displayName: data.displayName || idVal,
+          deviceId: data.deviceId || devInfo.deviceId,
+          deviceModel: data.deviceModel || devInfo.deviceModel,
+          deviceOs: data.deviceOs || devInfo.deviceOs,
+          message: data.message || 'Device sent to Admin for approval.'
+        });
+        return;
+      }
+
       if (!res.ok) {
+        setPendingApproval(null);
         setLoginError(data.error || 'Access denied.');
         return;
       }
+
+      setPendingApproval(null);
       setMe(data.user);
       const loadedGroups = (data.groups || []) as PrivateGroup[];
       setGroups(loadedGroups);
       setPeers(data.peers || []);
       setSettings((prev) => ({ ...prev, ...(data.settings || {}) }));
       setE2eeKey(data.e2eeKey || '');
-      loadedVersionRef.current = data.settings?.app_version || '1.1.0';
+      loadedVersionRef.current = data.settings?.app_version || '1.3.0';
       if (loadedGroups.length > 0) {
         setSelectedRoomId(`grp:${loadedGroups[0].id}`);
       } else if (Array.isArray(data.peers) && data.peers.length > 0) {
@@ -1397,7 +1494,39 @@ export default function SecureMessengerPage() {
     } finally {
       setLoggingIn(false);
     }
+  }, []);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performDeviceLogin(loginId, password);
   };
+
+  // Auto-poll every 6 seconds while waiting on the Admin Approval screen
+  useEffect(() => {
+    if (!pendingApproval) return;
+    const timer = setInterval(async () => {
+      if (!navigator.onLine) return;
+      try {
+        const res = await fetch(
+          `/api/messenger/auth?checkApproval=1&loginId=${encodeURIComponent(
+            pendingApproval.loginId
+          )}&deviceId=${encodeURIComponent(pendingApproval.deviceId)}`,
+          { cache: 'no-store' }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.status === 'approved') {
+          await performDeviceLogin(pendingApproval.loginId, pendingApproval.password);
+        } else if (data.status === 'rejected') {
+          setPendingApproval(null);
+          setLoginError('This device request was rejected by Admin.');
+        }
+      } catch {
+        // ignore
+      }
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [pendingApproval, performDeviceLogin]);
 
   const handleLogout = async () => {
     cleanupCall(false);
@@ -1625,8 +1754,74 @@ export default function SecureMessengerPage() {
     );
   }
 
-  // ==================== LOGIN SCREEN ====================
+  // ==================== LOGIN / PENDING APPROVAL SCREEN ====================
   if (!me) {
+    if (pendingApproval) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#075E54] via-[#0B3D38] to-[#0B141A] p-4">
+          <div className="w-full max-w-md overflow-hidden rounded-3xl border border-white/10 bg-white shadow-2xl">
+            <div className="bg-amber-500 px-7 py-6 text-slate-950">
+              <div className="flex items-center justify-between">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-950 text-amber-400 shadow">
+                  <Lock className="h-6 w-6 animate-pulse" />
+                </div>
+                <span className="rounded-full bg-slate-950/15 px-3 py-1 text-xs font-black">
+                  Admin Approval Lock
+                </span>
+              </div>
+              <h1 className="mt-4 text-xl font-black tracking-tight">Device Waiting for Admin Approval</h1>
+              <p className="mt-1 text-xs font-medium text-slate-900/80">
+                Your physical device details have been mapped to {pendingApproval.displayName}.
+              </p>
+            </div>
+
+            <div className="space-y-4 p-7 text-xs">
+              <p className="leading-relaxed text-slate-600">{pendingApproval.message}</p>
+
+              <div className="space-y-1.5 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <p className="font-bold text-slate-900">Auto-Detected Device Profile</p>
+                <p className="text-slate-600">
+                  <strong>Account:</strong> {pendingApproval.displayName} ({pendingApproval.loginId})
+                </p>
+                <p className="text-slate-600">
+                  <strong>Device Model:</strong> {pendingApproval.deviceModel}
+                </p>
+                <p className="text-slate-600">
+                  <strong>Hardware ID:</strong>{' '}
+                  <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] text-slate-900">
+                    {pendingApproval.deviceId}
+                  </code>
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-[11px] font-semibold text-emerald-800">
+                <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-emerald-600" />
+                <span>Checking automatically every 6s — unlocks immediately once Admin approves.</span>
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => performDeviceLogin(pendingApproval.loginId, pendingApproval.password)}
+                  disabled={loggingIn}
+                  className="flex-1 rounded-xl bg-[#00A884] py-2.5 font-bold text-white shadow hover:bg-[#008F6F] disabled:opacity-60"
+                >
+                  {loggingIn ? 'Checking...' : 'Check Approval Now'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingApproval(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2.5 font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  Back
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#075E54] via-[#0B3D38] to-[#0B141A] p-4">
         <div className="w-full max-w-md overflow-hidden rounded-3xl border border-white/10 bg-white shadow-2xl">

@@ -21,19 +21,43 @@ CREATE TABLE IF NOT EXISTS public.messenger_users (
   group_ids JSONB DEFAULT '["grp-core"]'::jsonb,
   gps_tracking_enabled BOOLEAN DEFAULT false,
   activity_tracking_enabled BOOLEAN DEFAULT false,
+  approval_status TEXT DEFAULT 'unlinked', -- 'unlinked' | 'pending' | 'approved' | 'rejected'
+  bound_device_id TEXT DEFAULT '',
+  bound_device_model TEXT DEFAULT '',
+  bound_device_os TEXT DEFAULT '',
+  pending_device_id TEXT DEFAULT '',
+  pending_device_model TEXT DEFAULT '',
+  pending_device_os TEXT DEFAULT '',
+  approved_at TIMESTAMPTZ,
   is_active BOOLEAN DEFAULT true,
   last_seen_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ DEFAULT now(),
   updated_at TIMESTAMPTZ DEFAULT now()
 );
 
--- Safe upgrade if table already existed from v1.0.0 / v1.1.0
+-- Safe upgrade if table already existed from v1.0.0 / v1.1.0 / v1.2.0
 ALTER TABLE public.messenger_users
   ADD COLUMN IF NOT EXISTS group_ids JSONB DEFAULT '["grp-core"]'::jsonb;
 ALTER TABLE public.messenger_users
   ADD COLUMN IF NOT EXISTS gps_tracking_enabled BOOLEAN DEFAULT false;
 ALTER TABLE public.messenger_users
   ADD COLUMN IF NOT EXISTS activity_tracking_enabled BOOLEAN DEFAULT false;
+ALTER TABLE public.messenger_users
+  ADD COLUMN IF NOT EXISTS approval_status TEXT DEFAULT 'unlinked';
+ALTER TABLE public.messenger_users
+  ADD COLUMN IF NOT EXISTS bound_device_id TEXT DEFAULT '';
+ALTER TABLE public.messenger_users
+  ADD COLUMN IF NOT EXISTS bound_device_model TEXT DEFAULT '';
+ALTER TABLE public.messenger_users
+  ADD COLUMN IF NOT EXISTS bound_device_os TEXT DEFAULT '';
+ALTER TABLE public.messenger_users
+  ADD COLUMN IF NOT EXISTS pending_device_id TEXT DEFAULT '';
+ALTER TABLE public.messenger_users
+  ADD COLUMN IF NOT EXISTS pending_device_model TEXT DEFAULT '';
+ALTER TABLE public.messenger_users
+  ADD COLUMN IF NOT EXISTS pending_device_os TEXT DEFAULT '';
+ALTER TABLE public.messenger_users
+  ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS public.messenger_messages (
   id TEXT PRIMARY KEY,

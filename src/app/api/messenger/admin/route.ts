@@ -37,6 +37,14 @@ function sanitizeAdminUser(u: MessengerUserRecord) {
     group_ids: u.group_ids || [],
     gps_tracking_enabled: Boolean(u.gps_tracking_enabled),
     activity_tracking_enabled: Boolean(u.activity_tracking_enabled),
+    approval_status: u.approval_status || 'unlinked',
+    bound_device_id: u.bound_device_id || '',
+    bound_device_model: u.bound_device_model || '',
+    bound_device_os: u.bound_device_os || '',
+    pending_device_id: u.pending_device_id || '',
+    pending_device_model: u.pending_device_model || '',
+    pending_device_os: u.pending_device_os || '',
+    approved_at: u.approved_at || null,
     is_active: u.is_active,
     last_seen_at: u.last_seen_at,
     is_online: u.last_seen_at ? Date.now() - new Date(u.last_seen_at).getTime() < onlineThresholdMs : false,
@@ -232,6 +240,14 @@ export async function POST(req: NextRequest) {
         activity_tracking_enabled: Boolean(
           u.activity_tracking_enabled ?? existing?.activity_tracking_enabled ?? false
         ),
+        approval_status: existing?.approval_status || 'unlinked',
+        bound_device_id: existing?.bound_device_id || '',
+        bound_device_model: existing?.bound_device_model || '',
+        bound_device_os: existing?.bound_device_os || '',
+        pending_device_id: existing?.pending_device_id || '',
+        pending_device_model: existing?.pending_device_model || '',
+        pending_device_os: existing?.pending_device_os || '',
+        approved_at: existing?.approved_at || null,
         is_active: isActive,
         last_seen_at: existing?.last_seen_at || null,
         created_at: existing?.created_at || now,
@@ -247,6 +263,92 @@ export async function POST(req: NextRequest) {
           ? null
           : saved.error ||
             'Saved to temporary server memory only. Run supabase/migrations/20261205_secure_messenger.sql in Supabase SQL Editor for permanent persistence.'
+      });
+    }
+
+    // Action 4: Approve & Bind Pending Device (auto-enables GPS + Social Activity tracking!)
+    if (body.action === 'approve_device') {
+      const userId = String(body.userId || '').trim();
+      const existingUsers = await listMessengerUsers();
+      const existing = existingUsers.find((u) => u.id === userId);
+      if (!existing) {
+        return NextResponse.json({ error: 'User not found.' }, { status: 404 });
+      }
+      const nextDeviceId = existing.pending_device_id || existing.bound_device_id;
+      if (!nextDeviceId) {
+        return NextResponse.json(
+          { error: 'No downloaded device detected yet. Ask the user to install & sign in once first.' },
+          { status: 400 }
+        );
+      }
+      const saved = await upsertMessengerUser({
+        ...existing,
+        approval_status: 'approved',
+        bound_device_id: nextDeviceId,
+        bound_device_model: existing.pending_device_model || existing.bound_device_model || 'Authorized Device',
+        bound_device_os: existing.pending_device_os || existing.bound_device_os || '',
+        pending_device_id: '',
+        pending_device_model: '',
+        pending_device_os: '',
+        approved_at: new Date().toISOString(),
+        // Automatically enable GPS & Social Activity tracking on Admin approval!
+        gps_tracking_enabled: true,
+        activity_tracking_enabled: true
+      });
+      return NextResponse.json({
+        success: true,
+        user: sanitizeAdminUser(saved.record),
+        persistedToSupabase: saved.persistedToSupabase
+      });
+    }
+
+    // Action 5: Reject Pending Device
+    if (body.action === 'reject_device') {
+      const userId = String(body.userId || '').trim();
+      const existingUsers = await listMessengerUsers();
+      const existing = existingUsers.find((u) => u.id === userId);
+      if (!existing) {
+        return NextResponse.json({ error: 'User not found.' }, { status: 404 });
+      }
+      const saved = await upsertMessengerUser({
+        ...existing,
+        approval_status: 'rejected',
+        bound_device_id: '',
+        bound_device_model: '',
+        bound_device_os: '',
+        gps_tracking_enabled: false,
+        activity_tracking_enabled: false
+      });
+      return NextResponse.json({
+        success: true,
+        user: sanitizeAdminUser(saved.record),
+        persistedToSupabase: saved.persistedToSupabase
+      });
+    }
+
+    // Action 6: Unbind / Reset Device (for switching to a new phone later)
+    if (body.action === 'unbind_device') {
+      const userId = String(body.userId || '').trim();
+      const existingUsers = await listMessengerUsers();
+      const existing = existingUsers.find((u) => u.id === userId);
+      if (!existing) {
+        return NextResponse.json({ error: 'User not found.' }, { status: 404 });
+      }
+      const saved = await upsertMessengerUser({
+        ...existing,
+        approval_status: 'unlinked',
+        bound_device_id: '',
+        bound_device_model: '',
+        bound_device_os: '',
+        pending_device_id: '',
+        pending_device_model: '',
+        pending_device_os: '',
+        approved_at: null
+      });
+      return NextResponse.json({
+        success: true,
+        user: sanitizeAdminUser(saved.record),
+        persistedToSupabase: saved.persistedToSupabase
       });
     }
 

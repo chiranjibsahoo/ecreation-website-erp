@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Activity,
@@ -10,7 +10,9 @@ import {
   ExternalLink,
   MapPin,
   Navigation,
+  Radio,
   RefreshCw,
+  Route,
   ShieldAlert,
   Smartphone
 } from 'lucide-react';
@@ -49,11 +51,76 @@ interface DailyActivity {
   updated_at: string;
 }
 
+interface StopStay {
+  id: string;
+  lat: number;
+  lng: number;
+  arrivedAt: string;
+  departedAt: string;
+  durationMins: number;
+  pointsCount: number;
+  batteryPct: number;
+  accuracy: number;
+  isCurrent: boolean;
+}
+
 function formatMins(mins: number): string {
-  if (!mins || mins <= 0) return '0m';
+  if (!mins || mins <= 0) return '< 1m';
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/**
+ * Clusters chronological GPS points within 60m into meaningful Stops showing exact dwell time
+ * ("kahan pe kitna der ruka hai").
+ */
+function buildStopTimeline(logsDesc: GpsLog[]): StopStay[] {
+  if (!logsDesc || logsDesc.length === 0) return [];
+  const asc = [...logsDesc].sort((a, b) => a.recorded_at.localeCompare(b.recorded_at));
+  const stops: StopStay[] = [];
+
+  for (const pt of asc) {
+    const last = stops[stops.length - 1];
+    if (last && distanceMeters(last.lat, last.lng, pt.lat, pt.lng) <= 60) {
+      last.departedAt = pt.recorded_at;
+      last.pointsCount += 1;
+      last.batteryPct = pt.battery_pct >= 0 ? pt.battery_pct : last.batteryPct;
+      last.durationMins = Math.max(
+        1,
+        Math.round((Date.parse(last.departedAt) - Date.parse(last.arrivedAt)) / 60000)
+      );
+    } else {
+      stops.push({
+        id: pt.id,
+        lat: pt.lat,
+        lng: pt.lng,
+        arrivedAt: pt.recorded_at,
+        departedAt: pt.recorded_at,
+        durationMins: 0,
+        pointsCount: 1,
+        batteryPct: pt.battery_pct,
+        accuracy: pt.accuracy,
+        isCurrent: false
+      });
+    }
+  }
+
+  if (stops.length > 0) {
+    stops[stops.length - 1].isCurrent = true;
+  }
+  return stops.reverse(); // Newest / Current stop first
 }
 
 function appBarColor(appName: string): string {
@@ -74,9 +141,10 @@ export default function AdminMessengerTrackingPage() {
   const [selectedUserId, setSelectedUserId] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [gpsLogs, setGpsLogs] = useState<GpsLog[]>([]);
-  const [latestGps, setLatestGps] = useState<GpsLog | null>(null);
+  const [focusedPin, setFocusedPin] = useState<{ lat: number; lng: number; label: string } | null>(null);
   const [dailyActivities, setDailyActivities] = useState<DailyActivity[]>([]);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const [liveAutoRefresh, setLiveAutoRefresh] = useState(true);
   const [loading, setLoading] = useState(true);
 
   const loadTelemetry = useCallback(async (uid?: string, dateVal?: string) => {
@@ -90,8 +158,15 @@ export default function AdminMessengerTrackingPage() {
       const data = await res.json();
       setUsers(data.users || []);
       if (data.selectedUserId && !uid) setSelectedUserId(data.selectedUserId);
-      setGpsLogs(data.gpsLogs || []);
-      setLatestGps(data.latestGps || null);
+      const logs = (data.gpsLogs || []) as GpsLog[];
+      setGpsLogs(logs);
+      if (logs[0]) {
+        setFocusedPin((prev) =>
+          prev ? prev : { lat: logs[0].lat, lng: logs[0].lng, label: 'Latest Live Location' }
+        );
+      } else {
+        setFocusedPin(null);
+      }
       setDailyActivities(data.dailyActivities || []);
       setStorageWarning(data.storageHealth?.warning || null);
     } finally {
@@ -103,20 +178,49 @@ export default function AdminMessengerTrackingPage() {
     loadTelemetry();
   }, [loadTelemetry]);
 
+  // Low-bandwidth live auto-refresh every 30s when enabled & tab is visible
+  useEffect(() => {
+    if (!liveAutoRefresh || !selectedUserId) return;
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadTelemetry(selectedUserId, dateFilter);
+      }
+    }, 30000);
+    return () => clearInterval(t);
+  }, [liveAutoRefresh, selectedUserId, dateFilter, loadTelemetry]);
+
   const selectedUser = users.find((u) => u.id === selectedUserId) || null;
+  const latestGps = gpsLogs[0] || null;
+  const activePin = focusedPin || (latestGps ? { lat: latestGps.lat, lng: latestGps.lng, label: 'Latest Live Location' } : null);
+  const stopTimeline = useMemo(() => buildStopTimeline(gpsLogs), [gpsLogs]);
   const todaySummary = dailyActivities[0] || null;
 
-  const osmEmbedUrl = latestGps
-    ? `https://www.openstreetmap.org/export/embed.html?bbox=${latestGps.lng - 0.012}%2C${
-        latestGps.lat - 0.012
-      }%2C${latestGps.lng + 0.012}%2C${latestGps.lat + 0.012}&layer=mapnik&marker=${
-        latestGps.lat
-      }%2C${latestGps.lng}`
+  const osmEmbedUrl = activePin
+    ? `https://www.openstreetmap.org/export/embed.html?bbox=${activePin.lng - 0.01}%2C${
+        activePin.lat - 0.01
+      }%2C${activePin.lng + 0.01}%2C${activePin.lat + 0.01}&layer=mapnik&marker=${
+        activePin.lat
+      }%2C${activePin.lng}`
     : '';
+
+  // Build Google Maps multi-stop route URL (up to 8 stops)
+  const fullRouteUrl = useMemo(() => {
+    if (stopTimeline.length < 2) return '';
+    const ordered = [...stopTimeline].reverse().slice(-8);
+    const origin = `${ordered[0].lat},${ordered[0].lng}`;
+    const dest = `${ordered[ordered.length - 1].lat},${ordered[ordered.length - 1].lng}`;
+    const waypoints = ordered
+      .slice(1, -1)
+      .map((s) => `${s.lat},${s.lng}`)
+      .join('|');
+    return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}${
+      waypoints ? `&waypoints=${encodeURIComponent(waypoints)}` : ''
+    }`;
+  }, [stopTimeline]);
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-      <MessengerSubNav version="1.2.0" />
+      <MessengerSubNav version="1.3.0" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -136,17 +240,18 @@ export default function AdminMessengerTrackingPage() {
         </div>
       )}
 
-      {/* Device Selector & Date Filter Bar */}
+      {/* Device Selector, Date Filter & Live Toggle Bar */}
       <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-3">
           <div>
             <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-stone-500">
-              Select Registered Device
+              Select Approved Device
             </label>
             <select
               value={selectedUserId}
               onChange={(e) => {
                 setSelectedUserId(e.target.value);
+                setFocusedPin(null);
                 loadTelemetry(e.target.value, dateFilter);
               }}
               className="rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs font-bold text-stone-900 outline-none focus:border-emerald-600"
@@ -154,7 +259,7 @@ export default function AdminMessengerTrackingPage() {
               {users.map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.display_name} ({u.login_id}){' '}
-                  {u.gps_tracking_enabled || u.activity_tracking_enabled ? '✓ Registered' : '(Not Registered)'}
+                  {u.gps_tracking_enabled || u.activity_tracking_enabled ? '✓ Active' : '(Off)'}
                 </option>
               ))}
             </select>
@@ -162,7 +267,7 @@ export default function AdminMessengerTrackingPage() {
 
           <div>
             <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-stone-500">
-              GPS History Date
+              Movement Date
             </label>
             <div className="flex items-center gap-1.5">
               <input
@@ -170,6 +275,7 @@ export default function AdminMessengerTrackingPage() {
                 value={dateFilter}
                 onChange={(e) => {
                   setDateFilter(e.target.value);
+                  setFocusedPin(null);
                   loadTelemetry(selectedUserId, e.target.value);
                 }}
                 className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-900 outline-none focus:border-emerald-600"
@@ -179,6 +285,7 @@ export default function AdminMessengerTrackingPage() {
                   type="button"
                   onClick={() => {
                     setDateFilter('');
+                    setFocusedPin(null);
                     loadTelemetry(selectedUserId, '');
                   }}
                   className="rounded-lg bg-stone-100 px-2.5 py-2 text-[11px] font-bold text-stone-600 hover:bg-stone-200"
@@ -190,13 +297,27 @@ export default function AdminMessengerTrackingPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLiveAutoRefresh((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+              liveAutoRefresh
+                ? 'bg-emerald-100 text-emerald-900 ring-1 ring-emerald-300'
+                : 'bg-stone-100 text-stone-600'
+            }`}
+          >
+            <Radio className={`h-3.5 w-3.5 ${liveAutoRefresh ? 'animate-pulse text-emerald-600' : ''}`} />
+            {liveAutoRefresh ? 'Live 30s Sync ON' : 'Live Sync Paused'}
+          </button>
+
           <Link
             href="/admin/messenger/users"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs font-bold text-stone-700 hover:bg-emerald-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-bold text-stone-700 hover:bg-emerald-50"
           >
-            <Smartphone className="h-3.5 w-3.5" /> Configure Registration
+            <Smartphone className="h-3.5 w-3.5" /> Approvals
           </Link>
+
           <button
             type="button"
             onClick={() => loadTelemetry(selectedUserId, dateFilter)}
@@ -207,7 +328,7 @@ export default function AdminMessengerTrackingPage() {
         </div>
       </div>
 
-      {/* Registration Status Badges for Selected Device */}
+      {/* Registration Badges */}
       {selectedUser && (
         <div className="mb-6 flex flex-wrap items-center gap-2.5 text-xs">
           <span
@@ -218,7 +339,7 @@ export default function AdminMessengerTrackingPage() {
             }`}
           >
             <MapPin className="h-3.5 w-3.5" />
-            GPS Tracking: {selectedUser.gps_tracking_enabled ? 'REGISTERED & ACTIVE' : 'OFF (Not Registered)'}
+            GPS Tracking: {selectedUser.gps_tracking_enabled ? 'ACTIVE' : 'OFF'}
           </span>
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-bold ${
@@ -228,31 +349,42 @@ export default function AdminMessengerTrackingPage() {
             }`}
           >
             <Activity className="h-3.5 w-3.5" />
-            Social &amp; Screen Time: {selectedUser.activity_tracking_enabled ? 'REGISTERED & ACTIVE' : 'OFF (Not Registered)'}
+            Social &amp; Screen Time: {selectedUser.activity_tracking_enabled ? 'ACTIVE' : 'OFF'}
           </span>
+          {fullRouteUrl && (
+            <a
+              href={fullRouteUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-stone-950 px-3.5 py-1 text-xs font-bold text-amber-400 hover:bg-stone-800"
+            >
+              <Route className="h-3.5 w-3.5" /> Open Full Movement Route on Google Maps
+            </a>
+          )}
         </div>
       )}
 
       <div className="grid gap-6 lg:grid-cols-2">
-        {/* LEFT COLUMN: GPS LOCATION & MOVEMENT HISTORY */}
+        {/* LEFT COLUMN: LIVE MAP + STOP / DWELL DURATION TIMELINE */}
         <div className="space-y-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-black text-stone-950">
               <Navigation className="h-4 w-4 text-emerald-600" />
-              Live GPS &amp; Movement History
+              Live Map &amp; Stop Stay Duration Timeline
             </h2>
             <span className="text-[11px] font-semibold text-stone-500">
-              {gpsLogs.length} point(s) saved
+              {stopTimeline.length} stop(s) • {gpsLogs.length} ping(s)
             </span>
           </div>
 
-          {latestGps ? (
+          {activePin && latestGps ? (
             <>
-              <div className="overflow-hidden rounded-xl border border-stone-200">
+              <div className="overflow-hidden rounded-xl border border-stone-200 shadow-2xs">
                 <iframe
-                  title="Latest Device GPS Map"
+                  key={`${activePin.lat},${activePin.lng}`}
+                  title="Live Device GPS Map"
                   src={osmEmbedUrl}
-                  className="h-56 w-full border-0"
+                  className="h-64 w-full border-0"
                   loading="lazy"
                 />
               </div>
@@ -260,11 +392,11 @@ export default function AdminMessengerTrackingPage() {
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-50/80 p-3 text-xs">
                 <div className="space-y-0.5">
                   <p className="font-bold text-emerald-950">
-                    Latest Pin: {latestGps.lat.toFixed(5)}, {latestGps.lng.toFixed(5)}
+                    {activePin.label}: {activePin.lat.toFixed(5)}, {activePin.lng.toFixed(5)}
                   </p>
                   <p className="flex items-center gap-3 text-[11px] text-emerald-800">
                     <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3 w-3" /> {new Date(latestGps.recorded_at).toLocaleString()}
+                      <Clock className="h-3 w-3" /> Last Ping: {new Date(latestGps.recorded_at).toLocaleString()}
                     </span>
                     {latestGps.battery_pct >= 0 && (
                       <span className="inline-flex items-center gap-1">
@@ -275,7 +407,7 @@ export default function AdminMessengerTrackingPage() {
                   </p>
                 </div>
                 <a
-                  href={`https://www.google.com/maps?q=${latestGps.lat},${latestGps.lng}`}
+                  href={`https://www.google.com/maps?q=${activePin.lat},${activePin.lng}`}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 rounded-lg bg-[#075E54] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#064C44]"
@@ -284,35 +416,97 @@ export default function AdminMessengerTrackingPage() {
                 </a>
               </div>
 
-              <div className="max-h-72 overflow-y-auto divide-y divide-stone-100 rounded-xl border border-stone-200">
-                {gpsLogs.map((log) => (
-                  <div key={log.id} className="flex items-center justify-between px-3.5 py-2.5 text-xs">
-                    <div>
-                      <p className="font-mono font-semibold text-stone-800">
-                        {log.lat.toFixed(5)}, {log.lng.toFixed(5)}
-                      </p>
-                      <p className="text-[10px] text-stone-500">
-                        {new Date(log.recorded_at).toLocaleString()} • Accuracy ±{log.accuracy}m
-                        {log.battery_pct >= 0 ? ` • Battery ${log.battery_pct}%` : ''}
-                      </p>
-                    </div>
-                    <a
-                      href={`https://www.google.com/maps?q=${log.lat},${log.lng}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[10px] font-bold text-emerald-800 hover:bg-emerald-50"
-                    >
-                      Map →
-                    </a>
-                  </div>
-                ))}
+              {/* Stop-by-Stop Dwell Duration List ("Kahan pe kitna der ruka hai") */}
+              <div>
+                <h3 className="mb-2 text-xs font-black text-stone-800">
+                  Location Stops &amp; Stay Duration (Click any stop to view on map)
+                </h3>
+                <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+                  {stopTimeline.map((stop, idx) => {
+                    const isFocused =
+                      activePin.lat === stop.lat && activePin.lng === stop.lng;
+                    const arriveTime = new Date(stop.arrivedAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    });
+                    const departTime = new Date(stop.departedAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    });
+                    const dateStr = new Date(stop.arrivedAt).toLocaleDateString();
+
+                    return (
+                      <div
+                        key={stop.id}
+                        onClick={() =>
+                          setFocusedPin({
+                            lat: stop.lat,
+                            lng: stop.lng,
+                            label: stop.isCurrent ? 'Current Live Location' : `Stop #${stopTimeline.length - idx}`
+                          })
+                        }
+                        className={`cursor-pointer rounded-xl border p-3 text-xs transition ${
+                          isFocused
+                            ? 'border-emerald-500 bg-emerald-50/70 shadow-2xs'
+                            : 'border-stone-200 bg-stone-50/60 hover:bg-emerald-50/30'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-black text-white ${
+                                stop.isCurrent ? 'bg-emerald-600' : 'bg-stone-700'
+                              }`}
+                            >
+                              {stop.isCurrent ? '●' : stopTimeline.length - idx}
+                            </span>
+                            <span className="font-bold text-stone-900">
+                              {stop.isCurrent ? 'Current / Latest Location' : `Stop #${stopTimeline.length - idx}`}
+                            </span>
+                          </div>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-black ${
+                              stop.isCurrent
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            {stop.isCurrent
+                              ? `Here • ${formatMins(stop.durationMins)}`
+                              : `Stayed ${formatMins(stop.durationMins)}`}
+                          </span>
+                        </div>
+
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600">
+                          <span>
+                            {dateStr} • <strong>{arriveTime}</strong> → <strong>{departTime}</strong> ({stop.pointsCount} ping
+                            {stop.pointsCount > 1 ? 's' : ''})
+                          </span>
+                          <a
+                            href={`https://www.google.com/maps?q=${stop.lat},${stop.lng}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="font-bold text-emerald-700 hover:underline"
+                          >
+                            Open Map →
+                          </a>
+                        </div>
+                        <p className="mt-0.5 font-mono text-[10px] text-stone-400">
+                          {stop.lat.toFixed(5)}, {stop.lng.toFixed(5)}
+                          {stop.batteryPct >= 0 ? ` • Battery ${stop.batteryPct}%` : ''}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </>
           ) : (
             <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 p-8 text-center text-xs text-stone-500">
               {selectedUser?.gps_tracking_enabled
-                ? 'No GPS pings recorded yet for this date. Once the registered phone opens SecureComm with Location allowed, movement points (≥50m or 10-min heartbeat) will appear here.'
-                : 'GPS Tracking is disabled for this device. Enable "Register for GPS Tracking" under Mobiles & Desktops to start logging.'}
+                ? 'No GPS pings recorded yet. Once the approved device opens SecureComm with Location allowed, live map pins and stay durations will appear here.'
+                : 'Approve this device in "Mobiles & Desktops" to automatically enable GPS & Social Activity tracking.'}
             </div>
           )}
         </div>
@@ -346,7 +540,6 @@ export default function AdminMessengerTrackingPage() {
                   </span>
                 </div>
 
-                {/* Per-App Visual Breakdown Bars */}
                 <div className="mt-4 space-y-2.5">
                   {Object.entries(todaySummary.app_breakdown || {})
                     .sort((a, b) => b[1] - a[1])
@@ -373,7 +566,6 @@ export default function AdminMessengerTrackingPage() {
                 </div>
               </div>
 
-              {/* 14-Day History Table */}
               <div>
                 <h3 className="mb-2 flex items-center gap-1.5 text-xs font-black text-stone-800">
                   <Calendar className="h-3.5 w-3.5 text-stone-500" />
@@ -406,8 +598,8 @@ export default function AdminMessengerTrackingPage() {
           ) : (
             <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 p-8 text-center text-xs text-stone-500">
               {selectedUser?.activity_tracking_enabled
-                ? 'No daily screen-time summary synced yet. Install SecureComm APK v1.2.0 on the registered Android mobile and allow Usage Access once to view Instagram, YouTube, Facebook, WhatsApp & total daily screen time.'
-                : 'Social & Screen Time Tracking is disabled for this device. Enable "Register for Social & Screen Time" under Mobiles & Desktops.'}
+                ? 'No daily screen-time summary synced yet. Once the approved Android mobile opens APK v1.3.0 and taps "Allow Usage Access" once, Instagram, YouTube, Facebook, WhatsApp & total daily screen time will sync here automatically.'
+                : 'Approve this device in "Mobiles & Desktops" to automatically enable Daily Social & Screen Time tracking.'}
             </div>
           )}
         </div>

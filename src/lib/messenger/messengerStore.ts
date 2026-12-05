@@ -16,6 +16,8 @@ export interface MessengerGroupRecord {
   updated_at: string;
 }
 
+export type DeviceApprovalStatus = 'unlinked' | 'pending' | 'approved' | 'rejected';
+
 export interface MessengerUserRecord {
   id: string;
   display_name: string;
@@ -26,6 +28,14 @@ export interface MessengerUserRecord {
   group_ids: string[];
   gps_tracking_enabled: boolean;
   activity_tracking_enabled: boolean;
+  approval_status: DeviceApprovalStatus;
+  bound_device_id: string;
+  bound_device_model: string;
+  bound_device_os: string;
+  pending_device_id: string;
+  pending_device_model: string;
+  pending_device_os: string;
+  approved_at: string | null;
   is_active: boolean;
   last_seen_at: string | null;
   created_at: string;
@@ -112,7 +122,7 @@ export const MESSENGER_MANIFEST_PATH = '/messenger-manifest.webmanifest';
 export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   id: 'default',
   app_name: 'Ecreation SecureComm',
-  app_version: '1.2.0',
+  app_version: '1.3.0',
   max_devices: 10,
   strict_group_isolation: true,
   e2ee_enabled: true,
@@ -123,7 +133,7 @@ export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   allow_group_merge: true,
   max_file_mb: 10,
   release_notes:
-    'v1.2.0 — Opt-in Registered GPS Location History, Daily Social & Screen View Time Summary, and Ultra-Low Bandwidth Delta Sync.',
+    'v1.3.0 — Zero-Trust 1-to-1 Device Hardware Binding, Admin Device Approval Lock, Auto-Enable GPS/Social Tracking on Approval, and Live Stop/Dwell-Time Map View.',
   updated_at: '2026-12-05T00:00:00.000Z'
 };
 
@@ -215,6 +225,14 @@ function getDefaultUsers(): MessengerUserRecord[] {
       group_ids: ['grp-core'],
       gps_tracking_enabled: false,
       activity_tracking_enabled: false,
+      approval_status: 'unlinked',
+      bound_device_id: '',
+      bound_device_model: '',
+      bound_device_os: '',
+      pending_device_id: '',
+      pending_device_model: '',
+      pending_device_os: '',
+      approved_at: null,
       is_active: true,
       last_seen_at: null,
       created_at: ts,
@@ -230,6 +248,14 @@ function getDefaultUsers(): MessengerUserRecord[] {
       group_ids: ['grp-core'],
       gps_tracking_enabled: false,
       activity_tracking_enabled: false,
+      approval_status: 'unlinked',
+      bound_device_id: '',
+      bound_device_model: '',
+      bound_device_os: '',
+      pending_device_id: '',
+      pending_device_model: '',
+      pending_device_os: '',
+      approved_at: null,
       is_active: true,
       last_seen_at: null,
       created_at: ts,
@@ -245,6 +271,14 @@ function getDefaultUsers(): MessengerUserRecord[] {
       group_ids: ['grp-core'],
       gps_tracking_enabled: false,
       activity_tracking_enabled: false,
+      approval_status: 'unlinked',
+      bound_device_id: '',
+      bound_device_model: '',
+      bound_device_os: '',
+      pending_device_id: '',
+      pending_device_model: '',
+      pending_device_os: '',
+      approved_at: null,
       is_active: true,
       last_seen_at: null,
       created_at: ts,
@@ -260,6 +294,14 @@ function getDefaultUsers(): MessengerUserRecord[] {
       group_ids: ['grp-core', 'grp-office'],
       gps_tracking_enabled: false,
       activity_tracking_enabled: false,
+      approval_status: 'unlinked',
+      bound_device_id: '',
+      bound_device_model: '',
+      bound_device_os: '',
+      pending_device_id: '',
+      pending_device_model: '',
+      pending_device_os: '',
+      approved_at: null,
       is_active: true,
       last_seen_at: null,
       created_at: ts,
@@ -282,6 +324,16 @@ function normalizeUserRecord(u: Partial<MessengerUserRecord>): MessengerUserReco
     group_ids: rawGroups.length > 0 ? Array.from(new Set(rawGroups)) : ['grp-core'],
     gps_tracking_enabled: Boolean(u.gps_tracking_enabled ?? false),
     activity_tracking_enabled: Boolean(u.activity_tracking_enabled ?? false),
+    approval_status: (['unlinked', 'pending', 'approved', 'rejected'].includes(u.approval_status || '')
+      ? u.approval_status
+      : 'unlinked') as DeviceApprovalStatus,
+    bound_device_id: u.bound_device_id || '',
+    bound_device_model: u.bound_device_model || '',
+    bound_device_os: u.bound_device_os || '',
+    pending_device_id: u.pending_device_id || '',
+    pending_device_model: u.pending_device_model || '',
+    pending_device_os: u.pending_device_os || '',
+    approved_at: u.approved_at || null,
     is_active: u.is_active ?? true,
     last_seen_at: u.last_seen_at || null,
     created_at: u.created_at || new Date().toISOString(),

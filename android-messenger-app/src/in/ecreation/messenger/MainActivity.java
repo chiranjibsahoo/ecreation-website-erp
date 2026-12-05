@@ -45,7 +45,7 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.2.0";
+    private static final String APP_VERSION = "1.3.0";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final int FILE_CHOOSER_CODE = 2001;
     private static final int PERMISSION_REQUEST_CODE = 2002;
@@ -404,6 +404,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    String getDeviceInfoJson() {
+        try {
+            String androidId = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
+            if (androidId == null || androidId.length() == 0) {
+                androidId = "android-" + Build.BOARD + "-" + Build.MODEL;
+            }
+            String manufacturer = Build.MANUFACTURER != null ? Build.MANUFACTURER : "Android";
+            String model = Build.MODEL != null ? Build.MODEL : "Phone";
+            String fullModel = (manufacturer + " " + model).replace("\"", "");
+            String os = ("Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")").replace("\"", "");
+            return "{\"deviceId\":\"apk-" + androidId.replace("\"", "")
+                    + "\",\"deviceModel\":\"" + fullModel
+                    + "\",\"deviceOs\":\"" + os
+                    + "\",\"platform\":\"Android APK\"}";
+        } catch (Exception e) {
+            return "{\"deviceId\":\"apk-unknown\",\"deviceModel\":\"Android Device\",\"deviceOs\":\"Android\",\"platform\":\"Android APK\"}";
+        }
+    }
+
     private static class ReloadTask implements Runnable {
         private final MainActivity activity;
 
@@ -457,6 +476,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public int getBatteryPercent() {
             return activity.getBatteryPercent();
+        }
+
+        @JavascriptInterface
+        public String getDeviceInfoJson() {
+            return activity.getDeviceInfoJson();
         }
     }
 }
