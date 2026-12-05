@@ -326,7 +326,16 @@ CREATE TABLE IF NOT EXISTS public.messenger_daily_activity (
   source TEXT DEFAULT 'android_apk',
   updated_at TIMESTAMPTZ DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS idx_messenger_activity_user_date ON public.messenger_daily_activity (user_id, activity_date DESC);`;
+CREATE INDEX IF NOT EXISTS idx_messenger_activity_user_date ON public.messenger_daily_activity (user_id, activity_date DESC);
+CREATE TABLE IF NOT EXISTS public.messenger_push_subscriptions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_messenger_push_user ON public.messenger_push_subscriptions (user_id);`;
     navigator.clipboard?.writeText(sql);
     setCopiedSql(true);
     setTimeout(() => setCopiedSql(false), 3000);

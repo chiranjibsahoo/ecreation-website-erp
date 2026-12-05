@@ -235,6 +235,44 @@ public class MainActivity extends Activity {
         }
     }
 
+    void triggerMessageNotification(String title, String body) {
+        try {
+            Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (vibrator != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE));
+                } else {
+                    vibrator.vibrate(180);
+                }
+            }
+
+            Intent openIntent = new Intent(this, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pending = PendingIntent.getActivity(this, 101, openIntent, flags);
+
+            Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(this, CALL_CHANNEL_ID)
+                    : new Notification.Builder(this);
+
+            Notification notif = builder
+                    .setSmallIcon(android.R.drawable.ic_dialog_email)
+                    .setContentTitle(title != null && title.length() > 0 ? title : "Ecreation SecureComm")
+                    .setContentText(body != null && body.length() > 0 ? body : "New encrypted message received")
+                    .setContentIntent(pending)
+                    .setAutoCancel(true)
+                    .build();
+
+            NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager != null) {
+                manager.notify(2026, notif);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private static class MessengerWebViewClient extends WebViewClient {
         private final MainActivity activity;
 
@@ -451,6 +489,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void notifyIncomingCall(String callerName, String callType) {
             activity.triggerCallNotification(callerName, callType);
+        }
+
+        @JavascriptInterface
+        public void notifyNewMessage(String title, String body) {
+            activity.triggerMessageNotification(title, body);
         }
 
         @JavascriptInterface

@@ -14,6 +14,7 @@ import {
   type MessengerMessageRecord,
   type MessengerUserRecord
 } from '@/lib/messenger/messengerStore';
+import { sendPushToUsers } from '@/lib/messenger/webPushServer';
 
 function canAccessRoom(
   me: MessengerUserRecord,
@@ -151,6 +152,35 @@ export async function POST(req: NextRequest) {
 
     await touchMessengerUserPresence(me.id);
     const saved = await addMessengerMessage(msg);
+
+    // Dispatch background lock-screen Web Push notification to recipient(s)
+    const recipientIds: string[] = [];
+    if (roomId.startsWith('dm:')) {
+      const otherId = roomId.slice(3).split(':').find((id) => id !== me.id);
+      if (otherId) recipientIds.push(otherId);
+    } else if (roomId.startsWith('grp:')) {
+      const gid = roomId.slice(4);
+      for (const u of users) {
+        if (u.is_active && u.id !== me.id && (u.group_ids || []).includes(gid)) {
+          recipientIds.push(u.id);
+        }
+      }
+    }
+
+    if (recipientIds.length > 0) {
+      const kindLabel =
+        messageType === 'image'
+          ? 'Sent you an encrypted photo'
+          : messageType === 'document'
+          ? `Sent you a document (${fileName || 'file'})`
+          : 'New encrypted message — tap to open';
+      await sendPushToUsers(recipientIds, {
+        title: `SecureComm • ${me.display_name}`,
+        body: kindLabel,
+        url: '/messenger',
+        tag: `msg-${roomId}`
+      });
+    }
 
     return NextResponse.json({ message: saved });
   } catch (err) {

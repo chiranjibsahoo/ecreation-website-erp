@@ -63,6 +63,15 @@ export interface MessengerDailyActivityRecord {
   updated_at: string;
 }
 
+export interface MessengerPushSubRecord {
+  id: string;
+  user_id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  updated_at: string;
+}
+
 export interface MessengerMessageRecord {
   id: string;
   room_id: string;
@@ -1080,4 +1089,60 @@ export async function listAllDailyActivities(sinceDateIso?: string, limit = 500)
     .filter((a) => !sinceDateIso || a.activity_date >= sinceDateIso)
     .sort((a, b) => b.activity_date.localeCompare(a.activity_date))
     .slice(0, limit);
+}
+
+// ==================== WEB PUSH SUBSCRIPTIONS (BACKGROUND LOCK-SCREEN ALERTS) ====================
+const memoryPushSubs: MessengerPushSubRecord[] = [];
+
+export async function savePushSubscription(sub: MessengerPushSubRecord): Promise<boolean> {
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      const { error } = await supabase
+        .from('messenger_push_subscriptions')
+        .upsert([sub], { onConflict: 'endpoint' });
+      if (!error) return true;
+    } catch (err) {
+      console.error('[Supabase upsert messenger_push_subscriptions]', err);
+    }
+  }
+  const idx = memoryPushSubs.findIndex((s) => s.endpoint === sub.endpoint);
+  if (idx >= 0) memoryPushSubs[idx] = sub;
+  else memoryPushSubs.push(sub);
+  return true;
+}
+
+export async function listPushSubscriptionsForUsers(
+  userIds: string[]
+): Promise<MessengerPushSubRecord[]> {
+  if (!userIds || userIds.length === 0) return [];
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      const { data, error } = await supabase
+        .from('messenger_push_subscriptions')
+        .select('*')
+        .in('user_id', userIds);
+      if (!error && Array.isArray(data)) {
+        return data as MessengerPushSubRecord[];
+      }
+    } catch {
+      // fallback
+    }
+  }
+  const set = new Set(userIds);
+  return memoryPushSubs.filter((s) => set.has(s.user_id));
+}
+
+export async function deletePushSubscriptionByEndpoint(endpoint: string): Promise<void> {
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      await supabase.from('messenger_push_subscriptions').delete().eq('endpoint', endpoint);
+    } catch {
+      // ignore
+    }
+  }
+  const idx = memoryPushSubs.findIndex((s) => s.endpoint === endpoint);
+  if (idx >= 0) memoryPushSubs.splice(idx, 1);
 }

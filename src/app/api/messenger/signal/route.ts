@@ -13,6 +13,7 @@ import {
   usersShareGroup,
   type MessengerSignalRecord
 } from '@/lib/messenger/messengerStore';
+import { sendPushToUsers } from '@/lib/messenger/webPushServer';
 
 export async function GET(req: NextRequest) {
   try {
@@ -158,6 +159,29 @@ export async function POST(req: NextRequest) {
 
     await touchMessengerUserPresence(me.id);
     const saved = await pushMessengerSignal(sig);
+
+    // Send high-priority lock-screen Web Push alert on incoming call / merge invite
+    if (signalType === 'ring' || signalType === 'merge_invite') {
+      const callTargets: string[] = [];
+      if (toUserId.startsWith('grp:')) {
+        const gid = toUserId.slice(4);
+        for (const u of users) {
+          if (u.is_active && u.id !== me.id && (u.group_ids || []).includes(gid)) {
+            callTargets.push(u.id);
+          }
+        }
+      } else {
+        callTargets.push(toUserId);
+      }
+      if (callTargets.length > 0) {
+        await sendPushToUsers(callTargets, {
+          title: `Incoming ${callMode.toUpperCase()} Call`,
+          body: `${me.display_name} is calling on SecureComm — tap to answer!`,
+          url: '/messenger',
+          tag: `call-${sig.call_id}`
+        });
+      }
+    }
 
     return NextResponse.json({ signal: saved });
   } catch (err) {

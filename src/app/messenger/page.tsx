@@ -136,6 +136,7 @@ declare global {
   interface Window {
     MessengerBridge?: {
       notifyIncomingCall: (caller: string, mode: string) => void;
+      notifyNewMessage?: (title: string, body: string) => void;
       getAppVersion: () => string;
       clearCacheAndReload: () => void;
       hasUsageStatsPermission?: () => boolean;
@@ -1416,6 +1417,14 @@ export default function SecureMessengerPage() {
           if (prevTotalUnreadRef.current >= 0 && totalUnread > prevTotalUnreadRef.current) {
             playMessageChime();
             showToast('New encrypted message received!');
+            try {
+              window.MessengerBridge?.notifyNewMessage?.(
+                settings.app_name,
+                'New encrypted message received — tap to open.'
+              );
+            } catch {
+              // ignore
+            }
           }
           prevTotalUnreadRef.current = totalUnread;
           setUnreadCounts(filtered);
@@ -1643,14 +1652,69 @@ export default function SecureMessengerPage() {
     setMessages([]);
   };
 
+  const subscribeWebPush = useCallback(async () => {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      return false;
+    }
+    try {
+      const reg = await navigator.serviceWorker.register('/messenger-sw.js', { scope: '/' });
+      await navigator.serviceWorker.ready;
+      const keyRes = await fetch('/api/messenger/push', { cache: 'no-store' });
+      if (!keyRes.ok) return false;
+      const { publicKey } = (await keyRes.json()) as { publicKey?: string };
+      if (!publicKey) return false;
+
+      // Convert base64url VAPID key to Uint8Array
+      const pad = '='.repeat((4 - (publicKey.length % 4)) % 4);
+      const b64 = (publicKey + pad).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(b64);
+      const appServerKey = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) appServerKey[i] = raw.charCodeAt(i);
+
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey
+        });
+      }
+
+      const saveRes = await fetch('/api/messenger/push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription: sub.toJSON() })
+      });
+      return saveRes.ok;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  // Auto-subscribe to background lock-screen push if permission is already granted
+  useEffect(() => {
+    if (!myUserId) return;
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      subscribeWebPush();
+    }
+  }, [myUserId, subscribeWebPush]);
+
   const enableNotifications = async () => {
     if (typeof Notification === 'undefined') {
-      showToast('Browser notifications are handled automatically in Android APK.');
+      showToast('Native notifications are handled automatically in Android APK.');
       return;
     }
     const perm = await Notification.requestPermission();
     setNotifPermission(perm);
-    showToast(perm === 'granted' ? 'Incoming call notifications enabled!' : 'Notification permission blocked.');
+    if (perm === 'granted') {
+      const ok = await subscribeWebPush();
+      showToast(
+        ok
+          ? 'Background & lock-screen notifications enabled!'
+          : 'Notifications enabled! (On iPhone, open from Home Screen icon for lock-screen push.)'
+      );
+    } else {
+      showToast('Notification permission blocked. Allow it in phone Settings.');
+    }
   };
 
   const triggerPwaInstall = async () => {

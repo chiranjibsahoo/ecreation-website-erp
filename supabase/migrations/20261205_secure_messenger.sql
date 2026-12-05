@@ -153,6 +153,19 @@ CREATE TABLE IF NOT EXISTS public.messenger_daily_activity (
 CREATE INDEX IF NOT EXISTS idx_messenger_activity_user_date
   ON public.messenger_daily_activity (user_id, activity_date DESC);
 
+-- 8. WEB PUSH SUBSCRIPTIONS (Lock-screen notifications when app is closed — iPhone PWA, Android & Desktop)
+CREATE TABLE IF NOT EXISTS public.messenger_push_subscriptions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_messenger_push_user
+  ON public.messenger_push_subscriptions (user_id);
+
 -- Enable Row Level Security (only server-side service role accesses tables)
 ALTER TABLE public.messenger_groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.messenger_users ENABLE ROW LEVEL SECURITY;
@@ -161,6 +174,7 @@ ALTER TABLE public.messenger_signals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.messenger_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.messenger_gps_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.messenger_daily_activity ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.messenger_push_subscriptions ENABLE ROW LEVEL SECURITY;
 
 INSERT INTO public.messenger_groups (id, name, description, is_private, is_active)
 VALUES
