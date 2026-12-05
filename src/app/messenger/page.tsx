@@ -293,6 +293,17 @@ export default function SecureMessengerPage() {
   const ringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const loadedVersionRef = useRef<string>('1.1.0');
   const inFlightMsgsRef = useRef<Map<string, ChatMessage>>(new Map());
+  const meRef = useRef<PeerDevice | null>(null);
+  const activeRoomRef = useRef<string>('');
+  const fetchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    meRef.current = me;
+  }, [me]);
+
+  useEffect(() => {
+    activeRoomRef.current = selectedRoomId;
+  }, [selectedRoomId]);
 
   const showToast = useCallback((text: string) => {
     setToastMsg(text);
@@ -410,7 +421,7 @@ export default function SecureMessengerPage() {
   }, []);
 
   const flushOutbox = useCallback(async () => {
-    if (!me || !navigator.onLine) return;
+    if (!meRef.current || !navigator.onLine) return;
     const queued = readOutbox();
     if (queued.length === 0) return;
 
@@ -444,9 +455,9 @@ export default function SecureMessengerPage() {
     if (remaining.length < queued.length) {
       showToast(`Synced ${queued.length - remaining.length} offline message(s).`);
     }
-  }, [me, readOutbox, writeOutbox, showToast]);
+  }, [readOutbox, writeOutbox, showToast]);
 
-  // Initial session check + PWA/Network listeners
+  // Initial session check + PWA/Network listeners (runs ONCE on mount — never loops!)
   useEffect(() => {
     setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
     setOutboxCount(readOutbox().length);
@@ -468,13 +479,15 @@ export default function SecureMessengerPage() {
     window.addEventListener('offline', handleOffline);
     window.addEventListener('beforeinstallprompt', handleInstallPrompt);
 
+    let cancelled = false;
     (async () => {
       try {
         const res = await fetch('/api/messenger/auth', { cache: 'no-store' });
         const data = await res.json();
+        if (cancelled) return;
         if (data.settings) {
           setSettings((prev) => ({ ...prev, ...data.settings }));
-          loadedVersionRef.current = data.settings.app_version || '1.0.0';
+          loadedVersionRef.current = data.settings.app_version || '1.1.0';
         }
         if (data.authenticated && data.user) {
           setMe(data.user);
@@ -491,16 +504,18 @@ export default function SecureMessengerPage() {
       } catch {
         // offline boot
       } finally {
-        setBooting(false);
+        if (!cancelled) setBooting(false);
       }
     })();
 
     return () => {
+      cancelled = true;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('beforeinstallprompt', handleInstallPrompt);
     };
-  }, [flushOutbox, readOutbox]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // OTA Auto-Update Version Polling (checks every 30s if Admin bumped version or pushed code)
   useEffect(() => {
@@ -532,60 +547,90 @@ export default function SecureMessengerPage() {
     }
   };
 
-  // Load & Poll messages for selectedRoomId
+  const selectChatRoom = useCallback((roomId: string) => {
+    if (roomId === activeRoomRef.current) {
+      setMobileShowChat(true);
+      return;
+    }
+    // Abort any stale in-flight message fetch from the previous room
+    fetchAbortRef.current?.abort();
+    activeRoomRef.current = roomId;
+    setSelectedRoomId(roomId);
+    setMessages([]);
+    setMobileShowChat(true);
+  }, []);
+
+  // Load & Poll messages strictly for the currently active room (race-condition proof)
   const loadMessages = useCallback(async () => {
-    if (!me || !selectedRoomId) return;
-    const queuedForRoom = readOutbox().filter((m) => m.room_id === selectedRoomId);
+    const targetRoom = activeRoomRef.current;
+    if (!meRef.current || !targetRoom) return;
+    const queuedForRoom = readOutbox().filter((m) => m.room_id === targetRoom);
 
     if (!navigator.onLine) {
       try {
-        const cachedRaw = localStorage.getItem(`${CACHE_STORAGE_PREFIX}${selectedRoomId}`);
+        const cachedRaw = localStorage.getItem(`${CACHE_STORAGE_PREFIX}${targetRoom}`);
         const cached = cachedRaw ? (JSON.parse(cachedRaw) as ChatMessage[]) : [];
         const hydrated = await hydrateMessages([...cached, ...queuedForRoom], e2eeKey);
-        setMessages(hydrated);
+        if (activeRoomRef.current !== targetRoom) return;
+        setMessages(hydrated.filter((m) => m.room_id === targetRoom));
       } catch {
         // ignore
       }
       return;
     }
 
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+
     try {
-      const res = await fetch(`/api/messenger/messages?roomId=${encodeURIComponent(selectedRoomId)}`, {
-        cache: 'no-store'
+      const res = await fetch(`/api/messenger/messages?roomId=${encodeURIComponent(targetRoom)}`, {
+        cache: 'no-store',
+        signal: controller.signal
       });
-      if (!res.ok) return;
+      if (!res.ok || activeRoomRef.current !== targetRoom) return;
       const data = await res.json();
-      const serverMsgs = (data.messages || []) as ChatMessage[];
+      if (activeRoomRef.current !== targetRoom) return;
+
+      const serverMsgs = ((data.messages || []) as ChatMessage[]).filter(
+        (m) => m.room_id === targetRoom
+      );
       try {
-        localStorage.setItem(`${CACHE_STORAGE_PREFIX}${selectedRoomId}`, JSON.stringify(serverMsgs.slice(-60)));
+        localStorage.setItem(`${CACHE_STORAGE_PREFIX}${targetRoom}`, JSON.stringify(serverMsgs.slice(-60)));
       } catch {
         // quota
       }
       const serverIds = new Set(serverMsgs.map((m) => m.id));
-      // Clear any in-flight messages that have now appeared on the server
       serverIds.forEach((id) => inFlightMsgsRef.current.delete(id));
       const inFlightForRoom = Array.from(inFlightMsgsRef.current.values()).filter(
-        (m) => m.room_id === selectedRoomId && !serverIds.has(m.id)
+        (m) => m.room_id === targetRoom && !serverIds.has(m.id)
       );
       const pendingOnly = queuedForRoom.filter(
         (q) => !serverIds.has(q.id) && !inFlightMsgsRef.current.has(q.id)
       );
       const hydrated = await hydrateMessages([...serverMsgs, ...inFlightForRoom, ...pendingOnly], e2eeKey);
-      setMessages(hydrated);
+      if (activeRoomRef.current !== targetRoom) return;
+      setMessages(hydrated.filter((m) => m.room_id === targetRoom));
     } catch {
-      // keep existing
+      // aborted or offline — keep current view intact
     }
-  }, [me, selectedRoomId, e2eeKey, hydrateMessages, readOutbox]);
+  }, [e2eeKey, hydrateMessages, readOutbox]);
+
+  const myUserId = me?.id || '';
 
   useEffect(() => {
-    if (!me) return;
+    if (!myUserId || !selectedRoomId) return;
+    activeRoomRef.current = selectedRoomId;
     loadMessages();
     const t = setInterval(() => {
       flushOutbox();
       loadMessages();
     }, 3000);
-    return () => clearInterval(t);
-  }, [me, selectedRoomId, loadMessages, flushOutbox]);
+    return () => {
+      clearInterval(t);
+      fetchAbortRef.current?.abort();
+    };
+  }, [myUserId, selectedRoomId, loadMessages, flushOutbox]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1491,10 +1536,7 @@ export default function SecureMessengerPage() {
               return (
                 <button
                   key={grp.id}
-                  onClick={() => {
-                    setSelectedRoomId(roomId);
-                    setMobileShowChat(true);
-                  }}
+                  onClick={() => selectChatRoom(roomId)}
                   className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50 ${
                     isSelected ? 'border-l-4 border-l-[#00A884] bg-emerald-50' : 'border-l-4 border-l-transparent'
                   }`}
@@ -1543,10 +1585,7 @@ export default function SecureMessengerPage() {
               return (
                 <button
                   key={peer.id}
-                  onClick={() => {
-                    setSelectedRoomId(roomId);
-                    setMobileShowChat(true);
-                  }}
+                  onClick={() => selectChatRoom(roomId)}
                   className={`flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-slate-50 ${
                     isSelected ? 'border-l-4 border-l-[#00A884] bg-emerald-50' : 'border-l-4 border-l-transparent'
                   }`}
