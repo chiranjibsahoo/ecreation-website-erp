@@ -52,6 +52,8 @@ export default function AdminMessengerUsersPage() {
   const [groups, setGroups] = useState<GroupOption[]>([]);
   const [maxDevices, setMaxDevices] = useState(10);
   const [version, setVersion] = useState('1.1.0');
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const [copiedSql, setCopiedSql] = useState(false);
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -68,6 +70,7 @@ export default function AdminMessengerUsersPage() {
         setGroups(loadedGroups);
         setMaxDevices(data.settings?.max_devices || 10);
         setVersion(data.settings?.app_version || '1.1.0');
+        setStorageWarning(data.storageHealth?.warning || null);
         if (loadedGroups.length > 0 && form.group_ids.length === 0) {
           setForm((prev) => ({ ...prev, group_ids: [loadedGroups[0].id] }));
         }
@@ -104,12 +107,26 @@ export default function AdminMessengerUsersPage() {
       if (!res.ok) {
         setStatusMsg({ type: 'err', text: data.error || 'Could not save device.' });
       } else {
+        if (data.storageWarning) {
+          setStorageWarning(data.storageWarning);
+        }
         setStatusMsg({
-          type: 'ok',
-          text: form.id
-            ? `Updated "${form.display_name}" successfully.`
-            : `Authorized new device "${form.display_name}".`
+          type: data.persistedToSupabase === false ? 'err' : 'ok',
+          text:
+            data.persistedToSupabase === false
+              ? `Updated "${form.display_name}" in temporary memory only — run the Supabase SQL setup above so changes stay after refresh.`
+              : form.id
+              ? `Updated "${form.display_name}" permanently in Cloud DB.`
+              : `Authorized new device "${form.display_name}" permanently in Cloud DB.`
         });
+        if (data.user) {
+          setUsers((prev) => {
+            const exists = prev.some((u) => u.id === data.user.id);
+            return exists
+              ? prev.map((u) => (u.id === data.user.id ? data.user : u))
+              : [...prev, data.user];
+          });
+        }
         setForm({
           ...EMPTY_FORM,
           group_ids: groups.length > 0 ? [groups[0].id] : ['grp-core']
@@ -164,9 +181,105 @@ export default function AdminMessengerUsersPage() {
     return { label: 'SIM Mobile', cls: 'bg-emerald-100 text-emerald-700' };
   };
 
+  const copySetupSql = () => {
+    const sql = `CREATE TABLE IF NOT EXISTS public.messenger_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  is_private BOOLEAN DEFAULT true,
+  is_active BOOLEAN DEFAULT true,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS public.messenger_users (
+  id TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  login_id TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  mobile_number TEXT DEFAULT '',
+  device_type TEXT NOT NULL DEFAULT 'sim_mobile',
+  group_ids JSONB DEFAULT '["grp-core"]'::jsonb,
+  is_active BOOLEAN DEFAULT true,
+  last_seen_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+ALTER TABLE public.messenger_users ADD COLUMN IF NOT EXISTS group_ids JSONB DEFAULT '["grp-core"]'::jsonb;
+CREATE TABLE IF NOT EXISTS public.messenger_messages (
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL,
+  sender_id TEXT NOT NULL,
+  sender_name TEXT NOT NULL,
+  body TEXT DEFAULT '',
+  is_encrypted BOOLEAN DEFAULT true,
+  message_type TEXT NOT NULL DEFAULT 'text',
+  file_name TEXT DEFAULT '',
+  file_mime TEXT DEFAULT '',
+  file_size BIGINT DEFAULT 0,
+  file_data TEXT DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS public.messenger_signals (
+  id TEXT PRIMARY KEY,
+  call_id TEXT NOT NULL,
+  room_id TEXT NOT NULL,
+  from_user_id TEXT NOT NULL,
+  from_user_name TEXT NOT NULL,
+  to_user_id TEXT NOT NULL,
+  signal_type TEXT NOT NULL,
+  call_mode TEXT NOT NULL DEFAULT 'audio',
+  payload JSONB DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS public.messenger_settings (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  app_name TEXT NOT NULL DEFAULT 'Ecreation SecureComm',
+  app_version TEXT NOT NULL DEFAULT '1.1.0',
+  max_devices INTEGER DEFAULT 10,
+  strict_group_isolation BOOLEAN DEFAULT true,
+  e2ee_enabled BOOLEAN DEFAULT true,
+  allow_audio_call BOOLEAN DEFAULT true,
+  allow_video_call BOOLEAN DEFAULT true,
+  allow_screen_share BOOLEAN DEFAULT true,
+  allow_file_share BOOLEAN DEFAULT true,
+  allow_group_merge BOOLEAN DEFAULT true,
+  max_file_mb INTEGER DEFAULT 10,
+  release_notes TEXT DEFAULT '',
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+ALTER TABLE public.messenger_settings ADD COLUMN IF NOT EXISTS max_devices INTEGER DEFAULT 10;
+ALTER TABLE public.messenger_settings ADD COLUMN IF NOT EXISTS strict_group_isolation BOOLEAN DEFAULT true;
+INSERT INTO public.messenger_groups (id, name, description, is_private, is_active) VALUES
+  ('grp-core', 'Core Private Group', 'Primary private encrypted group.', true, true),
+  ('grp-office', 'Office Desktop & Management', 'Private management group.', true, true)
+ON CONFLICT (id) DO NOTHING;`;
+    navigator.clipboard?.writeText(sql);
+    setCopiedSql(true);
+    setTimeout(() => setCopiedSql(false), 3000);
+  };
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
       <MessengerSubNav version={version} />
+
+      {storageWarning && (
+        <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+            <div>
+              <p className="font-black">Cloud Database Setup Required for Permanent Saves</p>
+              <p className="mt-0.5 text-amber-900/90">{storageWarning}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={copySetupSql}
+            className="shrink-0 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-amber-700"
+          >
+            {copiedSql ? 'Copied SQL! Paste in Supabase' : 'Copy 1-Time Supabase SQL'}
+          </button>
+        </div>
+      )}
 
       {/* Device Capacity Bar */}
       <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">

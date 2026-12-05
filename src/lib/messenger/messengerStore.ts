@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { isSupabaseConfigured, createAdminSupabaseClient } from '@/lib/supabase/server';
 import { hashMessengerPassword } from '@/lib/messenger/messengerAuth';
@@ -103,8 +104,45 @@ interface LocalMessengerDb {
   settings: MessengerSettingsRecord;
 }
 
-const DATA_DIR = path.join(process.cwd(), '.data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'ecreation-messenger')
+  : path.join(process.cwd(), '.data');
 const DB_FILE = path.join(DATA_DIR, 'ecreation_messenger.json');
+
+export interface MessengerStorageHealth {
+  mode: 'supabase' | 'temporary_local';
+  supabaseConfigured: boolean;
+  warning: string | null;
+}
+
+export async function getMessengerStorageHealth(): Promise<MessengerStorageHealth> {
+  if (!isSupabaseConfigured()) {
+    return {
+      mode: 'temporary_local',
+      supabaseConfigured: false,
+      warning:
+        'Supabase environment variables are not configured on this deployment. Edits are stored in temporary serverless memory and may reset on refresh.'
+    };
+  }
+  try {
+    const supabase = createAdminSupabaseClient();
+    const { error } = await supabase.from('messenger_users').select('id').limit(1);
+    if (error) {
+      return {
+        mode: 'temporary_local',
+        supabaseConfigured: true,
+        warning: `Supabase table check failed (${error.message}). Run supabase/migrations/20261205_secure_messenger.sql in your Supabase SQL Editor so device updates persist permanently across refreshes.`
+      };
+    }
+    return { mode: 'supabase', supabaseConfigured: true, warning: null };
+  } catch (err) {
+    return {
+      mode: 'temporary_local',
+      supabaseConfigured: true,
+      warning: `Supabase connection error (${err instanceof Error ? err.message : 'unknown'}).`
+    };
+  }
+}
 
 function getDefaultGroups(): MessengerGroupRecord[] {
   const ts = '2026-12-05T00:00:00.000Z';
@@ -372,28 +410,66 @@ export async function findMessengerUserByLoginId(loginId: string): Promise<Messe
   );
 }
 
-export async function upsertMessengerUser(user: MessengerUserRecord): Promise<MessengerUserRecord> {
+export async function upsertMessengerUser(
+  user: MessengerUserRecord
+): Promise<{ record: MessengerUserRecord; persistedToSupabase: boolean; error?: string }> {
   const record: MessengerUserRecord = normalizeUserRecord({
     ...user,
     login_id: user.login_id.trim().toLowerCase(),
     updated_at: new Date().toISOString()
   });
 
-  if (isSupabaseConfigured()) {
-    try {
-      const supabase = createAdminSupabaseClient();
-      await supabase.from('messenger_users').upsert([record], { onConflict: 'id' });
-    } catch (err) {
-      console.error('[Supabase upsert messenger_users]', err);
-    }
-  }
-
   const db = readLocalDb();
   const idx = db.users.findIndex((u) => u.id === record.id);
   if (idx >= 0) db.users[idx] = record;
   else db.users.push(record);
   writeLocalDb(db);
-  return record;
+
+  let persistedToSupabase = false;
+  let errorMsg: string | undefined;
+
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      // If table exists but is empty, seed all current devices + this update together so defaults aren't lost
+      const { data: existingRows, error: checkErr } = await supabase
+        .from('messenger_users')
+        .select('id')
+        .limit(1);
+
+      if (checkErr) {
+        errorMsg = checkErr.message;
+      } else {
+        const rowsToUpsert = !existingRows || existingRows.length === 0 ? db.users : [record];
+        const { error: upsertErr } = await supabase
+          .from('messenger_users')
+          .upsert(rowsToUpsert, { onConflict: 'id' });
+
+        if (upsertErr && upsertErr.message.includes('group_ids')) {
+          // Graceful fallback if DB still has v1.0.0 schema without group_ids column
+          const legacyRows = rowsToUpsert.map((r) => {
+            const copy = { ...r } as Record<string, unknown>;
+            delete copy.group_ids;
+            return copy;
+          });
+          const { error: retryErr } = await supabase
+            .from('messenger_users')
+            .upsert(legacyRows, { onConflict: 'id' });
+          if (retryErr) errorMsg = retryErr.message;
+          else persistedToSupabase = true;
+        } else if (upsertErr) {
+          errorMsg = upsertErr.message;
+        } else {
+          persistedToSupabase = true;
+        }
+      }
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : 'Supabase write failed';
+      console.error('[Supabase upsert messenger_users]', err);
+    }
+  }
+
+  return { record, persistedToSupabase, error: errorMsg };
 }
 
 export async function deleteMessengerUser(id: string): Promise<boolean> {

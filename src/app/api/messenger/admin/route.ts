@@ -8,6 +8,7 @@ import {
   MESSENGER_MANIFEST_PATH,
   deleteMessengerGroup,
   deleteMessengerUser,
+  getMessengerStorageHealth,
   listMessengerGroups,
   listMessengerUsers,
   loadMessengerSettings,
@@ -48,10 +49,11 @@ export async function GET() {
   }
 
   try {
-    const [users, groups, settings] = await Promise.all([
+    const [users, groups, settings, storageHealth] = await Promise.all([
       listMessengerUsers(),
       listMessengerGroups(),
-      loadMessengerSettings()
+      loadMessengerSettings(),
+      getMessengerStorageHealth()
     ]);
     const sanitized = users.map(sanitizeAdminUser);
     const enrichedGroups = groups.map((g) => ({
@@ -63,6 +65,7 @@ export async function GET() {
       users: sanitized,
       groups: enrichedGroups,
       settings,
+      storageHealth,
       downloads: {
         apkUrl: MESSENGER_APK_PATH,
         manifestUrl: MESSENGER_MANIFEST_PATH,
@@ -230,7 +233,15 @@ export async function POST(req: NextRequest) {
       };
 
       const saved = await upsertMessengerUser(record);
-      return NextResponse.json({ success: true, user: sanitizeAdminUser(saved) });
+      return NextResponse.json({
+        success: true,
+        user: sanitizeAdminUser(saved.record),
+        persistedToSupabase: saved.persistedToSupabase,
+        storageWarning: saved.persistedToSupabase
+          ? null
+          : saved.error ||
+            'Saved to temporary server memory only. Run supabase/migrations/20261205_secure_messenger.sql in Supabase SQL Editor for permanent persistence.'
+      });
     }
 
     return NextResponse.json({ error: 'Unknown admin action.' }, { status: 400 });
