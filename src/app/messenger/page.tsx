@@ -106,7 +106,7 @@ interface SignalRecord {
   from_user_id: string;
   from_user_name: string;
   to_user_id: string;
-  signal_type: 'ring' | 'accept' | 'reject' | 'end' | 'offer' | 'answer' | 'ice' | 'merge_invite';
+  signal_type: 'ring' | 'accept' | 'reject' | 'end' | 'offer' | 'answer' | 'ice' | 'merge_invite' | 'gps_alert';
   call_mode: 'audio' | 'video' | 'group';
   payload: Record<string, unknown>;
   created_at: string;
@@ -372,6 +372,11 @@ export default function SecureMessengerPage() {
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [needsUsageAccess, setNeedsUsageAccess] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [gpsAlert, setGpsAlert] = useState<{
+    id: string;
+    message: string;
+    triggeredAt: string;
+  } | null>(null);
 
   // Call & WebRTC State
   const [incomingCall, setIncomingCall] = useState<IncomingCallState | null>(null);
@@ -398,6 +403,8 @@ export default function SecureMessengerPage() {
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const docInputRef = useRef<HTMLInputElement | null>(null);
   const ringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const gpsAlertRingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const forceCaptureGpsRef = useRef<((forceFresh?: boolean) => void) | null>(null);
   const loadedVersionRef = useRef<string>('1.1.0');
   const inFlightMsgsRef = useRef<Map<string, ChatMessage>>(new Map());
   const meRef = useRef<PeerDevice | null>(null);
@@ -579,6 +586,105 @@ export default function SecureMessengerPage() {
     },
     [settings.app_name, startRingtone]
   );
+
+  // Stop loud GPS Alert ringtone
+  const stopGpsAlertRingtone = useCallback(() => {
+    if (gpsAlertRingRef.current) {
+      clearInterval(gpsAlertRingRef.current);
+      gpsAlertRingRef.current = null;
+    }
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        navigator.vibrate(0);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  // Loud unmistakable Admin GPS Alert ringtone (plays even if message chime is muted, until stopped)
+  const triggerGpsAlert = useCallback(
+    (alertId: string, message: string, triggeredAt: string) => {
+      stopGpsAlertRingtone();
+      setGpsAlert({ id: alertId, message, triggeredAt });
+
+      // Immediately force-capture & upload a fresh live GPS fix back to Admin
+      try {
+        forceCaptureGpsRef.current?.(true);
+      } catch {
+        // ignore
+      }
+
+      const playUrgentRing = () => {
+        try {
+          if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+            navigator.vibrate([500, 150, 500, 150, 500]);
+          }
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = audioCtxRef.current || new AudioCtx();
+          audioCtxRef.current = ctx;
+          if (ctx.state === 'suspended') {
+            ctx.resume().catch(() => {});
+          }
+          const now = ctx.currentTime;
+          // Distinct urgent 3-pulse siren-like ringtone (880Hz -> 1174Hz -> 880Hz)
+          const pulses = [
+            { freq: 880, start: 0, dur: 0.22 },
+            { freq: 1174.66, start: 0.24, dur: 0.22 },
+            { freq: 880, start: 0.48, dur: 0.28 }
+          ];
+          for (const p of pulses) {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(p.freq, now + p.start);
+            gain.gain.setValueAtTime(0.001, now + p.start);
+            gain.gain.exponentialRampToValueAtTime(0.32, now + p.start + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + p.start + p.dur);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + p.start);
+            osc.stop(now + p.start + p.dur + 0.02);
+          }
+        } catch {
+          // ignore
+        }
+      };
+
+      playUrgentRing();
+      gpsAlertRingRef.current = setInterval(playUrgentRing, 1400);
+
+      // Native Android APK ringtone + notification
+      try {
+        if (typeof window !== 'undefined' && window.MessengerBridge?.notifyIncomingCall) {
+          window.MessengerBridge.notifyIncomingCall('Admin GPS Alert', 'gps_alert');
+        }
+      } catch {
+        // ignore
+      }
+      // Browser notification
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          new Notification('GPS Alert Ping from Admin', {
+            body: message,
+            icon: '/icons/messenger-192.png',
+            tag: 'ecreation-gps-alert'
+          });
+        }
+      } catch {
+        // ignore
+      }
+    },
+    [stopGpsAlertRingtone]
+  );
+
+  // Clean up GPS alert ringtone on unmount
+  useEffect(() => {
+    return () => stopGpsAlertRingtone();
+  }, [stopGpsAlertRingtone]);
 
   // Decrypt helper
   const hydrateMessages = useCallback(
@@ -971,50 +1077,62 @@ export default function SecureMessengerPage() {
       }
     };
 
-    const captureGpsOnce = () => {
+    const captureGpsOnce = (forceFresh = false) => {
       if (!gpsEnabled || typeof navigator === 'undefined' || !navigator.geolocation) return;
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const lat = pos.coords.latitude;
-          const lng = pos.coords.longitude;
-          const nowMs = Date.now();
-          const movedMeters =
-            lastSentLat !== 0 || lastSentLng !== 0
-              ? haversineMeters(lastSentLat, lastSentLng, lat, lng)
-              : 9999;
 
-          // Ultra-low bandwidth gate: upload ONLY if moved >= 50m OR >= 10 minutes elapsed
-          if (movedMeters < 50 && nowMs - lastGpsSentMs < 600_000) return;
+      const handlePosition = (pos: GeolocationPosition) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const nowMs = Date.now();
+        const movedMeters =
+          lastSentLat !== 0 || lastSentLng !== 0
+            ? haversineMeters(lastSentLat, lastSentLng, lat, lng)
+            : 9999;
 
-          lastSentLat = lat;
-          lastSentLng = lng;
-          lastGpsSentMs = nowMs;
+        // Live tracking gate: upload immediately on forceFresh, OR if moved >= 25m, OR >= 2 minutes elapsed
+        if (!forceFresh && movedMeters < 25 && nowMs - lastGpsSentMs < 120_000) return;
 
-          let batteryPct = -1;
-          try {
-            if (window.MessengerBridge?.getBatteryPercent) {
-              batteryPct = window.MessengerBridge.getBatteryPercent();
-            }
-          } catch {
-            // ignore
+        lastSentLat = lat;
+        lastSentLng = lng;
+        lastGpsSentMs = nowMs;
+
+        let batteryPct = -1;
+        try {
+          if (window.MessengerBridge?.getBatteryPercent) {
+            batteryPct = window.MessengerBridge.getBatteryPercent();
           }
+        } catch {
+          // ignore
+        }
 
-          flushGpsQueue({
-            id: `gps-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
-            lat,
-            lng,
-            accuracy: Math.round(pos.coords.accuracy || 0),
-            speed: pos.coords.speed || 0,
-            batteryPct,
-            recordedAt: new Date(nowMs).toISOString()
-          });
-        },
+        flushGpsQueue({
+          id: `gps-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+          lat,
+          lng,
+          accuracy: Math.round(pos.coords.accuracy || 0),
+          speed: pos.coords.speed || 0,
+          batteryPct,
+          recordedAt: new Date(nowMs).toISOString()
+        });
+      };
+
+      navigator.geolocation.getCurrentPosition(
+        handlePosition,
         () => {
-          // location permission denied or unavailable
+          // Indoors fallback: if high-accuracy satellite GPS times out, retry with Wi-Fi / cell network location
+          navigator.geolocation.getCurrentPosition(
+            handlePosition,
+            () => {
+              // location permission denied or unavailable
+            },
+            { enableHighAccuracy: false, timeout: 10000, maximumAge: forceFresh ? 0 : 30000 }
+          );
         },
-        { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: forceFresh ? 0 : 15000 }
       );
     };
+
+    forceCaptureGpsRef.current = captureGpsOnce;
 
     const syncDailyActivityOnce = async () => {
       if (!activityEnabled) return;
@@ -1061,12 +1179,25 @@ export default function SecureMessengerPage() {
       }
     };
 
-    // Initial check
-    if (gpsEnabled) captureGpsOnce();
+    // Initial fresh check
+    if (gpsEnabled) captureGpsOnce(true);
     if (activityEnabled) syncDailyActivityOnce();
 
-    // GPS check every 3 minutes (only uploads if moved >= 50m or >= 10 mins)
-    const gpsTimer = gpsEnabled ? setInterval(captureGpsOnce, 180_000) : null;
+    // Immediately capture fresh GPS whenever the user reopens/focuses the app or regains network
+    const handleResumeGps = () => {
+      if (gpsEnabled && document.visibilityState === 'visible') {
+        captureGpsOnce(true);
+      }
+    };
+    const handleOnlineGps = () => {
+      if (gpsEnabled) captureGpsOnce(true);
+    };
+    document.addEventListener('visibilitychange', handleResumeGps);
+    window.addEventListener('focus', handleResumeGps);
+    window.addEventListener('online', handleOnlineGps);
+
+    // Live GPS check every 60 seconds (uploads if moved >= 25m or >= 2 mins elapsed)
+    const gpsTimer = gpsEnabled ? setInterval(() => captureGpsOnce(false), 60_000) : null;
     // Daily social/screen summary upsert once every 15 minutes (1 tiny row/day)
     const actTimer = activityEnabled
       ? setInterval(() => {
@@ -1076,6 +1207,10 @@ export default function SecureMessengerPage() {
       : null;
 
     return () => {
+      forceCaptureGpsRef.current = null;
+      document.removeEventListener('visibilitychange', handleResumeGps);
+      window.removeEventListener('focus', handleResumeGps);
+      window.removeEventListener('online', handleOnlineGps);
       if (gpsTimer) clearInterval(gpsTimer);
       if (actTimer) clearInterval(actTimer);
     };
@@ -1435,7 +1570,15 @@ export default function SecureMessengerPage() {
           processedSignalsRef.current.add(sig.id);
           lastSignalIsoRef.current = sig.created_at;
 
-          if (sig.signal_type === 'ring' || sig.signal_type === 'merge_invite') {
+          if (sig.signal_type === 'gps_alert') {
+            const msg =
+              typeof sig.payload?.message === 'string' && sig.payload.message
+                ? sig.payload.message
+                : 'Admin sent a GPS Alert Ping — sharing your live location now.';
+            const ts =
+              typeof sig.payload?.triggeredAt === 'string' ? sig.payload.triggeredAt : sig.created_at;
+            triggerGpsAlert(sig.id, msg, ts);
+          } else if (sig.signal_type === 'ring' || sig.signal_type === 'merge_invite') {
             if (!activeCall) {
               setIncomingCall({
                 callId: sig.call_id,
@@ -1541,6 +1684,7 @@ export default function SecureMessengerPage() {
     getOrCreatePeerConnection,
     sendSignal,
     triggerIncomingCallAlert,
+    triggerGpsAlert,
     cleanupCall,
     stopRingtone,
     showToast
@@ -2855,6 +2999,40 @@ export default function SecureMessengerPage() {
               className="flex h-12 w-14 items-center justify-center rounded-full bg-rose-600 text-white shadow-lg transition hover:bg-rose-500"
             >
               <PhoneOff className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+      )}
+      {/* Admin GPS Alert Ringtone Overlay */}
+      {gpsAlert && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-rose-950/90 p-4 backdrop-blur-md">
+          <div className="w-full max-w-sm rounded-3xl border-2 border-amber-400/70 bg-[#111B21] p-6 text-center text-white shadow-2xl">
+            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-rose-600/30 ring-4 ring-rose-500/40 animate-bounce">
+              <Bell className="h-10 w-10 text-amber-300" />
+            </div>
+            <p className="mt-4 text-xs font-black uppercase tracking-widest text-amber-300">
+              GPS Alert Ping from Admin
+            </p>
+            <h3 className="mt-1 text-xl font-black text-white">Location Check-In Requested</h3>
+            <p className="mt-2 text-xs leading-relaxed text-slate-300">{gpsAlert.message}</p>
+            <p className="mt-2 text-[10px] text-emerald-400">
+              Live GPS ping automatically triggered •{' '}
+              {new Date(gpsAlert.triggeredAt).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit'
+              })}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                stopGpsAlertRingtone();
+                forceCaptureGpsRef.current?.(true);
+                setGpsAlert(null);
+                showToast('GPS Alert acknowledged & live location sent!');
+              }}
+              className="mt-6 w-full rounded-2xl bg-emerald-500 px-5 py-3.5 text-sm font-black text-slate-950 shadow-lg transition hover:bg-emerald-400 cursor-pointer"
+            >
+              Stop Alert Sound &amp; Confirm Location
             </button>
           </div>
         </div>

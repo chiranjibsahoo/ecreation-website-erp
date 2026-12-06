@@ -30,6 +30,8 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const isGpsAlert = payload.tag === 'ecreation-gps-alert';
+
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
@@ -37,7 +39,8 @@ self.addEventListener('push', (event) => {
       badge: '/icons/messenger-192.png',
       tag: payload.tag || 'ecreation-msg',
       renotify: true,
-      vibrate: [200, 100, 200],
+      requireInteraction: isGpsAlert,
+      vibrate: isGpsAlert ? [500, 150, 500, 150, 500, 150, 500] : [200, 100, 200],
       data: { url: payload.url || '/messenger' }
     })
   );

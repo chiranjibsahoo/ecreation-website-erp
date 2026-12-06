@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   Activity,
   Battery,
+  BellRing,
   Calendar,
   Clock,
   ExternalLink,
@@ -270,16 +271,7 @@ export default function AdminMessengerTrackingPage() {
   const [selectedUserId, setSelectedUserId] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [gpsLogs, setGpsLogs] = useState<GpsLog[]>([]);
-  const [focusedPin, setFocusedPin] = useState<{
-    lat: number;
-    lng: number;
-    label: string;
-    durationMins?: number;
-    arrivedAt?: string;
-    departedAt?: string;
-    batteryPct?: number;
-    isCurrent?: boolean;
-  } | null>(null);
+  const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
   const [pinPopupOpen, setPinPopupOpen] = useState(false);
   const [addressMap, setAddressMap] = useState<Record<string, { placeName: string; fullAddress: string }>>({});
   const [dailyActivities, setDailyActivities] = useState<DailyActivity[]>([]);
@@ -292,6 +284,8 @@ export default function AdminMessengerTrackingPage() {
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [liveAutoRefresh, setLiveAutoRefresh] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [ringingAlert, setRingingAlert] = useState(false);
+  const [alertFeedback, setAlertFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const loadTelemetry = useCallback(async (uid?: string, dateVal?: string) => {
     setLoading(true);
@@ -306,12 +300,8 @@ export default function AdminMessengerTrackingPage() {
       if (data.selectedUserId && !uid) setSelectedUserId(data.selectedUserId);
       const logs = (data.gpsLogs || []) as GpsLog[];
       setGpsLogs(logs);
-      if (logs[0]) {
-        setFocusedPin((prev) =>
-          prev ? prev : { lat: logs[0].lat, lng: logs[0].lng, label: 'Latest Live Location' }
-        );
-      } else {
-        setFocusedPin(null);
+      if (logs.length === 0) {
+        setSelectedStopId(null);
       }
       setDailyActivities(data.dailyActivities || []);
       setStorageWarning(data.storageHealth?.warning || null);
@@ -319,6 +309,42 @@ export default function AdminMessengerTrackingPage() {
       setLoading(false);
     }
   }, []);
+
+  const handleRingGpsAlert = useCallback(async () => {
+    if (!selectedUserId || ringingAlert) return;
+    setRingingAlert(true);
+    setAlertFeedback(null);
+    try {
+      const res = await fetch('/api/messenger/telemetry', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'gps_alert', userId: selectedUserId })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAlertFeedback({ type: 'err', text: data.error || 'Could not send GPS Alert Ring.' });
+        return;
+      }
+      const statusHint = data.deviceOnline
+        ? 'Device is online — ringtone is playing now & fresh GPS will update in ~5s!'
+        : data.pushSent > 0
+        ? 'Lock-screen GPS Alert push sent! Phone will ring & update GPS as soon as opened.'
+        : 'GPS Alert queued! Phone will ring & update GPS immediately when SecureComm opens.';
+      setAlertFeedback({
+        type: 'ok',
+        text: `GPS Alert Ring sent to ${data.targetName}. ${statusHint}`
+      });
+      // Automatically pull fresh telemetry after 6s to show the newly captured live GPS point
+      setTimeout(() => {
+        setSelectedStopId(null);
+        loadTelemetry(selectedUserId, dateFilter);
+      }, 6000);
+    } catch {
+      setAlertFeedback({ type: 'err', text: 'Network error while sending GPS Alert Ring.' });
+    } finally {
+      setRingingAlert(false);
+    }
+  }, [selectedUserId, ringingAlert, dateFilter, loadTelemetry]);
 
   useEffect(() => {
     loadTelemetry();
@@ -340,31 +366,44 @@ export default function AdminMessengerTrackingPage() {
   const stopTimeline = useMemo(() => buildStopTimeline(gpsLogs), [gpsLogs]);
   const latestStop = stopTimeline[0] || null;
 
-  const activePin =
-    focusedPin ||
-    (latestStop
-      ? {
-          lat: latestStop.lat,
-          lng: latestStop.lng,
-          label: 'Current Live Location',
-          durationMins: latestStop.durationMins,
-          arrivedAt: latestStop.arrivedAt,
-          departedAt: latestStop.departedAt,
-          batteryPct: latestStop.batteryPct,
-          isCurrent: true
-        }
-      : latestGps
-      ? {
-          lat: latestGps.lat,
-          lng: latestGps.lng,
-          label: 'Current Live Location',
-          durationMins: 0,
-          arrivedAt: latestGps.recorded_at,
-          departedAt: latestGps.recorded_at,
-          batteryPct: latestGps.battery_pct,
-          isCurrent: true
-        }
-      : null);
+  const focusedStop = selectedStopId
+    ? stopTimeline.find((s) => s.id === selectedStopId) || null
+    : null;
+
+  const activePin = focusedStop
+    ? {
+        lat: focusedStop.lat,
+        lng: focusedStop.lng,
+        label: focusedStop.isCurrent ? 'Current Live Location' : 'Selected Stop',
+        durationMins: focusedStop.durationMins,
+        arrivedAt: focusedStop.arrivedAt,
+        departedAt: focusedStop.departedAt,
+        batteryPct: focusedStop.batteryPct,
+        isCurrent: focusedStop.isCurrent
+      }
+    : latestStop
+    ? {
+        lat: latestStop.lat,
+        lng: latestStop.lng,
+        label: 'Current Live Location',
+        durationMins: latestStop.durationMins,
+        arrivedAt: latestStop.arrivedAt,
+        departedAt: latestStop.departedAt,
+        batteryPct: latestStop.batteryPct,
+        isCurrent: true
+      }
+    : latestGps
+    ? {
+        lat: latestGps.lat,
+        lng: latestGps.lng,
+        label: 'Current Live Location',
+        durationMins: 0,
+        arrivedAt: latestGps.recorded_at,
+        departedAt: latestGps.recorded_at,
+        batteryPct: latestGps.battery_pct,
+        isCurrent: true
+      }
+    : null;
 
   const todaySummary = dailyActivities[0] || null;
 
@@ -420,12 +459,11 @@ export default function AdminMessengerTrackingPage() {
   const activeAddressKey = activePin ? `${activePin.lat.toFixed(4)},${activePin.lng.toFixed(4)}` : '';
   const activeAddress = activeAddressKey ? addressMap[activeAddressKey] : undefined;
 
+  // Omit OSM's built-in &marker= so only our single interactive live green pin is shown
   const osmEmbedUrl = activePin
-    ? `https://www.openstreetmap.org/export/embed.html?bbox=${activePin.lng - 0.01}%2C${
-        activePin.lat - 0.01
-      }%2C${activePin.lng + 0.01}%2C${activePin.lat + 0.01}&layer=mapnik&marker=${
-        activePin.lat
-      }%2C${activePin.lng}`
+    ? `https://www.openstreetmap.org/export/embed.html?bbox=${activePin.lng - 0.008}%2C${
+        activePin.lat - 0.008
+      }%2C${activePin.lng + 0.008}%2C${activePin.lat + 0.008}&layer=mapnik`
     : '';
 
   // Build Google Maps multi-stop route URL (up to 8 stops)
@@ -476,7 +514,8 @@ export default function AdminMessengerTrackingPage() {
               value={selectedUserId}
               onChange={(e) => {
                 setSelectedUserId(e.target.value);
-                setFocusedPin(null);
+                setSelectedStopId(null);
+                setAlertFeedback(null);
                 loadTelemetry(e.target.value, dateFilter);
               }}
               className="w-full min-w-0 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-xs font-bold text-stone-900 outline-none focus:border-emerald-600"
@@ -500,7 +539,7 @@ export default function AdminMessengerTrackingPage() {
                 value={dateFilter}
                 onChange={(e) => {
                   setDateFilter(e.target.value);
-                  setFocusedPin(null);
+                  setSelectedStopId(null);
                   loadTelemetry(selectedUserId, e.target.value);
                 }}
                 className="w-full min-w-0 flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-900 outline-none focus:border-emerald-600"
@@ -510,7 +549,7 @@ export default function AdminMessengerTrackingPage() {
                   type="button"
                   onClick={() => {
                     setDateFilter('');
-                    setFocusedPin(null);
+                    setSelectedStopId(null);
                     loadTelemetry(selectedUserId, '');
                   }}
                   className="shrink-0 rounded-xl bg-stone-100 px-3 py-2 text-[11px] font-bold text-stone-600 hover:bg-stone-200"
@@ -522,11 +561,22 @@ export default function AdminMessengerTrackingPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end">
+          <button
+            type="button"
+            disabled={!selectedUserId || ringingAlert}
+            onClick={handleRingGpsAlert}
+            title="Play loud GPS Alert ringtone on user's mobile & request instant live location"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-[11px] font-black text-white shadow-xs transition hover:bg-rose-700 disabled:opacity-50 sm:px-3.5 sm:text-xs cursor-pointer"
+          >
+            <BellRing className={`h-3.5 w-3.5 shrink-0 ${ringingAlert ? 'animate-bounce' : ''}`} />
+            <span className="truncate">{ringingAlert ? 'Ringing...' : 'Ring GPS Alert'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setLiveAutoRefresh((v) => !v)}
-            className={`inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-bold transition sm:px-3 sm:text-xs ${
+            className={`inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-bold transition sm:px-3 sm:text-xs cursor-pointer ${
               liveAutoRefresh
                 ? 'bg-emerald-100 text-emerald-900 ring-1 ring-emerald-300'
                 : 'bg-stone-100 text-stone-600'
@@ -546,13 +596,38 @@ export default function AdminMessengerTrackingPage() {
 
           <button
             type="button"
-            onClick={() => loadTelemetry(selectedUserId, dateFilter)}
-            className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#075E54] px-2.5 py-2 text-[11px] font-bold text-white hover:bg-[#064C44] sm:px-3.5 sm:text-xs"
+            onClick={() => {
+              setSelectedStopId(null);
+              loadTelemetry(selectedUserId, dateFilter);
+            }}
+            className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#075E54] px-2.5 py-2 text-[11px] font-bold text-white hover:bg-[#064C44] sm:px-3.5 sm:text-xs cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
-            <span className="truncate">Refresh</span>
+            <span className="truncate">Refresh Live</span>
           </button>
         </div>
+
+        {alertFeedback && (
+          <div
+            className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+              alertFeedback.type === 'ok'
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                : 'border-rose-300 bg-rose-50 text-rose-900'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <BellRing className="h-4 w-4 shrink-0" />
+              {alertFeedback.text}
+            </span>
+            <button
+              type="button"
+              onClick={() => setAlertFeedback(null)}
+              className="rounded-md p-1 opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Registration Badges */}
@@ -578,6 +653,16 @@ export default function AdminMessengerTrackingPage() {
             <Activity className="h-3.5 w-3.5 shrink-0" />
             Social: {selectedUser.activity_tracking_enabled ? 'ACTIVE' : 'OFF'}
           </span>
+          {selectedUser.last_seen_at && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-3 py-1 font-bold text-stone-700">
+              <Clock className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              Last Seen:{' '}
+              {new Date(selectedUser.last_seen_at).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit'
+              })}
+            </span>
+          )}
           {fullRouteUrl && (
             <a
               href={fullRouteUrl}
@@ -683,13 +768,24 @@ export default function AdminMessengerTrackingPage() {
                 </div>
 
                 {/* Hint Pill at Top-Left of Map */}
-                <button
-                  type="button"
-                  onClick={() => setPinPopupOpen((v) => !v)}
-                  className="absolute left-2.5 top-2.5 z-20 rounded-full bg-stone-950/80 px-2.5 py-1 text-[10px] font-bold text-white backdrop-blur hover:bg-stone-950 cursor-pointer"
-                >
-                  {pinPopupOpen ? 'Hide Pin Details' : 'Tap / Hover Pin for Exact Address'}
-                </button>
+                <div className="absolute left-2.5 top-2.5 z-20 flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPinPopupOpen((v) => !v)}
+                    className="rounded-full bg-stone-950/80 px-2.5 py-1 text-[10px] font-bold text-white backdrop-blur hover:bg-stone-950 cursor-pointer"
+                  >
+                    {pinPopupOpen ? 'Hide Pin Details' : 'Tap / Hover Pin for Exact Address'}
+                  </button>
+                  {selectedStopId && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStopId(null)}
+                      className="rounded-full bg-emerald-600 px-2.5 py-1 text-[10px] font-black text-white shadow hover:bg-emerald-700 cursor-pointer"
+                    >
+                      Back to Live Pin
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Below-Map Exact Location, Device Name & Stay Duration Summary Card */}
@@ -755,8 +851,9 @@ export default function AdminMessengerTrackingPage() {
                 </h3>
                 <div className="max-h-80 space-y-2 overflow-y-auto pr-0.5">
                   {stopTimeline.map((stop, idx) => {
-                    const isFocused =
-                      activePin.lat === stop.lat && activePin.lng === stop.lng;
+                    const isFocused = selectedStopId
+                      ? selectedStopId === stop.id
+                      : idx === 0;
                     const stopKey = `${stop.lat.toFixed(4)},${stop.lng.toFixed(4)}`;
                     const stopAddr = addressMap[stopKey];
                     const arriveTime = new Date(stop.arrivedAt).toLocaleTimeString([], {
@@ -773,18 +870,7 @@ export default function AdminMessengerTrackingPage() {
                       <div
                         key={stop.id}
                         onClick={() => {
-                          setFocusedPin({
-                            lat: stop.lat,
-                            lng: stop.lng,
-                            label: stop.isCurrent
-                              ? 'Current Live Location'
-                              : `Stop #${stopTimeline.length - idx}`,
-                            durationMins: stop.durationMins,
-                            arrivedAt: stop.arrivedAt,
-                            departedAt: stop.departedAt,
-                            batteryPct: stop.batteryPct,
-                            isCurrent: stop.isCurrent
-                          });
+                          setSelectedStopId(stop.isCurrent ? null : stop.id);
                           setPinPopupOpen(true);
                         }}
                         className={`cursor-pointer rounded-xl border p-3 text-xs transition ${

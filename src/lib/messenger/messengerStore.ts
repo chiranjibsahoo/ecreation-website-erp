@@ -102,7 +102,7 @@ export interface MessengerSignalRecord {
   from_user_id: string;
   from_user_name: string;
   to_user_id: string;
-  signal_type: 'ring' | 'accept' | 'reject' | 'end' | 'offer' | 'answer' | 'ice' | 'merge_invite';
+  signal_type: 'ring' | 'accept' | 'reject' | 'end' | 'offer' | 'answer' | 'ice' | 'merge_invite' | 'gps_alert';
   call_mode: 'audio' | 'video' | 'group';
   payload: Record<string, unknown>;
   created_at: string;
@@ -858,7 +858,7 @@ export async function pollMessengerSignals(
   allowedTargets: string[],
   afterIso?: string
 ): Promise<MessengerSignalRecord[]> {
-  const cutoff = afterIso || new Date(Date.now() - 35000).toISOString();
+  const cutoff = afterIso || new Date(Date.now() - 60000).toISOString();
   const targets = Array.from(new Set([userId, ...allowedTargets]));
   if (isSupabaseConfigured()) {
     try {

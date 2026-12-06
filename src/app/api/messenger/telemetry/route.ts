@@ -9,11 +9,14 @@ import {
   listDailyActivities,
   listGpsLogs,
   listMessengerUsers,
+  pushMessengerSignal,
   saveGpsLogsBatch,
   touchMessengerUserPresence,
   upsertDailyActivity,
-  type MessengerGpsLogRecord
+  type MessengerGpsLogRecord,
+  type MessengerSignalRecord
 } from '@/lib/messenger/messengerStore';
+import { sendPushToUsers } from '@/lib/messenger/webPushServer';
 
 async function requireAdmin(): Promise<boolean> {
   const cookieStore = await cookies();
@@ -238,5 +241,87 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error('[POST /api/messenger/telemetry]', err);
     return NextResponse.json({ error: 'Failed to save telemetry.' }, { status: 500 });
+  }
+}
+
+/**
+ * PUT /api/messenger/telemetry
+ * Admin-only endpoint to trigger an audible GPS Alert Ringtone & instant live location refresh
+ * on a specific approved mobile device.
+ */
+export async function PUT(req: NextRequest) {
+  if (!(await requireAdmin())) {
+    return NextResponse.json({ error: 'Admin authentication required.' }, { status: 401 });
+  }
+
+  try {
+    const body = (await req.json()) as {
+      action?: string;
+      userId?: string;
+      message?: string;
+    };
+
+    if (body.action !== 'gps_alert' || !body.userId) {
+      return NextResponse.json({ error: 'Valid action and userId are required.' }, { status: 400 });
+    }
+
+    const users = await listMessengerUsers();
+    const target = users.find((u) => u.id === body.userId && u.is_active);
+    if (!target) {
+      return NextResponse.json({ error: 'Target device not found or inactive.' }, { status: 404 });
+    }
+
+    const nowIso = new Date().toISOString();
+    const alertMsg =
+      (body.message || '').trim().slice(0, 180) ||
+      'Admin has sent a GPS Alert Ping. Please check your phone and keep SecureComm open for live location.';
+
+    const sig: MessengerSignalRecord = {
+      id: `gps-alert-${crypto.randomUUID()}`,
+      call_id: `gps-alert-${Date.now()}`,
+      room_id: `gps:${target.id}`,
+      from_user_id: 'admin',
+      from_user_name: 'Admin GPS Alert',
+      to_user_id: target.id,
+      signal_type: 'gps_alert',
+      call_mode: 'audio',
+      payload: {
+        message: alertMsg,
+        triggeredAt: nowIso
+      },
+      created_at: nowIso
+    };
+
+    await pushMessengerSignal(sig);
+
+    let pushDispatched = false;
+    try {
+      await sendPushToUsers([target.id], {
+        title: 'GPS Alert Ping from Admin',
+        body: alertMsg,
+        url: '/messenger?gps_alert=1',
+        tag: 'ecreation-gps-alert'
+      });
+      pushDispatched = true;
+    } catch {
+      // push optional if device hasn't subscribed yet
+    }
+
+    const onlineThresholdMs = 90_000;
+    const isOnline = target.last_seen_at
+      ? Date.now() - new Date(target.last_seen_at).getTime() < onlineThresholdMs
+      : false;
+
+    return NextResponse.json({
+      success: true,
+      signalId: sig.id,
+      targetName: target.display_name,
+      deviceOnline: isOnline,
+      pushSent: pushDispatched ? 1 : 0,
+      triggeredAt: nowIso
+    });
+  } catch (err) {
+    console.error('[PUT /api/messenger/telemetry]', err);
+    return NextResponse.json({ error: 'Failed to trigger GPS alert.' }, { status: 500 });
   }
 }
