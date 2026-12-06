@@ -1148,6 +1148,7 @@ export default function SecureMessengerPage() {
             permissionRequired?: boolean;
             totalScreenMinutes?: number;
             appBreakdown?: Record<string, number>;
+            hourlyBreakdown?: Record<string, Record<string, number>>;
           };
           if (parsed.permissionRequired) {
             setNeedsUsageAccess(true);
@@ -1159,6 +1160,7 @@ export default function SecureMessengerPage() {
               date: todayIso,
               totalScreenMinutes: parsed.totalScreenMinutes || 0,
               appBreakdown: parsed.appBreakdown || {},
+              hourlyBreakdown: parsed.hourlyBreakdown || undefined,
               source: 'android_apk'
             }
           });

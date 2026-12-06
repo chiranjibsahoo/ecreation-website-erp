@@ -22,6 +22,7 @@ import {
   X
 } from 'lucide-react';
 import { MessengerSubNav } from '@/components/admin/MessengerSubNav';
+import { getUsageForTimeWindow, parseAppBreakdown } from '@/lib/messenger/activityHelpers';
 
 interface TrackedUser {
   id: string;
@@ -312,8 +313,9 @@ export default function AdminMessengerGpsReportPage() {
         for (const a of acts) {
           totalScreenMins += a.total_screen_minutes || 0;
           activityByDate[a.activity_date] = a;
-          for (const [appName, mins] of Object.entries(a.app_breakdown || {})) {
-            mergedApps[appName] = (mergedApps[appName] || 0) + (Number(mins) || 0);
+          const parsed = parseAppBreakdown(a.app_breakdown);
+          for (const [appName, mins] of Object.entries(parsed.apps)) {
+            mergedApps[appName] = (mergedApps[appName] || 0) + mins;
           }
         }
 
@@ -1011,6 +1013,21 @@ export default function AdminMessengerGpsReportPage() {
                         const dateLabel = new Date(item.startAt).toLocaleDateString();
                         const dayIso = item.startAt.slice(0, 10);
                         const dayAct = selectedSummary.activityByDate[dayIso];
+                        const dayTotalWindowMins = selectedSummary.timeline
+                          .filter((t) =>
+                            (t.kind === 'gap' ? t.startAt : t.arrivedAt).startsWith(dayIso)
+                          )
+                          .reduce((acc, t) => acc + t.durationMins, 0);
+                        const winUsage = dayAct
+                          ? getUsageForTimeWindow(
+                              dayAct.app_breakdown,
+                              dayAct.total_screen_minutes,
+                              item.startAt,
+                              item.endAt,
+                              item.durationMins,
+                              dayTotalWindowMins
+                            )
+                          : null;
 
                         return (
                           <tr key={item.id} className="bg-amber-50/70">
@@ -1055,30 +1072,31 @@ export default function AdminMessengerGpsReportPage() {
                             </td>
 
                             <td className="whitespace-nowrap px-3 py-3 align-top">
-                              {dayAct && (dayAct.total_screen_minutes > 0 || Object.keys(dayAct.app_breakdown || {}).length > 0) ? (
+                              {winUsage && winUsage.totalMins > 0 ? (
                                 <button
                                   type="button"
                                   onClick={() =>
                                     setUsageModal({
                                       userName: selectedSummary.user.display_name,
                                       dateLabel,
-                                      contextLabel: `During ${startT} → ${endT} (Daily App Usage)`,
-                                      totalMins: dayAct.total_screen_minutes,
-                                      appBreakdown: dayAct.app_breakdown || {}
+                                      contextLabel: `${startT} → ${endT} (${winUsage.isExactWindow ? 'Exact Window Usage' : 'Window Share'})`,
+                                      totalMins: winUsage.totalMins,
+                                      appBreakdown: winUsage.apps
                                     })
                                   }
                                   className="inline-flex flex-col items-start rounded-xl border border-violet-200 bg-violet-50 px-2.5 py-1 text-left transition hover:bg-violet-100 cursor-pointer"
                                 >
                                   <span className="inline-flex items-center gap-1 font-black text-violet-900">
                                     <Activity className="h-3 w-3 text-violet-600" />
-                                    {formatMins(dayAct.total_screen_minutes)}
+                                    {formatMins(winUsage.totalMins)}
                                   </span>
                                   <span className="text-[10px] font-semibold text-violet-700 underline decoration-dotted">
-                                    {Object.keys(dayAct.app_breakdown || {}).length} app(s) • Click
+                                    {Object.keys(winUsage.apps).length} app(s) •{' '}
+                                    {winUsage.isExactWindow ? 'Exact' : 'Est.'}
                                   </span>
                                 </button>
                               ) : (
-                                <span className="text-[11px] text-amber-800/70">No app log</span>
+                                <span className="text-[11px] text-amber-800/70">0m / No use</span>
                               )}
                             </td>
 
@@ -1119,6 +1137,21 @@ export default function AdminMessengerGpsReportPage() {
                       const dateLabel = new Date(stop.arrivedAt).toLocaleDateString();
                       const dayIso = stop.arrivedAt.slice(0, 10);
                       const dayAct = selectedSummary.activityByDate[dayIso];
+                      const dayTotalWindowMins = selectedSummary.timeline
+                        .filter((t) =>
+                          (t.kind === 'gap' ? t.startAt : t.arrivedAt).startsWith(dayIso)
+                        )
+                        .reduce((acc, t) => acc + t.durationMins, 0);
+                      const stopWinUsage = dayAct
+                        ? getUsageForTimeWindow(
+                            dayAct.app_breakdown,
+                            dayAct.total_screen_minutes,
+                            stop.arrivedAt,
+                            stop.departedAt,
+                            stop.durationMins,
+                            dayTotalWindowMins
+                          )
+                        : null;
 
                       return (
                         <tr key={stop.id} className="hover:bg-emerald-50/35">
@@ -1169,7 +1202,7 @@ export default function AdminMessengerGpsReportPage() {
                           </td>
 
                           <td className="whitespace-nowrap px-3 py-3.5 align-top">
-                            {dayAct && (dayAct.total_screen_minutes > 0 || Object.keys(dayAct.app_breakdown || {}).length > 0) ? (
+                            {stopWinUsage && stopWinUsage.totalMins > 0 ? (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1177,22 +1210,23 @@ export default function AdminMessengerGpsReportPage() {
                                     userName: selectedSummary.user.display_name,
                                     dateLabel,
                                     contextLabel: `${addr?.placeName || 'Location'} (${arriveTime} → ${departTime})`,
-                                    totalMins: dayAct.total_screen_minutes,
-                                    appBreakdown: dayAct.app_breakdown || {}
+                                    totalMins: stopWinUsage.totalMins,
+                                    appBreakdown: stopWinUsage.apps
                                   })
                                 }
                                 className="inline-flex flex-col items-start rounded-xl border border-violet-200 bg-violet-50 px-2.5 py-1 text-left transition hover:bg-violet-100 cursor-pointer"
                               >
                                 <span className="inline-flex items-center gap-1 font-black text-violet-900">
                                   <Activity className="h-3 w-3 text-violet-600" />
-                                  {formatMins(dayAct.total_screen_minutes)}
+                                  {formatMins(stopWinUsage.totalMins)}
                                 </span>
                                 <span className="text-[10px] font-semibold text-violet-700 underline decoration-dotted">
-                                  {Object.keys(dayAct.app_breakdown || {}).length} app(s) • Click
+                                  {Object.keys(stopWinUsage.apps).length} app(s) •{' '}
+                                  {stopWinUsage.isExactWindow ? 'Exact' : 'Est.'}
                                 </span>
                               </button>
                             ) : (
-                              <span className="text-[11px] text-stone-400">No app log</span>
+                              <span className="text-[11px] text-stone-400">0m / No use</span>
                             )}
                           </td>
 

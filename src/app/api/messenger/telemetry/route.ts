@@ -236,6 +236,7 @@ export async function POST(req: NextRequest) {
         date?: string;
         totalScreenMinutes?: number;
         appBreakdown?: Record<string, number>;
+        hourlyBreakdown?: Record<string, Record<string, number>>;
         source?: string;
       };
       const todayIso = new Date().toISOString().slice(0, 10);
@@ -245,16 +246,35 @@ export async function POST(req: NextRequest) {
           : todayIso;
 
       const cleanBreakdown: Record<string, number> = {};
+      let computedTotal = 0;
       if (act.appBreakdown && typeof act.appBreakdown === 'object') {
         for (const [appName, mins] of Object.entries(act.appBreakdown)) {
           const val = Math.max(0, Math.round(Number(mins) || 0));
-          if (val > 0 && appName.trim()) {
-            cleanBreakdown[appName.trim().slice(0, 40)] = val;
+          const trimmed = appName.trim().slice(0, 48);
+          if (val > 0 && trimmed && !trimmed.startsWith('__h')) {
+            cleanBreakdown[trimmed] = val;
+            computedTotal += val;
           }
         }
       }
 
-      const computedTotal = Object.values(cleanBreakdown).reduce((a, b) => a + b, 0);
+      // Store exact hour-by-hour per-app breakdown from Android UsageEvents (zero schema change!)
+      if (act.hourlyBreakdown && typeof act.hourlyBreakdown === 'object') {
+        for (const [hrKey, appsInHour] of Object.entries(act.hourlyBreakdown)) {
+          const hrNum = Number(hrKey);
+          if (!Number.isInteger(hrNum) || hrNum < 0 || hrNum > 23) continue;
+          if (!appsInHour || typeof appsInHour !== 'object') continue;
+          const hrPad = String(hrNum).padStart(2, '0');
+          for (const [appName, mins] of Object.entries(appsInHour)) {
+            const val = Math.max(0, Math.round(Number(mins) || 0));
+            const trimmed = appName.trim().slice(0, 40);
+            if (val > 0 && trimmed) {
+              cleanBreakdown[`__h${hrPad}|${trimmed}`] = val;
+            }
+          }
+        }
+      }
+
       const totalScreenMinutes = Math.max(
         computedTotal,
         Math.round(Number(act.totalScreenMinutes || 0))

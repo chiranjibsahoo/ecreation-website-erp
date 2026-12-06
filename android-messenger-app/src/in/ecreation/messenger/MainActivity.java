@@ -8,6 +8,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.usage.UsageEvents;
 import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
@@ -46,7 +47,7 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.3.0";
+    private static final String APP_VERSION = "1.4.0";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final int FILE_CHOOSER_CODE = 2001;
     private static final int PERMISSION_REQUEST_CODE = 2002;
@@ -395,13 +396,35 @@ public class MainActivity extends Activity {
         if (p.contains("pinterest")) return "Pinterest";
         if (p.contains("spotify")) return "Spotify";
         if (p.contains("amazon.avod") || p.contains("primevideo")) return "Prime Video";
+        if (p.contains("phonepe")) return "PhonePe";
+        if (p.contains("paytm")) return "Paytm";
+        if (p.contains("paisa") || p.contains("nbu.paisa")) return "Google Pay";
+        if (p.contains("flipkart")) return "Flipkart";
+        if (p.contains("amazon.mshop")) return "Amazon Shopping";
+        if (p.contains("meesho")) return "Meesho";
+        if (p.contains("swiggy")) return "Swiggy";
+        if (p.contains("zomato")) return "Zomato";
+        if (p.contains("mxtech.videoplayer")) return "MX Player";
+        if (p.contains("ludo")) return "Ludo King";
+        if (p.contains("subwaysurf")) return "Subway Surfers";
+        if (p.contains("canva")) return "Canva";
+        if (p.contains("lemon.lvoverseas") || p.contains("capcut")) return "CapCut";
+        if (p.contains("google.android.gm")) return "Gmail";
+        if (p.contains("apps.maps")) return "Google Maps";
+        if (p.contains("android.vending")) return "Play Store";
+        if (p.contains("gallery") || p.contains("apps.photos")) return "Photos / Gallery";
+        if (p.contains("camera")) return "Camera";
+        if (p.contains("dialer") || p.contains("telecom")) return "Phone / Calls";
+        if (p.contains("messaging") || p.contains("mms")) return "Messages";
+        if (p.contains("android.settings")) return "Phone Settings";
+        if (p.contains("googlequicksearchbox")) return "Google Search";
         return null;
     }
 
     private String resolveRealAppLabel(String pkg) {
         String known = mapPackageToFriendlyName(pkg);
         if (known != null) return known;
-        if (pkg == null) return "Other App";
+        if (pkg == null) return "Unknown App";
         try {
             PackageManager pm = getPackageManager();
             ApplicationInfo info = pm.getApplicationInfo(pkg, 0);
@@ -415,17 +438,28 @@ public class MainActivity extends Activity {
         // Fallback: readable tail of package name (e.g. com.example.myapp -> Myapp)
         int dot = pkg.lastIndexOf('.');
         String tail = dot >= 0 && dot + 1 < pkg.length() ? pkg.substring(dot + 1) : pkg;
+        if (tail.length() == 0) return pkg;
         return tail.substring(0, 1).toUpperCase() + tail.substring(1);
+    }
+
+    private static boolean isSystemNoisePkg(String pkg) {
+        if (pkg == null || pkg.length() == 0) return true;
+        String p = pkg.toLowerCase();
+        return p.contains("launcher")
+                || p.equals("com.android.systemui")
+                || p.equals("android")
+                || p.contains("inputmethod")
+                || p.contains("permissioncontroller");
     }
 
     String collectDailySocialUsageJson() {
         try {
             if (!hasUsageStatsAccess()) {
-                return "{\"permissionRequired\":true,\"totalScreenMinutes\":0,\"appBreakdown\":{}}";
+                return "{\"permissionRequired\":true,\"totalScreenMinutes\":0,\"appBreakdown\":{},\"hourlyBreakdown\":{}}";
             }
             UsageStatsManager usm = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
             if (usm == null) {
-                return "{\"permissionRequired\":false,\"totalScreenMinutes\":0,\"appBreakdown\":{}}";
+                return "{\"permissionRequired\":false,\"totalScreenMinutes\":0,\"appBreakdown\":{},\"hourlyBreakdown\":{}}";
             }
 
             Calendar cal = Calendar.getInstance();
@@ -436,23 +470,62 @@ public class MainActivity extends Activity {
             long start = cal.getTimeInMillis();
             long end = System.currentTimeMillis();
 
-            List<UsageStats> stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end);
             Map<String, Long> totalsMs = new HashMap<String, Long>();
+            Map<Integer, Map<String, Long>> hourlyMs = new HashMap<Integer, Map<String, Long>>();
             long grandTotalMs = 0L;
 
-            if (stats != null) {
-                for (UsageStats s : stats) {
-                    long fg = s.getTotalTimeInForeground();
-                    if (fg < 60000L) continue;
-                    String pkg = s.getPackageName();
-                    // Skip Android system launcher / system UI noise
-                    if (pkg != null && (pkg.contains("launcher") || pkg.equals("com.android.systemui"))) {
-                        continue;
+            // 1. Prefer exact UsageEvents (gives exact hour-by-hour per-app sessions!)
+            UsageEvents events = usm.queryEvents(start, end);
+            if (events != null) {
+                UsageEvents.Event ev = new UsageEvents.Event();
+                Map<String, Long> activeStart = new HashMap<String, Long>();
+                Calendar tmpCal = Calendar.getInstance();
+                while (events.hasNextEvent()) {
+                    events.getNextEvent(ev);
+                    String pkg = ev.getPackageName();
+                    if (isSystemNoisePkg(pkg)) continue;
+                    int type = ev.getEventType();
+                    if (type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                        activeStart.put(pkg, ev.getTimeStamp());
+                    } else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND) {
+                        Long sTs = activeStart.remove(pkg);
+                        if (sTs != null && ev.getTimeStamp() > sTs) {
+                            long dur = ev.getTimeStamp() - sTs;
+                            if (dur >= 5000L && dur <= 14400000L) {
+                                String label = resolveRealAppLabel(pkg);
+                                grandTotalMs += dur;
+                                Long prev = totalsMs.get(label);
+                                totalsMs.put(label, (prev == null ? 0L : prev) + dur);
+
+                                tmpCal.setTimeInMillis(sTs);
+                                int hr = tmpCal.get(Calendar.HOUR_OF_DAY);
+                                Map<String, Long> hrMap = hourlyMs.get(hr);
+                                if (hrMap == null) {
+                                    hrMap = new HashMap<String, Long>();
+                                    hourlyMs.put(hr, hrMap);
+                                }
+                                Long hrPrev = hrMap.get(label);
+                                hrMap.put(label, (hrPrev == null ? 0L : hrPrev) + dur);
+                            }
+                        }
                     }
-                    grandTotalMs += fg;
-                    String label = resolveRealAppLabel(pkg);
-                    Long prev = totalsMs.get(label);
-                    totalsMs.put(label, (prev == null ? 0L : prev) + fg);
+                }
+            }
+
+            // 2. Fallback to daily aggregates if UsageEvents yielded nothing
+            if (totalsMs.isEmpty()) {
+                List<UsageStats> stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end);
+                if (stats != null) {
+                    for (UsageStats s : stats) {
+                        long fg = s.getTotalTimeInForeground();
+                        if (fg < 30000L) continue;
+                        String pkg = s.getPackageName();
+                        if (isSystemNoisePkg(pkg)) continue;
+                        grandTotalMs += fg;
+                        String label = resolveRealAppLabel(pkg);
+                        Long prev = totalsMs.get(label);
+                        totalsMs.put(label, (prev == null ? 0L : prev) + fg);
+                    }
                 }
             }
 
@@ -468,10 +541,27 @@ public class MainActivity extends Activity {
                 first = false;
                 sb.append("\"").append(entry.getKey().replace("\"", "")).append("\":").append(mins);
             }
+            sb.append("},\"hourlyBreakdown\":{");
+            boolean firstHr = true;
+            for (Map.Entry<Integer, Map<String, Long>> hrEntry : hourlyMs.entrySet()) {
+                StringBuilder hrSb = new StringBuilder();
+                boolean firstApp = true;
+                for (Map.Entry<String, Long> appEntry : hrEntry.getValue().entrySet()) {
+                    long mins = Math.round(appEntry.getValue() / 60000.0);
+                    if (mins <= 0) continue;
+                    if (!firstApp) hrSb.append(",");
+                    firstApp = false;
+                    hrSb.append("\"").append(appEntry.getKey().replace("\"", "")).append("\":").append(mins);
+                }
+                if (firstApp) continue;
+                if (!firstHr) sb.append(",");
+                firstHr = false;
+                sb.append("\"").append(hrEntry.getKey()).append("\":{").append(hrSb.toString()).append("}");
+            }
             sb.append("}}");
             return sb.toString();
         } catch (Exception e) {
-            return "{\"permissionRequired\":false,\"totalScreenMinutes\":0,\"appBreakdown\":{}}";
+            return "{\"permissionRequired\":false,\"totalScreenMinutes\":0,\"appBreakdown\":{},\"hourlyBreakdown\":{}}";
         }
     }
 

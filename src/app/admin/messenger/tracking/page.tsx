@@ -21,6 +21,7 @@ import {
   X
 } from 'lucide-react';
 import { MessengerSubNav } from '@/components/admin/MessengerSubNav';
+import { parseAppBreakdown } from '@/lib/messenger/activityHelpers';
 
 interface TrackedUser {
   id: string;
@@ -981,7 +982,7 @@ export default function AdminMessengerTrackingPage() {
                   <p className="text-[10px] font-bold uppercase tracking-wider text-violet-700/80">
                     Tap any app below for Content Type, Other Apps Breakdown &amp; Parental Guidance
                   </p>
-                  {Object.entries(todaySummary.app_breakdown || {})
+                  {Object.entries(parseAppBreakdown(todaySummary.app_breakdown).apps)
                     .sort((a, b) => b[1] - a[1])
                     .map(([appName, mins]) => {
                       const pct = Math.min(
@@ -1032,7 +1033,7 @@ export default function AdminMessengerTrackingPage() {
                 </h3>
                 <div className="max-h-64 overflow-y-auto divide-y divide-stone-100 rounded-xl border border-stone-200">
                   {dailyActivities.map((day) => {
-                    const topApps = Object.entries(day.app_breakdown || {})
+                    const topApps = Object.entries(parseAppBreakdown(day.app_breakdown).apps)
                       .sort((a, b) => b[1] - a[1])
                       .slice(0, 4);
                     return (

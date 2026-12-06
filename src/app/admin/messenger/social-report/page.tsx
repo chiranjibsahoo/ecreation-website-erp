@@ -21,6 +21,7 @@ import {
   Users
 } from 'lucide-react';
 import { MessengerSubNav } from '@/components/admin/MessengerSubNav';
+import { parseAppBreakdown } from '@/lib/messenger/activityHelpers';
 
 type TimeRange = 'daily' | 'weekly' | 'monthly' | 'total';
 
@@ -77,10 +78,10 @@ function formatMins(mins: number): string {
 }
 
 function getAppMinutes(breakdown: Record<string, number> | undefined, keyword: string): number {
-  if (!breakdown) return 0;
+  const apps = parseAppBreakdown(breakdown).apps;
   let sum = 0;
   const k = keyword.toLowerCase();
-  for (const [app, mins] of Object.entries(breakdown)) {
+  for (const [app, mins] of Object.entries(apps)) {
     if (app.toLowerCase().includes(k)) sum += Number(mins) || 0;
   }
   return sum;
@@ -186,7 +187,7 @@ export default function AdminSocialActivityReportPage() {
       };
       entry.totalMins += row.total_screen_minutes || 0;
       entry.daysActive += 1;
-      for (const [app, mins] of Object.entries(row.app_breakdown || {})) {
+      for (const [app, mins] of Object.entries(parseAppBreakdown(row.app_breakdown).apps)) {
         entry.apps[app] = (entry.apps[app] || 0) + (Number(mins) || 0);
       }
       map.set(row.user_id, entry);
@@ -199,7 +200,7 @@ export default function AdminSocialActivityReportPage() {
   const platformTotals = useMemo(() => {
     const totals: Record<string, number> = {};
     for (const row of filteredRows) {
-      for (const [app, mins] of Object.entries(row.app_breakdown || {})) {
+      for (const [app, mins] of Object.entries(parseAppBreakdown(row.app_breakdown).apps)) {
         totals[app] = (totals[app] || 0) + (Number(mins) || 0);
       }
     }
@@ -219,7 +220,7 @@ export default function AdminSocialActivityReportPage() {
         apps: {}
       };
       existing.totalMins += row.total_screen_minutes || 0;
-      for (const [app, mins] of Object.entries(row.app_breakdown || {})) {
+      for (const [app, mins] of Object.entries(parseAppBreakdown(row.app_breakdown).apps)) {
         existing.apps[app] = (existing.apps[app] || 0) + (Number(mins) || 0);
       }
       byDate.set(row.activity_date, existing);
