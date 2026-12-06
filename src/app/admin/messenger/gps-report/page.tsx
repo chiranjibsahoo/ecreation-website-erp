@@ -1,0 +1,913 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  ArrowLeft,
+  Battery,
+  Calendar,
+  ChevronRight,
+  Clock,
+  Download,
+  ExternalLink,
+  MapPin,
+  Navigation,
+  RefreshCw,
+  Route,
+  Search,
+  ShieldAlert,
+  Smartphone,
+  Users
+} from 'lucide-react';
+import { MessengerSubNav } from '@/components/admin/MessengerSubNav';
+
+interface TrackedUser {
+  id: string;
+  display_name: string;
+  login_id: string;
+  mobile_number: string;
+  device_type: string;
+  gps_tracking_enabled: boolean;
+  activity_tracking_enabled: boolean;
+  is_active: boolean;
+  last_seen_at: string | null;
+}
+
+interface GpsLog {
+  id: string;
+  user_id: string;
+  lat: number;
+  lng: number;
+  accuracy: number;
+  speed: number;
+  battery_pct: number;
+  recorded_at: string;
+}
+
+interface StopStay {
+  id: string;
+  lat: number;
+  lng: number;
+  arrivedAt: string;
+  departedAt: string;
+  durationMins: number;
+  pointsCount: number;
+  batteryPct: number;
+  accuracy: number;
+  isCurrent: boolean;
+}
+
+interface UserGpsSummary {
+  user: TrackedUser;
+  logs: GpsLog[];
+  stops: StopStay[];
+  totalStayMins: number;
+  totalDistanceKm: number;
+  longestStop: StopStay | null;
+  latestStop: StopStay | null;
+}
+
+type DateRangeKey = 'today' | 'yesterday' | 'weekly' | 'all';
+
+function formatMins(mins: number): string {
+  if (!mins || mins <= 0) return '< 1m';
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function buildStopTimeline(logsDesc: GpsLog[]): { stops: StopStay[]; totalDistanceKm: number } {
+  if (!logsDesc || logsDesc.length === 0) return { stops: [], totalDistanceKm: 0 };
+  const asc = [...logsDesc].sort((a, b) => a.recorded_at.localeCompare(b.recorded_at));
+  const stops: StopStay[] = [];
+  let totalMeters = 0;
+
+  for (let i = 0; i < asc.length; i++) {
+    const pt = asc[i];
+    if (i > 0) {
+      const d = distanceMeters(asc[i - 1].lat, asc[i - 1].lng, pt.lat, pt.lng);
+      if (d >= 15 && d <= 200_000) totalMeters += d;
+    }
+
+    const last = stops[stops.length - 1];
+    if (last && distanceMeters(last.lat, last.lng, pt.lat, pt.lng) <= 65) {
+      last.departedAt = pt.recorded_at;
+      last.pointsCount += 1;
+      last.batteryPct = pt.battery_pct >= 0 ? pt.battery_pct : last.batteryPct;
+      last.durationMins = Math.max(
+        1,
+        Math.round((Date.parse(last.departedAt) - Date.parse(last.arrivedAt)) / 60000)
+      );
+    } else {
+      stops.push({
+        id: pt.id,
+        lat: pt.lat,
+        lng: pt.lng,
+        arrivedAt: pt.recorded_at,
+        departedAt: pt.recorded_at,
+        durationMins: 1,
+        pointsCount: 1,
+        batteryPct: pt.battery_pct,
+        accuracy: pt.accuracy,
+        isCurrent: false
+      });
+    }
+  }
+
+  if (stops.length > 0) {
+    stops[stops.length - 1].isCurrent = true;
+  }
+
+  return {
+    stops: stops.reverse(),
+    totalDistanceKm: Number((totalMeters / 1000).toFixed(2))
+  };
+}
+
+export default function AdminMessengerGpsReportPage() {
+  const [range, setRange] = useState<DateRangeKey>('today');
+  const [customDate, setCustomDate] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [stopSearchQuery, setStopSearchQuery] = useState('');
+  const [users, setUsers] = useState<TrackedUser[]>([]);
+  const [gpsLogs, setGpsLogs] = useState<GpsLog[]>([]);
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const [previewStopId, setPreviewStopId] = useState<string | null>(null);
+  const [addressMap, setAddressMap] = useState<Record<string, { placeName: string; fullAddress: string }>>({});
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const loadReport = useCallback(async (r: DateRangeKey, dateVal: string) => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ mode: 'gps_report', range: r });
+      if (dateVal) params.set('date', dateVal);
+      const res = await fetch(`/api/messenger/telemetry?${params.toString()}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      setUsers(data.users || []);
+      setGpsLogs(data.gpsLogs || []);
+      setStorageWarning(data.storageHealth?.warning || null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadReport(range, customDate);
+  }, [range, customDate, loadReport]);
+
+  // Build User-Wise Summary Table rows
+  const userSummaries = useMemo<UserGpsSummary[]>(() => {
+    const logsByUser = new Map<string, GpsLog[]>();
+    for (const log of gpsLogs) {
+      const list = logsByUser.get(log.user_id) || [];
+      list.push(log);
+      logsByUser.set(log.user_id, list);
+    }
+
+    return users
+      .map((user) => {
+        const logs = logsByUser.get(user.id) || [];
+        const { stops, totalDistanceKm } = buildStopTimeline(logs);
+        const totalStayMins = stops.reduce((acc, s) => acc + s.durationMins, 0);
+        const longestStop =
+          stops.length > 0
+            ? stops.reduce((best, cur) => (cur.durationMins > best.durationMins ? cur : best), stops[0])
+            : null;
+        return {
+          user,
+          logs,
+          stops,
+          totalStayMins,
+          totalDistanceKm,
+          longestStop,
+          latestStop: stops[0] || null
+        };
+      })
+      .sort((a, b) => b.logs.length - a.logs.length || b.totalStayMins - a.totalStayMins);
+  }, [users, gpsLogs]);
+
+  const selectedSummary = useMemo(
+    () => (selectedUserId ? userSummaries.find((s) => s.user.id === selectedUserId) || null : null),
+    [selectedUserId, userSummaries]
+  );
+
+  // Reverse-geocode latest & longest stops for table + all stops for selected user
+  useEffect(() => {
+    const coords: { key: string; lat: number; lng: number }[] = [];
+    const seen = new Set<string>();
+    const enqueue = (lat: number, lng: number) => {
+      const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+      if (seen.has(key) || addressMap[key]) return;
+      seen.add(key);
+      coords.push({ key, lat, lng });
+    };
+
+    if (selectedSummary) {
+      for (const s of selectedSummary.stops.slice(0, 20)) {
+        enqueue(s.lat, s.lng);
+      }
+    } else {
+      for (const row of userSummaries) {
+        if (row.latestStop) enqueue(row.latestStop.lat, row.latestStop.lng);
+        if (row.longestStop) enqueue(row.longestStop.lat, row.longestStop.lng);
+      }
+    }
+
+    if (coords.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      for (const item of coords) {
+        if (cancelled) break;
+        try {
+          const res = await fetch(
+            `/api/messenger/geocode?lat=${encodeURIComponent(item.lat)}&lng=${encodeURIComponent(item.lng)}`
+          );
+          if (!res.ok) continue;
+          const data = (await res.json()) as { placeName?: string; fullAddress?: string };
+          if (!cancelled && data.fullAddress) {
+            setAddressMap((prev) => ({
+              ...prev,
+              [item.key]: {
+                placeName: data.placeName || data.fullAddress || '',
+                fullAddress: data.fullAddress || ''
+              }
+            }));
+          }
+        } catch {
+          // ignore
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userSummaries, selectedSummary, addressMap]);
+
+  // Filtered user-wise table rows (matches name, login ID, mobile, or resolved address)
+  const filteredUserRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return userSummaries;
+    return userSummaries.filter((row) => {
+      const u = row.user;
+      if (
+        u.display_name.toLowerCase().includes(q) ||
+        u.login_id.toLowerCase().includes(q) ||
+        (u.mobile_number || '').toLowerCase().includes(q)
+      ) {
+        return true;
+      }
+      return row.stops.some((s) => {
+        const key = `${s.lat.toFixed(4)},${s.lng.toFixed(4)}`;
+        const addr = addressMap[key];
+        return (
+          addr?.placeName.toLowerCase().includes(q) || addr?.fullAddress.toLowerCase().includes(q)
+        );
+      });
+    });
+  }, [userSummaries, searchQuery, addressMap]);
+
+  // Filtered stops inside selected user detail view
+  const filteredSelectedStops = useMemo(() => {
+    if (!selectedSummary) return [];
+    const q = stopSearchQuery.trim().toLowerCase();
+    if (!q) return selectedSummary.stops;
+    return selectedSummary.stops.filter((s) => {
+      const key = `${s.lat.toFixed(4)},${s.lng.toFixed(4)}`;
+      const addr = addressMap[key];
+      const coordsText = `${s.lat.toFixed(4)}, ${s.lng.toFixed(4)}`;
+      return (
+        addr?.placeName.toLowerCase().includes(q) ||
+        addr?.fullAddress.toLowerCase().includes(q) ||
+        coordsText.includes(q)
+      );
+    });
+  }, [selectedSummary, stopSearchQuery, addressMap]);
+
+  // Overall KPIs
+  const kpis = useMemo(() => {
+    const activeUsersCount = userSummaries.filter((r) => r.stops.length > 0).length;
+    const totalStops = userSummaries.reduce((acc, r) => acc + r.stops.length, 0);
+    const totalStayMins = userSummaries.reduce((acc, r) => acc + r.totalStayMins, 0);
+    const totalDistanceKm = Number(
+      userSummaries.reduce((acc, r) => acc + r.totalDistanceKm, 0).toFixed(2)
+    );
+    return { activeUsersCount, totalStops, totalStayMins, totalDistanceKm };
+  }, [userSummaries]);
+
+  const handleExportCsv = () => {
+    const rows: string[][] = [
+      [
+        'User Name',
+        'Login ID',
+        'Stop #',
+        'Place Name',
+        'Full Address',
+        'Arrived At',
+        'Left / Last Ping',
+        'Stay Duration (Mins)',
+        'Latitude',
+        'Longitude',
+        'Battery %'
+      ]
+    ];
+
+    const targetSummaries = selectedSummary ? [selectedSummary] : filteredUserRows;
+    for (const s of targetSummaries) {
+      s.stops.forEach((st, idx) => {
+        const key = `${st.lat.toFixed(4)},${st.lng.toFixed(4)}`;
+        const addr = addressMap[key];
+        rows.push([
+          s.user.display_name,
+          s.user.login_id,
+          String(s.stops.length - idx),
+          addr?.placeName || 'Location',
+          addr?.fullAddress || `${st.lat.toFixed(5)}, ${st.lng.toFixed(5)}`,
+          new Date(st.arrivedAt).toLocaleString(),
+          new Date(st.departedAt).toLocaleString(),
+          String(st.durationMins),
+          st.lat.toFixed(6),
+          st.lng.toFixed(6),
+          st.batteryPct >= 0 ? String(st.batteryPct) : ''
+        ]);
+      });
+    }
+
+    const csv = rows
+      .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gps-activity-report-${customDate || range}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Multi-stop Google Maps route for selected user
+  const selectedRouteUrl = useMemo(() => {
+    if (!selectedSummary || selectedSummary.stops.length < 2) return '';
+    const ordered = [...selectedSummary.stops].reverse().slice(-8);
+    const origin = `${ordered[0].lat},${ordered[0].lng}`;
+    const dest = `${ordered[ordered.length - 1].lat},${ordered[ordered.length - 1].lng}`;
+    const waypoints = ordered
+      .slice(1, -1)
+      .map((s) => `${s.lat},${s.lng}`)
+      .join('|');
+    return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}${
+      waypoints ? `&waypoints=${encodeURIComponent(waypoints)}` : ''
+    }`;
+  }, [selectedSummary]);
+
+  const maxStopMins = useMemo(() => {
+    if (!selectedSummary || selectedSummary.stops.length === 0) return 1;
+    return Math.max(1, ...selectedSummary.stops.map((s) => s.durationMins));
+  }, [selectedSummary]);
+
+  const previewStop = selectedSummary && previewStopId
+    ? selectedSummary.stops.find((s) => s.id === previewStopId) || null
+    : null;
+
+  return (
+    <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
+      <MessengerSubNav version="1.3.0" />
+
+      {storageWarning && (
+        <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+            <div className="min-w-0">
+              <p className="font-black">Supabase Cloud DB Required for Permanent GPS History</p>
+              <p className="mt-0.5 break-words text-amber-900/90">{storageWarning}</p>
+            </div>
+          </div>
+          <Link
+            href="/admin/messenger/users"
+            className="shrink-0 rounded-xl bg-amber-600 px-3.5 py-2 text-center text-xs font-bold text-white hover:bg-amber-700"
+          >
+            Check DB Setup →
+          </Link>
+        </div>
+      )}
+
+      {/* Header + Search + Date Range Filters */}
+      <div className="mb-5 space-y-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs sm:mb-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-black text-stone-950 sm:text-lg">
+              <Route className="h-5 w-5 text-emerald-600" />
+              GPS Activity &amp; Stay Duration Report
+            </h2>
+            <p className="text-xs text-stone-500">
+              Track where each user stayed, exact street address, arrival/departure time &amp; total dwell duration.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-bold text-stone-800 hover:bg-emerald-50 cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5 text-emerald-700" />
+              Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => loadReport(range, customDate)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#075E54] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#064C44] cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        {/* Search + Range Pills + Date Picker */}
+        <div className="grid grid-cols-1 gap-3 border-t border-stone-100 pt-3 lg:grid-cols-12">
+          <div className="relative lg:col-span-5">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search user name, login ID, mobile or location address..."
+              className="w-full rounded-xl border border-stone-200 bg-stone-50 py-2 pl-9 pr-3 text-xs text-stone-900 outline-none focus:border-emerald-600 focus:bg-white"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 lg:col-span-4">
+            {(
+              [
+                { key: 'today', label: 'Today' },
+                { key: 'yesterday', label: 'Yesterday' },
+                { key: 'weekly', label: '7 Days' },
+                { key: 'all', label: 'All Time' }
+              ] as { key: DateRangeKey; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => {
+                  setCustomDate('');
+                  setRange(opt.key);
+                }}
+                className={`rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                  !customDate && range === opt.key
+                    ? 'bg-[#075E54] text-white shadow-xs'
+                    : 'bg-stone-100 text-stone-700 hover:bg-emerald-50'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5 lg:col-span-3">
+            <Calendar className="h-4 w-4 shrink-0 text-stone-400" />
+            <input
+              type="date"
+              value={customDate}
+              onChange={(e) => setCustomDate(e.target.value)}
+              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs text-stone-900 outline-none focus:border-emerald-600"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* 4 Compact KPI Cards */}
+      <div className="mb-5 grid grid-cols-2 gap-3 sm:mb-6 lg:grid-cols-4">
+        <div className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-2xs">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-stone-500">
+            <Users className="h-3.5 w-3.5 text-emerald-600" />
+            Active Devices
+          </div>
+          <p className="mt-1.5 text-2xl font-black text-stone-950">
+            {kpis.activeUsersCount}
+            <span className="ml-1 text-xs font-semibold text-stone-400">/ {users.length}</span>
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-2xs">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-stone-500">
+            <MapPin className="h-3.5 w-3.5 text-amber-600" />
+            Locations Stopped
+          </div>
+          <p className="mt-1.5 text-2xl font-black text-stone-950">{kpis.totalStops}</p>
+        </div>
+
+        <div className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-2xs">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-stone-500">
+            <Clock className="h-3.5 w-3.5 text-indigo-600" />
+            Total Stay Logged
+          </div>
+          <p className="mt-1.5 text-2xl font-black text-stone-950">{formatMins(kpis.totalStayMins)}</p>
+        </div>
+
+        <div className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-2xs">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-stone-500">
+            <Navigation className="h-3.5 w-3.5 text-teal-600" />
+            Distance Covered
+          </div>
+          <p className="mt-1.5 text-2xl font-black text-stone-950">{kpis.totalDistanceKm} km</p>
+        </div>
+      </div>
+
+      {/* VIEW 1: USER-WISE SUMMARY TABLE VIEW */}
+      {!selectedSummary ? (
+        <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 px-4 py-3.5 sm:px-5">
+            <div>
+              <h3 className="text-sm font-black text-stone-950">
+                User-Wise GPS Activity Summary
+              </h3>
+              <p className="text-[11px] text-stone-500">
+                Click any user row to view complete stop-by-stop stay duration &amp; exact locations.
+              </p>
+            </div>
+            <span className="rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-bold text-emerald-800">
+              {filteredUserRows.length} user(s)
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[740px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-stone-200 bg-stone-50 text-[10px] font-black uppercase tracking-wider text-stone-500">
+                  <th className="px-4 py-3">User / Device</th>
+                  <th className="px-3 py-3 text-center">Stops</th>
+                  <th className="px-3 py-3">Total Stay</th>
+                  <th className="px-3 py-3">Distance</th>
+                  <th className="px-3 py-3">Current / Last Location</th>
+                  <th className="px-3 py-3">Longest Stay</th>
+                  <th className="px-4 py-3 text-right">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {loading && filteredUserRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-10 text-center text-stone-400">
+                      Loading GPS Activity Report...
+                    </td>
+                  </tr>
+                ) : filteredUserRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-10 text-center text-stone-500">
+                      No matching users or GPS records found for this filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredUserRows.map((row) => {
+                    const latestKey = row.latestStop
+                      ? `${row.latestStop.lat.toFixed(4)},${row.latestStop.lng.toFixed(4)}`
+                      : '';
+                    const latestAddr = latestKey ? addressMap[latestKey] : undefined;
+
+                    const longestKey = row.longestStop
+                      ? `${row.longestStop.lat.toFixed(4)},${row.longestStop.lng.toFixed(4)}`
+                      : '';
+                    const longestAddr = longestKey ? addressMap[longestKey] : undefined;
+
+                    return (
+                      <tr
+                        key={row.user.id}
+                        onClick={() => {
+                          setSelectedUserId(row.user.id);
+                          setStopSearchQuery('');
+                          setPreviewStopId(null);
+                        }}
+                        className="cursor-pointer transition hover:bg-emerald-50/50"
+                      >
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center gap-2.5">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-xs font-black text-white">
+                              {row.user.display_name.charAt(0).toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="font-black text-stone-950">{row.user.display_name}</p>
+                              <div className="flex items-center gap-1.5 text-[10px] text-stone-500">
+                                <span>@{row.user.login_id}</span>
+                                <span>•</span>
+                                <span
+                                  className={`font-bold ${
+                                    row.user.gps_tracking_enabled ? 'text-emerald-700' : 'text-stone-400'
+                                  }`}
+                                >
+                                  {row.user.gps_tracking_enabled ? 'GPS ON' : 'GPS OFF'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="px-3 py-3.5 text-center">
+                          <span className="inline-flex min-w-[2rem] items-center justify-center rounded-full bg-stone-100 px-2.5 py-0.5 font-black text-stone-900">
+                            {row.stops.length}
+                          </span>
+                        </td>
+
+                        <td className="px-3 py-3.5">
+                          <span className="rounded-lg bg-emerald-50 px-2.5 py-1 font-black text-emerald-900">
+                            {row.stops.length > 0 ? formatMins(row.totalStayMins) : '—'}
+                          </span>
+                        </td>
+
+                        <td className="px-3 py-3.5 font-bold text-stone-700">
+                          {row.stops.length > 0 ? `${row.totalDistanceKm} km` : '—'}
+                        </td>
+
+                        <td className="max-w-[230px] px-3 py-3.5">
+                          {row.latestStop ? (
+                            <div>
+                              <p className="truncate font-bold text-stone-900">
+                                {latestAddr?.placeName ||
+                                  `${row.latestStop.lat.toFixed(4)}, ${row.latestStop.lng.toFixed(4)}`}
+                              </p>
+                              <p className="truncate text-[10px] text-stone-500">
+                                Last ping:{' '}
+                                {new Date(row.latestStop.departedAt).toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit'
+                                })}
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="text-stone-400">No GPS logs in period</span>
+                          )}
+                        </td>
+
+                        <td className="max-w-[200px] px-3 py-3.5">
+                          {row.longestStop ? (
+                            <div>
+                              <span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-900">
+                                {formatMins(row.longestStop.durationMins)}
+                              </span>
+                              <p className="mt-0.5 truncate text-[10px] text-stone-600">
+                                {longestAddr?.placeName ||
+                                  `${row.longestStop.lat.toFixed(4)}, ${row.longestStop.lng.toFixed(4)}`}
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="text-stone-400">—</span>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right">
+                          <button
+                            type="button"
+                            className="inline-flex items-center gap-1 rounded-xl bg-stone-950 px-3 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-stone-800 cursor-pointer"
+                          >
+                            View Details
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        /* VIEW 2: SELECTED USER STOP-BY-STOP DETAILS VIEW */
+        <div className="space-y-4">
+          {/* Back & User Summary Header */}
+          <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-xs sm:p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedUserId(null);
+                    setPreviewStopId(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100 cursor-pointer"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  All Users
+                </button>
+                <div>
+                  <h3 className="text-base font-black text-stone-950">
+                    {selectedSummary.user.display_name} — Detailed Stay Report
+                  </h3>
+                  <p className="text-xs text-stone-500">
+                    @{selectedSummary.user.login_id} • {selectedSummary.stops.length} stop(s) • Total Stay:{' '}
+                    <strong className="text-emerald-800">{formatMins(selectedSummary.totalStayMins)}</strong> •
+                    Distance: <strong className="text-stone-800">{selectedSummary.totalDistanceKm} km</strong>
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedRouteUrl && (
+                  <a
+                    href={selectedRouteUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-stone-950 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-stone-800"
+                  >
+                    <Route className="h-3.5 w-3.5" />
+                    Full Route on Google Maps
+                  </a>
+                )}
+                <Link
+                  href="/admin/messenger/tracking"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#075E54] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#064C44]"
+                >
+                  <Smartphone className="h-3.5 w-3.5" />
+                  Open Live Map
+                </Link>
+              </div>
+            </div>
+
+            {/* Search inside user's stops */}
+            <div className="relative mt-4">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+              <input
+                type="text"
+                value={stopSearchQuery}
+                onChange={(e) => setStopSearchQuery(e.target.value)}
+                placeholder="Filter stops by street address, landmark, city or coordinates..."
+                className="w-full rounded-xl border border-stone-200 bg-stone-50 py-2 pl-9 pr-3 text-xs text-stone-900 outline-none focus:border-emerald-600 focus:bg-white"
+              />
+            </div>
+          </div>
+
+          {/* Optional Inline Map Preview when clicking "Map" on any stop */}
+          {previewStop && (
+            <div className="overflow-hidden rounded-2xl border border-emerald-300 bg-white shadow-xs">
+              <div className="flex items-center justify-between border-b border-stone-100 bg-emerald-50/70 px-4 py-2.5 text-xs">
+                <span className="font-black text-emerald-950">
+                  Location Preview:{' '}
+                  {addressMap[`${previewStop.lat.toFixed(4)},${previewStop.lng.toFixed(4)}`]?.placeName ||
+                    `${previewStop.lat.toFixed(5)}, ${previewStop.lng.toFixed(5)}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewStopId(null)}
+                  className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-100 cursor-pointer"
+                >
+                  Close Map
+                </button>
+              </div>
+              <div className="relative h-60 w-full">
+                <iframe
+                  title="Stop Location Map Preview"
+                  src={`https://www.openstreetmap.org/export/embed.html?bbox=${previewStop.lng - 0.006}%2C${
+                    previewStop.lat - 0.006
+                  }%2C${previewStop.lng + 0.006}%2C${previewStop.lat + 0.006}&layer=mapnik`}
+                  className="h-full w-full border-0"
+                />
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-[#075E54] text-amber-300 shadow-lg">
+                    <MapPin className="h-4 w-4" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Detailed Stop-by-Stop Stay Table */}
+          <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-stone-200 bg-stone-50 text-[10px] font-black uppercase tracking-wider text-stone-500">
+                    <th className="px-4 py-3">Stop</th>
+                    <th className="px-3 py-3">Exact Location &amp; Address</th>
+                    <th className="px-3 py-3">Arrived → Left</th>
+                    <th className="px-3 py-3">Stay Duration</th>
+                    <th className="px-3 py-3">Device Health</th>
+                    <th className="px-4 py-3 text-right">Map</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {filteredSelectedStops.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-10 text-center text-stone-500">
+                        No location stops recorded for {selectedSummary.user.display_name} in this date range.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredSelectedStops.map((stop, idx) => {
+                      const stopKey = `${stop.lat.toFixed(4)},${stop.lng.toFixed(4)}`;
+                      const addr = addressMap[stopKey];
+                      const pct = Math.max(8, Math.round((stop.durationMins / maxStopMins) * 100));
+                      const arriveTime = new Date(stop.arrivedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit'
+                      });
+                      const departTime = new Date(stop.departedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit'
+                      });
+                      const dateLabel = new Date(stop.arrivedAt).toLocaleDateString();
+
+                      return (
+                        <tr key={stop.id} className="hover:bg-emerald-50/35">
+                          <td className="px-4 py-3.5 align-top">
+                            <span
+                              className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-black text-white ${
+                                stop.isCurrent ? 'bg-emerald-600' : 'bg-stone-800'
+                              }`}
+                            >
+                              {filteredSelectedStops.length - idx}
+                            </span>
+                            {stop.isCurrent && (
+                              <span className="mt-1 block text-[9px] font-black uppercase text-emerald-700">
+                                Current
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="max-w-[300px] px-3 py-3.5 align-top">
+                            <p className="font-black text-stone-950">
+                              {addr?.placeName || 'Resolving location name...'}
+                            </p>
+                            <p className="mt-0.5 text-[11px] leading-snug text-stone-600">
+                              {addr?.fullAddress || `${stop.lat.toFixed(5)}, ${stop.lng.toFixed(5)}`}
+                            </p>
+                            <p className="mt-1 font-mono text-[10px] text-stone-400">
+                              {stop.lat.toFixed(5)}, {stop.lng.toFixed(5)}
+                            </p>
+                          </td>
+
+                          <td className="whitespace-nowrap px-3 py-3.5 align-top">
+                            <p className="font-bold text-stone-900">
+                              {arriveTime} → {departTime}
+                            </p>
+                            <p className="text-[10px] text-stone-500">{dateLabel}</p>
+                          </td>
+
+                          <td className="min-w-[140px] px-3 py-3.5 align-top">
+                            <span className="inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 font-black text-emerald-900">
+                              {formatMins(stop.durationMins)}
+                            </span>
+                            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-stone-100">
+                              <div
+                                className="h-full rounded-full bg-emerald-600"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </td>
+
+                          <td className="whitespace-nowrap px-3 py-3.5 align-top text-[11px] text-stone-600">
+                            {stop.batteryPct >= 0 && (
+                              <span className="inline-flex items-center gap-1 font-bold text-stone-800">
+                                <Battery className="h-3.5 w-3.5 text-emerald-600" />
+                                {stop.batteryPct}%
+                              </span>
+                            )}
+                            <p className="text-[10px] text-stone-500">{stop.pointsCount} GPS ping(s)</p>
+                          </td>
+
+                          <td className="whitespace-nowrap px-4 py-3.5 text-right align-top">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewStopId((prev) => (prev === stop.id ? null : stop.id))
+                                }
+                                className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+                              >
+                                Preview
+                              </button>
+                              <a
+                                href={`https://www.google.com/maps?q=${stop.lat},${stop.lng}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#075E54] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#064C44]"
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                Maps
+                              </a>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

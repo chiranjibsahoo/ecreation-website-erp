@@ -6,6 +6,7 @@ import { getAuthenticatedMessengerUser } from '@/lib/messenger/messengerAuth';
 import {
   getMessengerStorageHealth,
   listAllDailyActivities,
+  listAllGpsLogs,
   listDailyActivities,
   listGpsLogs,
   listMessengerUsers,
@@ -55,6 +56,37 @@ export async function GET(req: NextRequest) {
       is_active: u.is_active,
       last_seen_at: u.last_seen_at
     }));
+
+    // Multi-user GPS Activity & Stay Duration Report Mode (today | yesterday | weekly | all | custom date)
+    if (mode === 'gps_report') {
+      const now = new Date();
+      let targetDate = dateFilter;
+      let sinceIso: string | undefined;
+
+      if (!targetDate) {
+        if (range === 'today') {
+          targetDate = now.toISOString().slice(0, 10);
+        } else if (range === 'yesterday') {
+          targetDate = new Date(now.getTime() - 86400_000).toISOString().slice(0, 10);
+        } else if (range === 'weekly') {
+          sinceIso = new Date(now.getTime() - 6 * 86400_000).toISOString();
+        }
+      }
+
+      const allGpsLogs = await listAllGpsLogs({
+        dateFilter: targetDate,
+        sinceIso,
+        limit: 1000
+      });
+
+      return NextResponse.json({
+        range,
+        activeDate: targetDate || '',
+        users: registeredUsers,
+        gpsLogs: allGpsLogs,
+        storageHealth
+      });
+    }
 
     // Multi-user Social Activity Report Mode (daily | weekly | monthly | total)
     if (mode === 'report') {

@@ -1035,6 +1035,48 @@ export async function listGpsLogs(
     .slice(0, limit);
 }
 
+export async function listAllGpsLogs(
+  opts?: { dateFilter?: string; sinceIso?: string; limit?: number }
+): Promise<MessengerGpsLogRecord[]> {
+  const limit = opts?.limit ?? 800;
+  const dateFilter = opts?.dateFilter;
+  const sinceIso = opts?.sinceIso;
+
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      let q = supabase
+        .from('messenger_gps_logs')
+        .select('*')
+        .order('recorded_at', { ascending: false })
+        .limit(limit);
+      if (dateFilter) {
+        q = q
+          .gte('recorded_at', `${dateFilter}T00:00:00.000Z`)
+          .lte('recorded_at', `${dateFilter}T23:59:59.999Z`);
+      } else if (sinceIso) {
+        q = q.gte('recorded_at', sinceIso);
+      }
+      const { data, error } = await q;
+      if (!error && Array.isArray(data)) {
+        return data as MessengerGpsLogRecord[];
+      }
+    } catch {
+      // fallback
+    }
+  }
+
+  const db = readLocalDb();
+  return db.gpsLogs
+    .filter((g) => {
+      if (dateFilter) return g.recorded_at.startsWith(dateFilter);
+      if (sinceIso) return g.recorded_at >= sinceIso;
+      return true;
+    })
+    .sort((a, b) => b.recorded_at.localeCompare(a.recorded_at))
+    .slice(0, limit);
+}
+
 // ==================== DAILY SOCIAL ACTIVITY & SCREEN TIME SUMMARY ====================
 export async function upsertDailyActivity(
   record: MessengerDailyActivityRecord

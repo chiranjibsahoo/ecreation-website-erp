@@ -25,6 +25,7 @@ import {
   Smartphone,
   Sliders,
   MapPin,
+  Route,
   BarChart3
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -133,7 +134,8 @@ export default function AdminLayout({
         { label: 'Messenger Overview', href: '/admin/messenger', icon: MessageSquareLock },
         { label: 'Private Access Groups', href: '/admin/messenger/groups', icon: Lock },
         { label: 'Mobiles & Desktops', href: '/admin/messenger/users', icon: Smartphone },
-        { label: 'GPS & Social Activity', href: '/admin/messenger/tracking', icon: MapPin },
+        { label: 'GPS & Live Map', href: '/admin/messenger/tracking', icon: MapPin },
+        { label: 'GPS Activity Report', href: '/admin/messenger/gps-report', icon: Route },
         { label: 'Social Activity Report', href: '/admin/messenger/social-report', icon: BarChart3 },
         { label: 'Settings, Add-on & APK', href: '/admin/messenger/settings', icon: Sliders }
       ]
