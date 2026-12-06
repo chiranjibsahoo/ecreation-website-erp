@@ -45,6 +45,7 @@ interface GpsLog {
 }
 
 interface StopStay {
+  kind: 'stop';
   id: string;
   lat: number;
   lng: number;
@@ -57,12 +58,31 @@ interface StopStay {
   isCurrent: boolean;
 }
 
+interface GapInterval {
+  kind: 'gap';
+  id: string;
+  fromLat: number;
+  fromLng: number;
+  toLat: number;
+  toLng: number;
+  startAt: string;
+  endAt: string;
+  durationMins: number;
+  distanceKm: number;
+}
+
+type TimelineItem = StopStay | GapInterval;
+
 interface UserGpsSummary {
   user: TrackedUser;
   logs: GpsLog[];
   stops: StopStay[];
+  timeline: TimelineItem[];
   totalStayMins: number;
+  totalGapMins: number;
   totalDistanceKm: number;
+  firstPingAt: string | null;
+  lastPingAt: string | null;
   longestStop: StopStay | null;
   latestStop: StopStay | null;
 }
@@ -87,10 +107,26 @@ function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number):
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function buildStopTimeline(logsDesc: GpsLog[]): { stops: StopStay[]; totalDistanceKm: number } {
-  if (!logsDesc || logsDesc.length === 0) return { stops: [], totalDistanceKm: 0 };
+function buildStopTimeline(logsDesc: GpsLog[]): {
+  stops: StopStay[];
+  timeline: TimelineItem[];
+  totalDistanceKm: number;
+  totalGapMins: number;
+  firstPingAt: string | null;
+  lastPingAt: string | null;
+} {
+  if (!logsDesc || logsDesc.length === 0) {
+    return {
+      stops: [],
+      timeline: [],
+      totalDistanceKm: 0,
+      totalGapMins: 0,
+      firstPingAt: null,
+      lastPingAt: null
+    };
+  }
   const asc = [...logsDesc].sort((a, b) => a.recorded_at.localeCompare(b.recorded_at));
-  const stops: StopStay[] = [];
+  const stopsAsc: StopStay[] = [];
   let totalMeters = 0;
 
   for (let i = 0; i < asc.length; i++) {
@@ -100,8 +136,10 @@ function buildStopTimeline(logsDesc: GpsLog[]): { stops: StopStay[]; totalDistan
       if (d >= 15 && d <= 200_000) totalMeters += d;
     }
 
-    const last = stops[stops.length - 1];
-    if (last && distanceMeters(last.lat, last.lng, pt.lat, pt.lng) <= 65) {
+    const last = stopsAsc[stopsAsc.length - 1];
+    // 150m indoor-drift tolerance (or accuracy radius up to 250m) so staying in one building never splits into fake 1m stops
+    const mergeRadius = Math.min(250, Math.max(150, pt.accuracy || 0, last?.accuracy || 0));
+    if (last && distanceMeters(last.lat, last.lng, pt.lat, pt.lng) <= mergeRadius) {
       last.departedAt = pt.recorded_at;
       last.pointsCount += 1;
       last.batteryPct = pt.battery_pct >= 0 ? pt.battery_pct : last.batteryPct;
@@ -110,7 +148,8 @@ function buildStopTimeline(logsDesc: GpsLog[]): { stops: StopStay[]; totalDistan
         Math.round((Date.parse(last.departedAt) - Date.parse(last.arrivedAt)) / 60000)
       );
     } else {
-      stops.push({
+      stopsAsc.push({
+        kind: 'stop',
         id: pt.id,
         lat: pt.lat,
         lng: pt.lng,
@@ -125,13 +164,45 @@ function buildStopTimeline(logsDesc: GpsLog[]): { stops: StopStay[]; totalDistan
     }
   }
 
-  if (stops.length > 0) {
-    stops[stops.length - 1].isCurrent = true;
+  if (stopsAsc.length > 0) {
+    stopsAsc[stopsAsc.length - 1].isCurrent = true;
+  }
+
+  // Build continuous gap-free chronological timeline (inserts an explicit interval row whenever >= 10 mins elapsed between two different locations)
+  const timelineAsc: TimelineItem[] = [];
+  let totalGapMins = 0;
+  for (let i = 0; i < stopsAsc.length; i++) {
+    const cur = stopsAsc[i];
+    if (i > 0) {
+      const prev = stopsAsc[i - 1];
+      const gapMins = Math.round((Date.parse(cur.arrivedAt) - Date.parse(prev.departedAt)) / 60000);
+      if (gapMins >= 10) {
+        totalGapMins += gapMins;
+        const distKm = Number((distanceMeters(prev.lat, prev.lng, cur.lat, cur.lng) / 1000).toFixed(2));
+        timelineAsc.push({
+          kind: 'gap',
+          id: `gap-${prev.id}-${cur.id}`,
+          fromLat: prev.lat,
+          fromLng: prev.lng,
+          toLat: cur.lat,
+          toLng: cur.lng,
+          startAt: prev.departedAt,
+          endAt: cur.arrivedAt,
+          durationMins: gapMins,
+          distanceKm: distKm
+        });
+      }
+    }
+    timelineAsc.push(cur);
   }
 
   return {
-    stops: stops.reverse(),
-    totalDistanceKm: Number((totalMeters / 1000).toFixed(2))
+    stops: [...stopsAsc].reverse(),
+    timeline: [...timelineAsc].reverse(),
+    totalDistanceKm: Number((totalMeters / 1000).toFixed(2)),
+    totalGapMins,
+    firstPingAt: asc[0].recorded_at,
+    lastPingAt: asc[asc.length - 1].recorded_at
   };
 }
 
@@ -180,7 +251,8 @@ export default function AdminMessengerGpsReportPage() {
     return users
       .map((user) => {
         const logs = logsByUser.get(user.id) || [];
-        const { stops, totalDistanceKm } = buildStopTimeline(logs);
+        const { stops, timeline, totalDistanceKm, totalGapMins, firstPingAt, lastPingAt } =
+          buildStopTimeline(logs);
         const totalStayMins = stops.reduce((acc, s) => acc + s.durationMins, 0);
         const longestStop =
           stops.length > 0
@@ -190,8 +262,12 @@ export default function AdminMessengerGpsReportPage() {
           user,
           logs,
           stops,
+          timeline,
           totalStayMins,
+          totalGapMins,
           totalDistanceKm,
+          firstPingAt,
+          lastPingAt,
           longestStop,
           latestStop: stops[0] || null
         };
@@ -281,15 +357,26 @@ export default function AdminMessengerGpsReportPage() {
     });
   }, [userSummaries, searchQuery, addressMap]);
 
-  // Filtered stops inside selected user detail view
-  const filteredSelectedStops = useMemo(() => {
+  // Filtered timeline (stops + unpinged offline/transit gaps) inside selected user detail view
+  const filteredSelectedTimeline = useMemo(() => {
     if (!selectedSummary) return [];
     const q = stopSearchQuery.trim().toLowerCase();
-    if (!q) return selectedSummary.stops;
-    return selectedSummary.stops.filter((s) => {
-      const key = `${s.lat.toFixed(4)},${s.lng.toFixed(4)}`;
+    if (!q) return selectedSummary.timeline;
+    return selectedSummary.timeline.filter((item) => {
+      if (item.kind === 'gap') {
+        const fromAddr = addressMap[`${item.fromLat.toFixed(4)},${item.fromLng.toFixed(4)}`];
+        const toAddr = addressMap[`${item.toLat.toFixed(4)},${item.toLng.toFixed(4)}`];
+        return (
+          'offline gap no ping'.includes(q) ||
+          fromAddr?.placeName.toLowerCase().includes(q) ||
+          fromAddr?.fullAddress.toLowerCase().includes(q) ||
+          toAddr?.placeName.toLowerCase().includes(q) ||
+          toAddr?.fullAddress.toLowerCase().includes(q)
+        );
+      }
+      const key = `${item.lat.toFixed(4)},${item.lng.toFixed(4)}`;
       const addr = addressMap[key];
-      const coordsText = `${s.lat.toFixed(4)}, ${s.lng.toFixed(4)}`;
+      const coordsText = `${item.lat.toFixed(4)}, ${item.lng.toFixed(4)}`;
       return (
         addr?.placeName.toLowerCase().includes(q) ||
         addr?.fullAddress.toLowerCase().includes(q) ||
@@ -624,6 +711,11 @@ export default function AdminMessengerGpsReportPage() {
                           <span className="rounded-lg bg-emerald-50 px-2.5 py-1 font-black text-emerald-900">
                             {row.stops.length > 0 ? formatMins(row.totalStayMins) : '—'}
                           </span>
+                          {row.totalGapMins >= 10 && (
+                            <p className="mt-1 text-[10px] font-semibold text-amber-700">
+                              + {formatMins(row.totalGapMins)} unpinged gap
+                            </p>
+                          )}
                         </td>
 
                         <td className="px-3 py-3.5 font-bold text-stone-700">
@@ -706,9 +798,16 @@ export default function AdminMessengerGpsReportPage() {
                     {selectedSummary.user.display_name} — Detailed Stay Report
                   </h3>
                   <p className="text-xs text-stone-500">
-                    @{selectedSummary.user.login_id} • {selectedSummary.stops.length} stop(s) • Total Stay:{' '}
-                    <strong className="text-emerald-800">{formatMins(selectedSummary.totalStayMins)}</strong> •
-                    Distance: <strong className="text-stone-800">{selectedSummary.totalDistanceKm} km</strong>
+                    @{selectedSummary.user.login_id} • {selectedSummary.stops.length} stop(s) • Confirmed Stay:{' '}
+                    <strong className="text-emerald-800">{formatMins(selectedSummary.totalStayMins)}</strong>
+                    {selectedSummary.totalGapMins >= 10 && (
+                      <>
+                        {' '}
+                        • Unpinged Gap:{' '}
+                        <strong className="text-amber-700">{formatMins(selectedSummary.totalGapMins)}</strong>
+                      </>
+                    )}{' '}
+                    • Distance: <strong className="text-stone-800">{selectedSummary.totalDistanceKm} km</strong>
                   </p>
                 </div>
               </div>
@@ -797,14 +896,92 @@ export default function AdminMessengerGpsReportPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100">
-                  {filteredSelectedStops.length === 0 ? (
+                  {filteredSelectedTimeline.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-4 py-10 text-center text-stone-500">
                         No location stops recorded for {selectedSummary.user.display_name} in this date range.
                       </td>
                     </tr>
                   ) : (
-                    filteredSelectedStops.map((stop, idx) => {
+                    filteredSelectedTimeline.map((item) => {
+                      if (item.kind === 'gap') {
+                        const fromAddr = addressMap[`${item.fromLat.toFixed(4)},${item.fromLng.toFixed(4)}`];
+                        const toAddr = addressMap[`${item.toLat.toFixed(4)},${item.toLng.toFixed(4)}`];
+                        const startT = new Date(item.startAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        });
+                        const endT = new Date(item.endAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        });
+                        const dateLabel = new Date(item.startAt).toLocaleDateString();
+
+                        return (
+                          <tr key={item.id} className="bg-amber-50/70">
+                            <td className="px-4 py-3 align-top">
+                              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-amber-500 text-[10px] font-black text-white">
+                                GAP
+                              </span>
+                            </td>
+
+                            <td className="max-w-[300px] px-3 py-3 align-top">
+                              <p className="font-black text-amber-950">
+                                Stay / Transit Window (No Live GPS Ping)
+                              </p>
+                              <p className="mt-0.5 text-[11px] leading-snug text-amber-900">
+                                <strong>Last known at {startT}:</strong>{' '}
+                                {fromAddr?.placeName || `${item.fromLat.toFixed(4)}, ${item.fromLng.toFixed(4)}`}
+                              </p>
+                              <p className="mt-0.5 text-[11px] leading-snug text-amber-900">
+                                <strong>Next seen at {endT}:</strong>{' '}
+                                {toAddr?.placeName || `${item.toLat.toFixed(4)}, ${item.toLng.toFixed(4)}`}{' '}
+                                ({item.distanceKm} km away)
+                              </p>
+                              <p className="mt-1 text-[10px] text-amber-800/80">
+                                App was closed, phone screen was locked, or GPS/internet was off during this window.
+                              </p>
+                            </td>
+
+                            <td className="whitespace-nowrap px-3 py-3 align-top">
+                              <p className="font-bold text-amber-950">
+                                {startT} → {endT}
+                              </p>
+                              <p className="text-[10px] text-amber-800/80">{dateLabel}</p>
+                            </td>
+
+                            <td className="min-w-[140px] px-3 py-3 align-top">
+                              <span className="inline-block rounded-full bg-amber-200 px-2.5 py-0.5 font-black text-amber-950">
+                                {formatMins(item.durationMins)}
+                              </span>
+                              <p className="mt-1 text-[10px] font-semibold text-amber-800">
+                                Unpinged window
+                              </p>
+                            </td>
+
+                            <td className="whitespace-nowrap px-3 py-3 align-top text-[11px] text-amber-800">
+                              No pings received
+                            </td>
+
+                            <td className="whitespace-nowrap px-4 py-3 text-right align-top">
+                              <a
+                                href={`https://www.google.com/maps/dir/?api=1&origin=${item.fromLat},${item.fromLng}&destination=${item.toLat},${item.toLng}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
+                              >
+                                <Route className="h-3 w-3" />
+                                Route
+                              </a>
+                            </td>
+                          </tr>
+                        );
+                      }
+
+                      const stop = item;
+                      const stopNumber =
+                        selectedSummary.stops.length -
+                        selectedSummary.stops.findIndex((s) => s.id === stop.id);
                       const stopKey = `${stop.lat.toFixed(4)},${stop.lng.toFixed(4)}`;
                       const addr = addressMap[stopKey];
                       const pct = Math.max(8, Math.round((stop.durationMins / maxStopMins) * 100));
@@ -826,7 +1003,7 @@ export default function AdminMessengerGpsReportPage() {
                                 stop.isCurrent ? 'bg-emerald-600' : 'bg-stone-800'
                               }`}
                             >
-                              {filteredSelectedStops.length - idx}
+                              {stopNumber}
                             </span>
                             {stop.isCurrent && (
                               <span className="mt-1 block text-[9px] font-black uppercase text-emerald-700">
