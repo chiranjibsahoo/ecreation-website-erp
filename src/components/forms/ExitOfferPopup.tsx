@@ -41,7 +41,10 @@ export const ExitOfferPopup = () => {
   const hasShownExitRef = useRef(false);
   const hasConvertedRef = useRef(false);
 
-  const isSuppressedRoute = pathname?.startsWith('/admin') || pathname?.startsWith('/login');
+  const isSuppressedRoute =
+    pathname?.startsWith('/admin') ||
+    pathname?.startsWith('/login') ||
+    pathname?.startsWith('/messenger');
 
   useEffect(() => {
     isOpenRef.current = isOpen;
@@ -108,8 +111,9 @@ export const ExitOfferPopup = () => {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  // Progressive non-intrusive schedule: 1st at 30s, 2nd after 1m 30s (90s), 3rd after 3m (180s)
-  const PROGRESSIVE_DELAYS_MS = [30000, 90000, 180000];
+  // Calm, non-intrusive schedule: 1st at 2 minutes (120s), 2nd & final at 8 minutes (480s) after dismiss
+  const PROGRESSIVE_DELAYS_MS = [120000, 480000];
+  const SESSION_DISMISS_KEY = 'ecreation_offer_dismiss_count';
 
   const scheduleNextPopup = (stepIndex: number) => {
     if (nextTimerRef.current) {
@@ -131,7 +135,13 @@ export const ExitOfferPopup = () => {
 
   const handleClosePopup = () => {
     setIsOpen(false);
-    // Schedule the next progressive reminder only after the visitor dismisses the current one
+    try {
+      const prev = Number(sessionStorage.getItem(SESSION_DISMISS_KEY) || '0');
+      sessionStorage.setItem(SESSION_DISMISS_KEY, String(prev + 1));
+    } catch {
+      // ignore
+    }
+    // Schedule at most 1 more gentle reminder after 8 minutes
     if (!hasConvertedRef.current && popupStepRef.current < PROGRESSIVE_DELAYS_MS.length) {
       scheduleNextPopup(popupStepRef.current);
     }
@@ -141,9 +151,21 @@ export const ExitOfferPopup = () => {
     if (isSuppressedRoute) return;
 
     pageLoadedAtRef.current = Date.now();
+    let dismissedCount = 0;
+    try {
+      dismissedCount = Number(sessionStorage.getItem(SESSION_DISMISS_KEY) || '0');
+    } catch {
+      dismissedCount = 0;
+    }
+    popupStepRef.current = dismissedCount;
 
     const handleGlobalEnquirySubmitted = () => {
       hasConvertedRef.current = true;
+      try {
+        sessionStorage.setItem(SESSION_DISMISS_KEY, '99');
+      } catch {
+        // ignore
+      }
       if (nextTimerRef.current) {
         clearTimeout(nextTimerRef.current);
         nextTimerRef.current = null;
@@ -151,26 +173,16 @@ export const ExitOfferPopup = () => {
     };
     window.addEventListener('ecreation-enquiry-submitted', handleGlobalEnquirySubmitted);
 
-    // 1st popup appears after 30 seconds (then 1m 30s after dismiss, then 3m after dismiss)
-    scheduleNextPopup(0);
+    // Only schedule if visitor has not already dismissed twice in this session
+    if (dismissedCount < PROGRESSIVE_DELAYS_MS.length) {
+      scheduleNextPopup(dismissedCount);
+    }
 
-    // Exit-Intent Detection (only after 30s on page & never while already open)
+    // Gentle Exit-Intent Detection (only after 3 minutes on page & only if not yet dismissed)
     const handleMouseLeave = (e: MouseEvent) => {
-      if (hasConvertedRef.current || isOpenRef.current) return;
-      if (Date.now() - pageLoadedAtRef.current < 30000) return;
-      if (e.clientY <= 20 && !hasShownExitRef.current) {
-        hasShownExitRef.current = true;
-        setSubmittedRef(null);
-        setErrorMsg(null);
-        setPopupMode('exit');
-        setIsOpen(true);
-      }
-    };
-
-    const handleMouseMove = (e: MouseEvent) => {
-      if (hasConvertedRef.current || isOpenRef.current) return;
-      if (Date.now() - pageLoadedAtRef.current < 30000) return;
-      if (e.clientY <= 10 && e.movementY < -4 && !hasShownExitRef.current) {
+      if (hasConvertedRef.current || isOpenRef.current || popupStepRef.current > 0) return;
+      if (Date.now() - pageLoadedAtRef.current < 180000) return;
+      if (e.clientY <= 12 && !hasShownExitRef.current) {
         hasShownExitRef.current = true;
         setSubmittedRef(null);
         setErrorMsg(null);
@@ -188,13 +200,11 @@ export const ExitOfferPopup = () => {
     };
 
     document.addEventListener('mouseleave', handleMouseLeave);
-    document.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('open-offer-popup', handleCustomOpen);
 
     return () => {
       if (nextTimerRef.current) clearTimeout(nextTimerRef.current);
       document.removeEventListener('mouseleave', handleMouseLeave);
-      document.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('open-offer-popup', handleCustomOpen);
       window.removeEventListener('ecreation-enquiry-submitted', handleGlobalEnquirySubmitted);
     };
