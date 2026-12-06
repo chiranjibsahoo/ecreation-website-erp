@@ -39,8 +39,9 @@ self.addEventListener('push', (event) => {
       badge: '/icons/messenger-192.png',
       tag: payload.tag || 'ecreation-msg',
       renotify: true,
+      silent: false,
       requireInteraction: isGpsAlert,
-      vibrate: isGpsAlert ? [500, 150, 500, 150, 500, 150, 500] : [200, 100, 200],
+      vibrate: isGpsAlert ? [500, 150, 500, 150, 500, 150, 500] : [250, 100, 250],
       data: { url: payload.url || '/messenger' }
     })
   );

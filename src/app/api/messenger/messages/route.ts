@@ -170,14 +170,21 @@ export async function POST(req: NextRequest) {
     if (recipientIds.length > 0) {
       const kindLabel =
         messageType === 'image'
-          ? 'Sent you an encrypted photo'
+          ? 'Sent you a photo — tap to view'
           : messageType === 'document'
-          ? `Sent you a document (${fileName || 'file'})`
-          : 'New encrypted message — tap to open';
+          ? `Sent you a document (${fileName || 'file'}) — tap to open`
+          : 'Sent you a new message — tap to open';
+      const groupObj = roomId.startsWith('grp:')
+        ? groups.find((g) => g.id === roomId.slice(4))
+        : null;
+      const pushTitle = groupObj
+        ? `${groupObj.name} • ${me.display_name}`
+        : `New Message from ${me.display_name}`;
+
       await sendPushToUsers(recipientIds, {
-        title: `SecureComm • ${me.display_name}`,
+        title: pushTitle,
         body: kindLabel,
-        url: '/messenger',
+        url: `/messenger?room=${encodeURIComponent(roomId)}`,
         tag: `msg-${roomId}`
       });
     }

@@ -415,6 +415,8 @@ export default function SecureMessengerPage() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const soundEnabledRef = useRef<boolean>(true);
   const prevTotalUnreadRef = useRef<number>(-1);
+  const lastNotifiedMsgIdRef = useRef<string>('');
+  const lastBgPollMsRef = useRef<number>(0);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -1529,8 +1531,12 @@ export default function SecureMessengerPage() {
 
     const poll = async () => {
       if (!navigator.onLine) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && !activeCall && !incomingCall) {
-        return;
+      const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      if (isHidden && !activeCall && !incomingCall) {
+        // Keep lightweight background heartbeat every 15s so device stays Online & notifies on new messages
+        const nowMs = Date.now();
+        if (nowMs - lastBgPollMsRef.current < 15_000) return;
+        lastBgPollMsRef.current = nowMs;
       }
       try {
         const url = lastSignalIsoRef.current
@@ -1547,20 +1553,71 @@ export default function SecureMessengerPage() {
         }
         if (data.unreadCounts && typeof data.unreadCounts === 'object') {
           const filtered = { ...(data.unreadCounts as Record<string, number>) };
-          if (activeRoomRef.current) delete filtered[activeRoomRef.current];
+          if (!isHidden && activeRoomRef.current) delete filtered[activeRoomRef.current];
           const totalUnread = Object.values(filtered).reduce((a, b) => a + (Number(b) || 0), 0);
-          if (prevTotalUnreadRef.current >= 0 && totalUnread > prevTotalUnreadRef.current) {
+
+          const latestUnread = data.latestUnread as {
+            id?: string;
+            room_id?: string;
+            sender_name?: string;
+            message_type?: string;
+          } | null;
+
+          const hasBrandNewMsg =
+            Boolean(latestUnread?.id && latestUnread.id !== lastNotifiedMsgIdRef.current) &&
+            (isHidden || latestUnread?.room_id !== activeRoomRef.current);
+
+          if (prevTotalUnreadRef.current >= 0 && (totalUnread > prevTotalUnreadRef.current || hasBrandNewMsg)) {
+            if (latestUnread?.id) lastNotifiedMsgIdRef.current = latestUnread.id;
+            const sender = latestUnread?.sender_name || 'Member';
+            const notifTitle = `New message from ${sender}`;
+            const notifBody =
+              latestUnread?.message_type === 'image'
+                ? 'Sent you a photo — tap to view'
+                : latestUnread?.message_type === 'document'
+                ? 'Sent you a document — tap to open'
+                : 'Sent you a new message — tap to open';
+
+            // One-time notification chime + vibration
             playMessageChime();
-            showToast('New encrypted message received!');
+            showToast(notifTitle);
+
+            // Native Android APK heads-up notification + 1-time sound
             try {
-              window.MessengerBridge?.notifyNewMessage?.(
-                settings.app_name,
-                'New encrypted message received — tap to open.'
-              );
+              window.MessengerBridge?.notifyNewMessage?.(notifTitle, notifBody);
             } catch {
               // ignore
             }
+
+            // Browser / PWA system notification when app is minimized or viewing another chat
+            try {
+              if (
+                typeof Notification !== 'undefined' &&
+                Notification.permission === 'granted' &&
+                (isHidden || latestUnread?.room_id !== activeRoomRef.current)
+              ) {
+                const n = new Notification(notifTitle, {
+                  body: notifBody,
+                  icon: '/icons/messenger-192.png',
+                  tag: `msg-${latestUnread?.room_id || 'new'}`
+                });
+                n.onclick = () => {
+                  window.focus();
+                  if (latestUnread?.room_id) {
+                    setSelectedRoomId(latestUnread.room_id);
+                    setMobileShowChat(true);
+                  }
+                  n.close();
+                };
+              }
+            } catch {
+              // ignore
+            }
+          } else if (prevTotalUnreadRef.current === -1 && latestUnread?.id) {
+            // Seed initial cursor on first load so old unread messages don't chime on boot
+            lastNotifiedMsgIdRef.current = latestUnread.id;
           }
+
           prevTotalUnreadRef.current = totalUnread;
           setUnreadCounts(filtered);
         }
@@ -2311,6 +2368,27 @@ export default function SecureMessengerPage() {
           </button>
         </div>
       </header>
+
+      {/* 1-Tap Lock-Screen Notification & Sound Banner (Web / PWA) */}
+      {notifPermission === 'default' &&
+        typeof window !== 'undefined' &&
+        !window.MessengerBridge && (
+          <div className="flex shrink-0 items-center justify-between gap-2 bg-amber-50 px-3 py-2 text-xs text-amber-950 border-b border-amber-200 sm:px-5">
+            <div className="flex min-w-0 items-center gap-2">
+              <Bell className="h-4 w-4 shrink-0 text-amber-600 animate-bounce" />
+              <span className="truncate font-semibold">
+                Turn on screen notifications &amp; 1-time sound for new messages even when app is closed.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={enableNotifications}
+              className="shrink-0 rounded-lg bg-[#075E54] px-3 py-1.5 text-[11px] font-black text-white shadow-xs hover:bg-[#064C44] cursor-pointer"
+            >
+              Enable Alerts
+            </button>
+          </div>
+        )}
 
       {/* OTA Auto-Update Banner */}
       {updateAvailable && (

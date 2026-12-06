@@ -759,22 +759,34 @@ export async function markRoomMessagesReadAndGetReceipts(
   return summaries.slice(-60);
 }
 
+export interface UnreadSummaryResult {
+  counts: Record<string, number>;
+  latestUnread: {
+    id: string;
+    room_id: string;
+    sender_name: string;
+    message_type: string;
+    created_at: string;
+  } | null;
+}
+
 /**
- * Lightweight unread count & auto-delivery marker when user is online in the app.
+ * Lightweight unread count, latest unread sender info & auto-delivery marker when user is online.
  */
 export async function getUnreadCountsAndMarkDelivered(
   userId: string,
   allowedRoomIds: string[]
-): Promise<Record<string, number>> {
+): Promise<UnreadSummaryResult> {
   const counts: Record<string, number> = {};
-  if (allowedRoomIds.length === 0) return counts;
+  let latestUnread: UnreadSummaryResult['latestUnread'] = null;
+  if (allowedRoomIds.length === 0) return { counts, latestUnread };
 
   if (isSupabaseConfigured()) {
     try {
       const supabase = createAdminSupabaseClient();
       const { data, error } = await supabase
         .from('messenger_messages')
-        .select('id, room_id, sender_id, delivered_to, read_by')
+        .select('id, room_id, sender_id, sender_name, message_type, created_at, delivered_to, read_by')
         .in('room_id', allowedRoomIds)
         .neq('sender_id', userId)
         .order('created_at', { ascending: false })
@@ -785,6 +797,9 @@ export async function getUnreadCountsAndMarkDelivered(
         for (const row of data as {
           id: string;
           room_id: string;
+          sender_name?: string;
+          message_type?: string;
+          created_at?: string;
           delivered_to?: string[] | null;
           read_by?: string[] | null;
         }[]) {
@@ -796,6 +811,15 @@ export async function getUnreadCountsAndMarkDelivered(
           }
           if (!read.includes(userId)) {
             counts[row.room_id] = (counts[row.room_id] || 0) + 1;
+            if (!latestUnread) {
+              latestUnread = {
+                id: row.id,
+                room_id: row.room_id,
+                sender_name: row.sender_name || 'Member',
+                message_type: row.message_type || 'text',
+                created_at: row.created_at || new Date().toISOString()
+              };
+            }
           }
         }
         if (toDeliver.length > 0) {
@@ -808,7 +832,7 @@ export async function getUnreadCountsAndMarkDelivered(
             )
           );
         }
-        return counts;
+        return { counts, latestUnread };
       }
     } catch {
       // fallback
@@ -818,7 +842,8 @@ export async function getUnreadCountsAndMarkDelivered(
   const allowedSet = new Set(allowedRoomIds);
   const db = readLocalDb();
   let modified = false;
-  for (const m of db.messages) {
+  const sortedDesc = [...db.messages].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  for (const m of sortedDesc) {
     if (!allowedSet.has(m.room_id) || m.sender_id === userId) continue;
     const delivered = Array.isArray(m.delivered_to) ? [...m.delivered_to] : [];
     const read = Array.isArray(m.read_by) ? m.read_by : [];
@@ -829,10 +854,19 @@ export async function getUnreadCountsAndMarkDelivered(
     }
     if (!read.includes(userId)) {
       counts[m.room_id] = (counts[m.room_id] || 0) + 1;
+      if (!latestUnread) {
+        latestUnread = {
+          id: m.id,
+          room_id: m.room_id,
+          sender_name: m.sender_name || 'Member',
+          message_type: m.message_type || 'text',
+          created_at: m.created_at
+        };
+      }
     }
   }
   if (modified) writeLocalDb(db);
-  return counts;
+  return { counts, latestUnread };
 }
 
 // ==================== WEBRTC SIGNALS & INCOMING CALLS ====================

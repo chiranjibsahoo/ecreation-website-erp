@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
     // Poll ONLY direct signals to `me.id` OR group signals to groups `me` belongs to
     const signals = await pollMessengerSignals(me.id, myGroupTargets, after);
 
-    const onlineThresholdMs = 35_000;
+    const onlineThresholdMs = 90_000;
     const peers = users
       .filter((u) => u.is_active && u.id !== me.id && usersShareGroup(me, u, activeGroupIds))
       .map((u) => ({
@@ -65,18 +65,22 @@ export async function GET(req: NextRequest) {
         member_count: users.filter((u) => u.is_active && (u.group_ids || []).includes(g.id)).length
       }));
 
-    // Auto-mark incoming messages as Delivered & return lightweight unread counts per room
+    // Auto-mark incoming messages as Delivered & return lightweight unread counts + latest sender info
     const allowedRoomIds = [
       ...myGroups.map((g) => `grp:${g.id}`),
       ...peers.map((p) => `dm:${[me.id, p.id].sort().join(':')}`)
     ];
-    const unreadCounts = await getUnreadCountsAndMarkDelivered(me.id, allowedRoomIds);
+    const { counts: unreadCounts, latestUnread } = await getUnreadCountsAndMarkDelivered(
+      me.id,
+      allowedRoomIds
+    );
 
     return NextResponse.json({
       signals,
       peers,
       groups: myGroups,
       unreadCounts,
+      latestUnread,
       serverTime: new Date().toISOString()
     });
   } catch (err) {
