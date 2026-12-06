@@ -11,6 +11,16 @@ export const metadata: Metadata = {
   description: 'Explore the full spectrum of software engineering, ERP solutions, cloud DevOps, and AI automation delivered by Ecreation IT Solution.'
 };
 
+function getServiceThumbnail(slug: string, category: string): string {
+  const s = `${slug} ${category}`.toLowerCase();
+  if (s.includes('erp') || s.includes('crm')) return '/images/showcase/erp-automation-showcase.jpg';
+  if (s.includes('mobile') || s.includes('app')) return '/images/showcase/mobile-app-showcase.jpg';
+  if (s.includes('ai') || s.includes('automation')) return '/images/showcase/ai-workflow-showcase.jpg';
+  if (s.includes('cloud') || s.includes('devops') || s.includes('security')) return '/images/showcase/cloud-security-showcase.jpg';
+  if (s.includes('market') || s.includes('seo') || s.includes('social')) return '/images/showcase/social-marketing-showcase.jpg';
+  return '/images/showcase/web-design-showcase.jpg';
+}
+
 export default function ServicesPage() {
   return (
     <div className="pt-32 sm:pt-36 pb-20 sm:pb-24 bg-[#FAF8F5] dark:bg-stone-950">
@@ -36,18 +46,34 @@ export default function ServicesPage() {
               className="subsection-bordered-card bg-white dark:bg-stone-900 p-6 sm:p-8 rounded-3xl flex flex-col justify-between space-y-6"
             >
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-mono font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 rounded-md border border-amber-500/35">
-                    {service.category}
-                  </span>
-                  <div className="flex gap-1.5 font-mono text-[11px] text-stone-500">
-                    {service.techStack.slice(0, 2).join(' · ')}
+                <div className="flex items-start gap-4">
+                  <Link
+                    href={`/services/${service.slug}`}
+                    className="group relative h-20 w-20 sm:h-24 sm:w-24 shrink-0 overflow-hidden rounded-2xl border border-amber-500/35 bg-stone-900 shadow-sm"
+                  >
+                    <img
+                      src={getServiceThumbnail(service.slug, service.category)}
+                      alt={service.title}
+                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
+                    />
+                  </Link>
+
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-0.5 rounded-md border border-amber-500/35">
+                        {service.category}
+                      </span>
+                      <div className="font-mono text-[11px] text-stone-500">
+                        {service.techStack.slice(0, 2).join(' · ')}
+                      </div>
+                    </div>
+
+                    <h2 className="text-lg sm:text-xl font-bold text-stone-950 dark:text-white leading-snug">
+                      {service.title}
+                    </h2>
                   </div>
                 </div>
 
-                <h2 className="text-xl sm:text-2xl font-bold text-stone-950 dark:text-white">
-                  {service.title}
-                </h2>
                 <p className="text-sm text-stone-600 dark:text-stone-400 leading-relaxed">
                   {service.fullDescription}
                 </p>
