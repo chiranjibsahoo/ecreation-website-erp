@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  Activity,
   ArrowLeft,
   Battery,
   Calendar,
@@ -17,7 +18,8 @@ import {
   Search,
   ShieldAlert,
   Smartphone,
-  Users
+  Users,
+  X
 } from 'lucide-react';
 import { MessengerSubNav } from '@/components/admin/MessengerSubNav';
 
@@ -73,6 +75,16 @@ interface GapInterval {
 
 type TimelineItem = StopStay | GapInterval;
 
+interface DailyActivity {
+  id: string;
+  user_id: string;
+  activity_date: string;
+  total_screen_minutes: number;
+  app_breakdown: Record<string, number>;
+  source: string;
+  updated_at: string;
+}
+
 interface UserGpsSummary {
   user: TrackedUser;
   logs: GpsLog[];
@@ -85,6 +97,24 @@ interface UserGpsSummary {
   lastPingAt: string | null;
   longestStop: StopStay | null;
   latestStop: StopStay | null;
+  totalScreenMins: number;
+  mergedApps: Record<string, number>;
+  activityByDate: Record<string, DailyActivity>;
+}
+
+function appBarColor(appName: string): string {
+  const n = appName.toLowerCase();
+  if (n.includes('instagram')) return 'bg-pink-500';
+  if (n.includes('youtube')) return 'bg-red-600';
+  if (n.includes('facebook')) return 'bg-blue-600';
+  if (n.includes('whatsapp')) return 'bg-emerald-500';
+  if (n.includes('snapchat')) return 'bg-amber-400';
+  if (n.includes('chrome') || n.includes('browser')) return 'bg-sky-500';
+  if (n.includes('telegram')) return 'bg-cyan-500';
+  if (n.includes('game') || n.includes('bgmi') || n.includes('free fire') || n.includes('roblox')) {
+    return 'bg-purple-600';
+  }
+  return 'bg-violet-600';
 }
 
 type DateRangeKey = 'today' | 'yesterday' | 'weekly' | 'all';
@@ -213,8 +243,16 @@ export default function AdminMessengerGpsReportPage() {
   const [stopSearchQuery, setStopSearchQuery] = useState('');
   const [users, setUsers] = useState<TrackedUser[]>([]);
   const [gpsLogs, setGpsLogs] = useState<GpsLog[]>([]);
+  const [dailyActivities, setDailyActivities] = useState<DailyActivity[]>([]);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [previewStopId, setPreviewStopId] = useState<string | null>(null);
+  const [usageModal, setUsageModal] = useState<{
+    userName: string;
+    dateLabel: string;
+    contextLabel: string;
+    totalMins: number;
+    appBreakdown: Record<string, number>;
+  } | null>(null);
   const [addressMap, setAddressMap] = useState<Record<string, { placeName: string; fullAddress: string }>>({});
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -229,6 +267,7 @@ export default function AdminMessengerGpsReportPage() {
       const data = await res.json();
       setUsers(data.users || []);
       setGpsLogs(data.gpsLogs || []);
+      setDailyActivities(data.dailyActivities || []);
       setStorageWarning(data.storageHealth?.warning || null);
     } finally {
       setLoading(false);
@@ -248,9 +287,17 @@ export default function AdminMessengerGpsReportPage() {
       logsByUser.set(log.user_id, list);
     }
 
+    const actsByUser = new Map<string, DailyActivity[]>();
+    for (const act of dailyActivities) {
+      const list = actsByUser.get(act.user_id) || [];
+      list.push(act);
+      actsByUser.set(act.user_id, list);
+    }
+
     return users
       .map((user) => {
         const logs = logsByUser.get(user.id) || [];
+        const acts = actsByUser.get(user.id) || [];
         const { stops, timeline, totalDistanceKm, totalGapMins, firstPingAt, lastPingAt } =
           buildStopTimeline(logs);
         const totalStayMins = stops.reduce((acc, s) => acc + s.durationMins, 0);
@@ -258,6 +305,18 @@ export default function AdminMessengerGpsReportPage() {
           stops.length > 0
             ? stops.reduce((best, cur) => (cur.durationMins > best.durationMins ? cur : best), stops[0])
             : null;
+
+        let totalScreenMins = 0;
+        const mergedApps: Record<string, number> = {};
+        const activityByDate: Record<string, DailyActivity> = {};
+        for (const a of acts) {
+          totalScreenMins += a.total_screen_minutes || 0;
+          activityByDate[a.activity_date] = a;
+          for (const [appName, mins] of Object.entries(a.app_breakdown || {})) {
+            mergedApps[appName] = (mergedApps[appName] || 0) + (Number(mins) || 0);
+          }
+        }
+
         return {
           user,
           logs,
@@ -269,11 +328,14 @@ export default function AdminMessengerGpsReportPage() {
           firstPingAt,
           lastPingAt,
           longestStop,
-          latestStop: stops[0] || null
+          latestStop: stops[0] || null,
+          totalScreenMins,
+          mergedApps,
+          activityByDate
         };
       })
       .sort((a, b) => b.logs.length - a.logs.length || b.totalStayMins - a.totalStayMins);
-  }, [users, gpsLogs]);
+  }, [users, gpsLogs, dailyActivities]);
 
   const selectedSummary = useMemo(
     () => (selectedUserId ? userSummaries.find((s) => s.user.id === selectedUserId) || null : null),
@@ -632,12 +694,13 @@ export default function AdminMessengerGpsReportPage() {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[740px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[840px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-stone-200 bg-stone-50 text-[10px] font-black uppercase tracking-wider text-stone-500">
                   <th className="px-4 py-3">User / Device</th>
                   <th className="px-3 py-3 text-center">Stops</th>
                   <th className="px-3 py-3">Total Stay</th>
+                  <th className="px-3 py-3">Mobile Use (Apps)</th>
                   <th className="px-3 py-3">Distance</th>
                   <th className="px-3 py-3">Current / Last Location</th>
                   <th className="px-3 py-3">Longest Stay</th>
@@ -647,13 +710,13 @@ export default function AdminMessengerGpsReportPage() {
               <tbody className="divide-y divide-stone-100">
                 {loading && filteredUserRows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-stone-400">
+                    <td colSpan={8} className="px-4 py-10 text-center text-stone-400">
                       Loading GPS Activity Report...
                     </td>
                   </tr>
                 ) : filteredUserRows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-stone-500">
+                    <td colSpan={8} className="px-4 py-10 text-center text-stone-500">
                       No matching users or GPS records found for this filter.
                     </td>
                   </tr>
@@ -715,6 +778,35 @@ export default function AdminMessengerGpsReportPage() {
                             <p className="mt-1 text-[10px] font-semibold text-amber-700">
                               + {formatMins(row.totalGapMins)} unpinged gap
                             </p>
+                          )}
+                        </td>
+
+                        <td className="px-3 py-3.5">
+                          {row.totalScreenMins > 0 || Object.keys(row.mergedApps).length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setUsageModal({
+                                  userName: row.user.display_name,
+                                  dateLabel: customDate || (range === 'today' ? 'Today' : range === 'yesterday' ? 'Yesterday' : range === 'weekly' ? 'Last 7 Days' : 'All Time'),
+                                  contextLabel: 'Mobile Screen & App Usage Breakdown',
+                                  totalMins: row.totalScreenMins,
+                                  appBreakdown: row.mergedApps
+                                });
+                              }}
+                              className="inline-flex flex-col items-start rounded-xl border border-violet-200 bg-violet-50 px-2.5 py-1 text-left transition hover:bg-violet-100 cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-1 font-black text-violet-900">
+                                <Activity className="h-3 w-3 text-violet-600" />
+                                {formatMins(row.totalScreenMins)}
+                              </span>
+                              <span className="text-[10px] font-semibold text-violet-700 underline decoration-dotted">
+                                {Object.keys(row.mergedApps).length} app(s) • Tap
+                              </span>
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-stone-400">No app log</span>
                           )}
                         </td>
 
@@ -884,13 +976,14 @@ export default function AdminMessengerGpsReportPage() {
           {/* Detailed Stop-by-Stop Stay Table */}
           <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] border-collapse text-left text-xs">
+              <table className="w-full min-w-[860px] border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-stone-200 bg-stone-50 text-[10px] font-black uppercase tracking-wider text-stone-500">
                     <th className="px-4 py-3">Stop</th>
                     <th className="px-3 py-3">Exact Location &amp; Address</th>
                     <th className="px-3 py-3">Arrived → Left</th>
                     <th className="px-3 py-3">Stay Duration</th>
+                    <th className="px-3 py-3">Mobile Use (Apps)</th>
                     <th className="px-3 py-3">Device Health</th>
                     <th className="px-4 py-3 text-right">Map</th>
                   </tr>
@@ -898,7 +991,7 @@ export default function AdminMessengerGpsReportPage() {
                 <tbody className="divide-y divide-stone-100">
                   {filteredSelectedTimeline.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-10 text-center text-stone-500">
+                      <td colSpan={7} className="px-4 py-10 text-center text-stone-500">
                         No location stops recorded for {selectedSummary.user.display_name} in this date range.
                       </td>
                     </tr>
@@ -916,6 +1009,8 @@ export default function AdminMessengerGpsReportPage() {
                           minute: '2-digit'
                         });
                         const dateLabel = new Date(item.startAt).toLocaleDateString();
+                        const dayIso = item.startAt.slice(0, 10);
+                        const dayAct = selectedSummary.activityByDate[dayIso];
 
                         return (
                           <tr key={item.id} className="bg-amber-50/70">
@@ -959,6 +1054,34 @@ export default function AdminMessengerGpsReportPage() {
                               </p>
                             </td>
 
+                            <td className="whitespace-nowrap px-3 py-3 align-top">
+                              {dayAct && (dayAct.total_screen_minutes > 0 || Object.keys(dayAct.app_breakdown || {}).length > 0) ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setUsageModal({
+                                      userName: selectedSummary.user.display_name,
+                                      dateLabel,
+                                      contextLabel: `During ${startT} → ${endT} (Daily App Usage)`,
+                                      totalMins: dayAct.total_screen_minutes,
+                                      appBreakdown: dayAct.app_breakdown || {}
+                                    })
+                                  }
+                                  className="inline-flex flex-col items-start rounded-xl border border-violet-200 bg-violet-50 px-2.5 py-1 text-left transition hover:bg-violet-100 cursor-pointer"
+                                >
+                                  <span className="inline-flex items-center gap-1 font-black text-violet-900">
+                                    <Activity className="h-3 w-3 text-violet-600" />
+                                    {formatMins(dayAct.total_screen_minutes)}
+                                  </span>
+                                  <span className="text-[10px] font-semibold text-violet-700 underline decoration-dotted">
+                                    {Object.keys(dayAct.app_breakdown || {}).length} app(s) • Click
+                                  </span>
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-amber-800/70">No app log</span>
+                              )}
+                            </td>
+
                             <td className="whitespace-nowrap px-3 py-3 align-top text-[11px] text-amber-800">
                               No pings received
                             </td>
@@ -994,6 +1117,8 @@ export default function AdminMessengerGpsReportPage() {
                         minute: '2-digit'
                       });
                       const dateLabel = new Date(stop.arrivedAt).toLocaleDateString();
+                      const dayIso = stop.arrivedAt.slice(0, 10);
+                      const dayAct = selectedSummary.activityByDate[dayIso];
 
                       return (
                         <tr key={stop.id} className="hover:bg-emerald-50/35">
@@ -1043,6 +1168,34 @@ export default function AdminMessengerGpsReportPage() {
                             </div>
                           </td>
 
+                          <td className="whitespace-nowrap px-3 py-3.5 align-top">
+                            {dayAct && (dayAct.total_screen_minutes > 0 || Object.keys(dayAct.app_breakdown || {}).length > 0) ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setUsageModal({
+                                    userName: selectedSummary.user.display_name,
+                                    dateLabel,
+                                    contextLabel: `${addr?.placeName || 'Location'} (${arriveTime} → ${departTime})`,
+                                    totalMins: dayAct.total_screen_minutes,
+                                    appBreakdown: dayAct.app_breakdown || {}
+                                  })
+                                }
+                                className="inline-flex flex-col items-start rounded-xl border border-violet-200 bg-violet-50 px-2.5 py-1 text-left transition hover:bg-violet-100 cursor-pointer"
+                              >
+                                <span className="inline-flex items-center gap-1 font-black text-violet-900">
+                                  <Activity className="h-3 w-3 text-violet-600" />
+                                  {formatMins(dayAct.total_screen_minutes)}
+                                </span>
+                                <span className="text-[10px] font-semibold text-violet-700 underline decoration-dotted">
+                                  {Object.keys(dayAct.app_breakdown || {}).length} app(s) • Click
+                                </span>
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-stone-400">No app log</span>
+                            )}
+                          </td>
+
                           <td className="whitespace-nowrap px-3 py-3.5 align-top text-[11px] text-stone-600">
                             {stop.batteryPct >= 0 && (
                               <span className="inline-flex items-center gap-1 font-bold text-stone-800">
@@ -1081,6 +1234,98 @@ export default function AdminMessengerGpsReportPage() {
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Mobile Usage & Per-App Breakdown Modal */}
+      {usageModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4 backdrop-blur-xs"
+          onClick={() => setUsageModal(null)}
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-3xl border border-violet-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 bg-gradient-to-r from-violet-700 to-indigo-700 px-5 py-4 text-white">
+              <div className="min-w-0">
+                <p className="text-[10px] font-black uppercase tracking-widest text-violet-200">
+                  Mobile App Usage Breakdown
+                </p>
+                <h4 className="mt-0.5 truncate text-base font-black">{usageModal.userName}</h4>
+                <p className="truncate text-[11px] text-violet-100">
+                  {usageModal.contextLabel} • {usageModal.dateLabel}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUsageModal(null)}
+                className="rounded-xl bg-white/15 p-1.5 text-white hover:bg-white/25 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5">
+              <div className="mb-4 flex items-center justify-between rounded-2xl border border-violet-100 bg-violet-50/70 px-4 py-3">
+                <span className="text-xs font-bold text-violet-900">Total Mobile Screen Time</span>
+                <span className="text-lg font-black text-violet-950">
+                  {formatMins(usageModal.totalMins)}
+                </span>
+              </div>
+
+              <div className="max-h-72 space-y-3 overflow-y-auto pr-1">
+                {Object.entries(usageModal.appBreakdown).length === 0 ? (
+                  <p className="py-6 text-center text-xs text-stone-500">
+                    No individual app breakdown recorded for this date yet.
+                  </p>
+                ) : (
+                  Object.entries(usageModal.appBreakdown)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([appName, mins]) => {
+                      const totalBase = Math.max(1, usageModal.totalMins);
+                      const pct = Math.min(100, Math.max(3, Math.round((mins / totalBase) * 100)));
+                      return (
+                        <div key={appName} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-bold text-stone-900">{appName}</span>
+                            <span className="font-black text-stone-800">
+                              {formatMins(mins)}{' '}
+                              <span className="font-semibold text-stone-400">({pct}%)</span>
+                            </span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-stone-100">
+                            <div
+                              className={`h-full rounded-full ${appBarColor(appName)}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })
+                )}
+              </div>
+
+              <p className="mt-4 text-[10px] leading-relaxed text-stone-500">
+                Note: Android Usage Access reports total per-app screen time for the date ({usageModal.dateLabel}).
+              </p>
+
+              <div className="mt-4 flex justify-end gap-2">
+                <Link
+                  href="/admin/messenger/social-report"
+                  className="rounded-xl border border-violet-200 bg-violet-50 px-3.5 py-2 text-xs font-bold text-violet-900 hover:bg-violet-100"
+                >
+                  Full Social Report →
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setUsageModal(null)}
+                  className="rounded-xl bg-stone-950 px-4 py-2 text-xs font-bold text-white hover:bg-stone-800 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </div>

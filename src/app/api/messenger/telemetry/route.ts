@@ -73,17 +73,28 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      const allGpsLogs = await listAllGpsLogs({
-        dateFilter: targetDate,
-        sinceIso,
-        limit: 1000
-      });
+      const [allGpsLogs, rawActivities] = await Promise.all([
+        listAllGpsLogs({
+          dateFilter: targetDate,
+          sinceIso,
+          limit: 1000
+        }),
+        listAllDailyActivities(
+          targetDate ? targetDate : sinceIso ? sinceIso.slice(0, 10) : undefined,
+          500
+        )
+      ]);
+
+      const dailyActivities = targetDate
+        ? rawActivities.filter((a) => a.activity_date === targetDate)
+        : rawActivities;
 
       return NextResponse.json({
         range,
         activeDate: targetDate || '',
         users: registeredUsers,
         gpsLogs: allGpsLogs,
+        dailyActivities,
         storageHealth
       });
     }
