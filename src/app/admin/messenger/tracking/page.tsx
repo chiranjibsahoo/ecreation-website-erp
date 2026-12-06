@@ -141,7 +141,18 @@ export default function AdminMessengerTrackingPage() {
   const [selectedUserId, setSelectedUserId] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [gpsLogs, setGpsLogs] = useState<GpsLog[]>([]);
-  const [focusedPin, setFocusedPin] = useState<{ lat: number; lng: number; label: string } | null>(null);
+  const [focusedPin, setFocusedPin] = useState<{
+    lat: number;
+    lng: number;
+    label: string;
+    durationMins?: number;
+    arrivedAt?: string;
+    departedAt?: string;
+    batteryPct?: number;
+    isCurrent?: boolean;
+  } | null>(null);
+  const [pinPopupOpen, setPinPopupOpen] = useState(false);
+  const [addressMap, setAddressMap] = useState<Record<string, { placeName: string; fullAddress: string }>>({});
   const [dailyActivities, setDailyActivities] = useState<DailyActivity[]>([]);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [liveAutoRefresh, setLiveAutoRefresh] = useState(true);
@@ -191,9 +202,88 @@ export default function AdminMessengerTrackingPage() {
 
   const selectedUser = users.find((u) => u.id === selectedUserId) || null;
   const latestGps = gpsLogs[0] || null;
-  const activePin = focusedPin || (latestGps ? { lat: latestGps.lat, lng: latestGps.lng, label: 'Latest Live Location' } : null);
   const stopTimeline = useMemo(() => buildStopTimeline(gpsLogs), [gpsLogs]);
+  const latestStop = stopTimeline[0] || null;
+
+  const activePin =
+    focusedPin ||
+    (latestStop
+      ? {
+          lat: latestStop.lat,
+          lng: latestStop.lng,
+          label: 'Current Live Location',
+          durationMins: latestStop.durationMins,
+          arrivedAt: latestStop.arrivedAt,
+          departedAt: latestStop.departedAt,
+          batteryPct: latestStop.batteryPct,
+          isCurrent: true
+        }
+      : latestGps
+      ? {
+          lat: latestGps.lat,
+          lng: latestGps.lng,
+          label: 'Current Live Location',
+          durationMins: 0,
+          arrivedAt: latestGps.recorded_at,
+          departedAt: latestGps.recorded_at,
+          batteryPct: latestGps.battery_pct,
+          isCurrent: true
+        }
+      : null);
+
   const todaySummary = dailyActivities[0] || null;
+
+  // Fetch exact reverse-geocoded street address for active pin + top stops (cached, low-bandwidth)
+  useEffect(() => {
+    const coordsToResolve: { key: string; lat: number; lng: number }[] = [];
+    const seen = new Set<string>();
+
+    const enqueue = (lat: number, lng: number) => {
+      const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+      if (seen.has(key) || addressMap[key]) return;
+      seen.add(key);
+      coordsToResolve.push({ key, lat, lng });
+    };
+
+    if (activePin) enqueue(activePin.lat, activePin.lng);
+    for (const s of stopTimeline.slice(0, 6)) {
+      enqueue(s.lat, s.lng);
+    }
+
+    if (coordsToResolve.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      for (const item of coordsToResolve) {
+        if (cancelled) break;
+        try {
+          const res = await fetch(
+            `/api/messenger/geocode?lat=${encodeURIComponent(item.lat)}&lng=${encodeURIComponent(item.lng)}`
+          );
+          if (!res.ok) continue;
+          const data = (await res.json()) as { placeName?: string; fullAddress?: string };
+          if (!cancelled && data.fullAddress) {
+            setAddressMap((prev) => ({
+              ...prev,
+              [item.key]: {
+                placeName: data.placeName || data.fullAddress || '',
+                fullAddress: data.fullAddress || ''
+              }
+            }));
+          }
+        } catch {
+          // ignore
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activePin, stopTimeline, addressMap]);
+
+  const activeAddressKey = activePin ? `${activePin.lat.toFixed(4)},${activePin.lng.toFixed(4)}` : '';
+  const activeAddress = activeAddressKey ? addressMap[activeAddressKey] : undefined;
 
   const osmEmbedUrl = activePin
     ? `https://www.openstreetmap.org/export/embed.html?bbox=${activePin.lng - 0.01}%2C${
@@ -381,52 +471,159 @@ export default function AdminMessengerTrackingPage() {
 
           {activePin && latestGps ? (
             <>
-              <div className="overflow-hidden rounded-xl border border-stone-200 shadow-2xs">
+              {/* Interactive Live Map with Hover / Click Pin Popup Overlay */}
+              <div className="relative overflow-hidden rounded-xl border border-stone-200 shadow-2xs">
                 <iframe
                   key={`${activePin.lat},${activePin.lng}`}
                   title="Live Device GPS Map"
                   src={osmEmbedUrl}
-                  className="h-56 w-full border-0 sm:h-64"
+                  className="h-64 w-full border-0 sm:h-72"
                   loading="lazy"
                 />
+
+                {/* Interactive Pin Marker Overlay (Hover or Click to see Exact Name, Address & Stay Duration) */}
+                <div
+                  className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                  aria-label="Interactive Location Pin"
+                >
+                  <div
+                    className="pointer-events-auto relative flex flex-col items-center"
+                    onMouseEnter={() => setPinPopupOpen(true)}
+                    onMouseLeave={() => setPinPopupOpen(false)}
+                  >
+                    {/* Floating Tooltip Card on Hover / Click */}
+                    {pinPopupOpen && (
+                      <div className="absolute bottom-11 z-30 w-64 max-w-[82vw] rounded-2xl border border-emerald-400/40 bg-stone-950/95 p-3 text-left text-white shadow-2xl backdrop-blur-md">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-black text-amber-300">
+                            {selectedUser?.display_name || 'Authorized Device'}
+                          </span>
+                          <span className="shrink-0 rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] font-black text-stone-950">
+                            {activePin.isCurrent
+                              ? `Staying ${formatMins(activePin.durationMins || 0)}`
+                              : `Stayed ${formatMins(activePin.durationMins || 0)}`}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] font-bold text-emerald-200">
+                          {activeAddress?.placeName || activePin.label}
+                        </p>
+                        <p className="mt-0.5 line-clamp-3 text-[10px] leading-snug text-stone-300">
+                          {activeAddress?.fullAddress ||
+                            `${activePin.lat.toFixed(5)}, ${activePin.lng.toFixed(5)}`}
+                        </p>
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-1 border-t border-white/10 pt-1.5 text-[10px] text-stone-300">
+                          <span>
+                            {activePin.arrivedAt
+                              ? `${new Date(activePin.arrivedAt).toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit'
+                                })} → ${new Date(
+                                  activePin.departedAt || activePin.arrivedAt
+                                ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                              : new Date(latestGps.recorded_at).toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit'
+                                })}
+                          </span>
+                          {(activePin.batteryPct ?? latestGps.battery_pct) >= 0 && (
+                            <span className="font-bold text-emerald-300">
+                              🔋 {activePin.batteryPct ?? latestGps.battery_pct}%
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Clickable / Hoverable Pin Button */}
+                    <button
+                      type="button"
+                      onClick={() => setPinPopupOpen((v) => !v)}
+                      title="Click or hover for exact address & stay duration"
+                      className="group relative flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-[#075E54] text-white shadow-xl transition hover:scale-110 hover:bg-emerald-600 cursor-pointer"
+                    >
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-40" />
+                      <MapPin className="relative h-5 w-5 text-amber-300" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Hint Pill at Top-Left of Map */}
+                <button
+                  type="button"
+                  onClick={() => setPinPopupOpen((v) => !v)}
+                  className="absolute left-2.5 top-2.5 z-20 rounded-full bg-stone-950/80 px-2.5 py-1 text-[10px] font-bold text-white backdrop-blur hover:bg-stone-950 cursor-pointer"
+                >
+                  {pinPopupOpen ? 'Hide Pin Details' : 'Tap / Hover Pin for Exact Address'}
+                </button>
               </div>
 
-              <div className="flex flex-col gap-2.5 rounded-xl bg-emerald-50/80 p-3 text-xs sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0 space-y-1">
-                  <p className="truncate font-bold text-emerald-950">
-                    {activePin.label}: {activePin.lat.toFixed(5)}, {activePin.lng.toFixed(5)}
-                  </p>
-                  <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-emerald-800">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3 w-3 shrink-0" /> {new Date(latestGps.recorded_at).toLocaleString()}
+              {/* Below-Map Exact Location, Device Name & Stay Duration Summary Card */}
+              <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/85 p-3.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="rounded-md bg-[#075E54] px-2 py-0.5 text-[10px] font-black text-white">
+                      {selectedUser?.display_name || 'Device'}
                     </span>
-                    {latestGps.battery_pct >= 0 && (
-                      <span className="inline-flex items-center gap-1">
-                        <Battery className="h-3 w-3 shrink-0" /> {latestGps.battery_pct}%
+                    <span className="truncate font-black text-emerald-950">
+                      {activeAddress?.placeName || activePin.label}
+                    </span>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-black text-white">
+                    {activePin.isCurrent
+                      ? `Staying Here: ${formatMins(activePin.durationMins || 0)}`
+                      : `Stayed: ${formatMins(activePin.durationMins || 0)}`}
+                  </span>
+                </div>
+
+                <p className="text-[11px] leading-relaxed font-medium text-stone-800">
+                  <strong>Exact Address:</strong>{' '}
+                  {activeAddress?.fullAddress || 'Resolving exact street address...'}
+                </p>
+
+                <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-emerald-900">
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="h-3 w-3 shrink-0" />
+                      {activePin.arrivedAt
+                        ? `From ${new Date(activePin.arrivedAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          })} to ${new Date(
+                            activePin.departedAt || activePin.arrivedAt
+                          ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                        : `Last Ping: ${new Date(latestGps.recorded_at).toLocaleString()}`}
+                    </span>
+                    {(activePin.batteryPct ?? latestGps.battery_pct) >= 0 && (
+                      <span className="inline-flex items-center gap-1 font-semibold">
+                        <Battery className="h-3 w-3 shrink-0" /> {activePin.batteryPct ?? latestGps.battery_pct}%
                       </span>
                     )}
-                    <span>±{latestGps.accuracy}m</span>
-                  </p>
+                    <span className="font-mono text-[10px] text-emerald-800/80">
+                      ({activePin.lat.toFixed(5)}, {activePin.lng.toFixed(5)})
+                    </span>
+                  </div>
+                  <a
+                    href={`https://www.google.com/maps?q=${activePin.lat},${activePin.lng}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#075E54] px-3.5 py-2 text-[11px] font-bold text-white hover:bg-[#064C44] sm:w-auto sm:rounded-lg sm:py-1.5"
+                  >
+                    <ExternalLink className="h-3 w-3" /> Google Maps
+                  </a>
                 </div>
-                <a
-                  href={`https://www.google.com/maps?q=${activePin.lat},${activePin.lng}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#075E54] px-3.5 py-2 text-[11px] font-bold text-white hover:bg-[#064C44] sm:w-auto sm:rounded-lg sm:py-1.5"
-                >
-                  <ExternalLink className="h-3 w-3" /> Google Maps
-                </a>
               </div>
 
               {/* Stop-by-Stop Dwell Duration List */}
               <div className="min-w-0">
                 <h3 className="mb-2 text-xs font-black text-stone-800">
-                  Location Stops &amp; Stay Duration
+                  Location Stops &amp; Stay Duration (Tap any stop to view on map)
                 </h3>
                 <div className="max-h-80 space-y-2 overflow-y-auto pr-0.5">
                   {stopTimeline.map((stop, idx) => {
                     const isFocused =
                       activePin.lat === stop.lat && activePin.lng === stop.lng;
+                    const stopKey = `${stop.lat.toFixed(4)},${stop.lng.toFixed(4)}`;
+                    const stopAddr = addressMap[stopKey];
                     const arriveTime = new Date(stop.arrivedAt).toLocaleTimeString([], {
                       hour: '2-digit',
                       minute: '2-digit'
@@ -440,13 +637,21 @@ export default function AdminMessengerTrackingPage() {
                     return (
                       <div
                         key={stop.id}
-                        onClick={() =>
+                        onClick={() => {
                           setFocusedPin({
                             lat: stop.lat,
                             lng: stop.lng,
-                            label: stop.isCurrent ? 'Current Live Location' : `Stop #${stopTimeline.length - idx}`
-                          })
-                        }
+                            label: stop.isCurrent
+                              ? 'Current Live Location'
+                              : `Stop #${stopTimeline.length - idx}`,
+                            durationMins: stop.durationMins,
+                            arrivedAt: stop.arrivedAt,
+                            departedAt: stop.departedAt,
+                            batteryPct: stop.batteryPct,
+                            isCurrent: stop.isCurrent
+                          });
+                          setPinPopupOpen(true);
+                        }}
                         className={`cursor-pointer rounded-xl border p-3 text-xs transition ${
                           isFocused
                             ? 'border-emerald-500 bg-emerald-50/70 shadow-2xs'
@@ -463,7 +668,8 @@ export default function AdminMessengerTrackingPage() {
                               {stop.isCurrent ? '●' : stopTimeline.length - idx}
                             </span>
                             <span className="truncate font-bold text-stone-900">
-                              {stop.isCurrent ? 'Current Location' : `Stop #${stopTimeline.length - idx}`}
+                              {stopAddr?.placeName ||
+                                (stop.isCurrent ? 'Current Location' : `Stop #${stopTimeline.length - idx}`)}
                             </span>
                           </div>
                           <span
@@ -478,6 +684,12 @@ export default function AdminMessengerTrackingPage() {
                               : `Stayed ${formatMins(stop.durationMins)}`}
                           </span>
                         </div>
+
+                        {stopAddr?.fullAddress && (
+                          <p className="mt-1 line-clamp-2 text-[11px] text-stone-700">
+                            {stopAddr.fullAddress}
+                          </p>
+                        )}
 
                         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600">
                           <span>
