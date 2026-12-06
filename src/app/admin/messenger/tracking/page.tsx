@@ -8,13 +8,16 @@ import {
   Calendar,
   Clock,
   ExternalLink,
+  Info,
   MapPin,
   Navigation,
   Radio,
   RefreshCw,
   Route,
   ShieldAlert,
-  Smartphone
+  ShieldCheck,
+  Smartphone,
+  X
 } from 'lucide-react';
 import { MessengerSubNav } from '@/components/admin/MessengerSubNav';
 
@@ -132,8 +135,134 @@ function appBarColor(appName: string): string {
   if (n.includes('snapchat')) return 'bg-amber-400';
   if (n.includes('chrome')) return 'bg-sky-500';
   if (n.includes('telegram')) return 'bg-cyan-500';
-  if (n.includes('game')) return 'bg-purple-600';
+  if (n.includes('game') || n.includes('bgmi') || n.includes('free fire') || n.includes('roblox')) return 'bg-purple-600';
   return 'bg-stone-600';
+}
+
+interface AppGuidanceProfile {
+  category: string;
+  typicalContent: string[];
+  parentalRisks: string[];
+  guidanceTips: string[];
+}
+
+function getAppGuidanceProfile(appName: string): AppGuidanceProfile {
+  const n = appName.toLowerCase();
+  if (n.includes('instagram')) {
+    return {
+      category: 'Short-Form Video & Social Feed',
+      typicalContent: [
+        'Reels (15–60s endless short videos & trending audio)',
+        'Explore feed (algorithm-driven lifestyle, memes, influencers)',
+        'Stories & Direct Messages (DMs / disappearing chats)'
+      ],
+      parentalRisks: [
+        'Endless Reels scrolling reduces attention span & study focus',
+        'Unfiltered Explore recommendations or unknown DM requests',
+        'Late-night screen usage & social comparison pressure'
+      ],
+      guidanceTips: [
+        'Enable Instagram Family Center (Supervision) to set daily time limits & Quiet Mode',
+        'Turn on "Sensitive Content Control → Less" and set account to Private',
+        'Talk openly with your child about favorite creators they follow'
+      ]
+    };
+  }
+  if (n.includes('youtube')) {
+    return {
+      category: 'Long & Short-Form Video Platform',
+      typicalContent: [
+        'YouTube Shorts (rapid vertical video loops)',
+        'Gaming streams, vlogs, comedy sketches & music videos',
+        'Educational tutorials, exam prep & DIY videos'
+      ],
+      parentalRisks: [
+        'Autoplay & Shorts loops can turn a 10-minute break into 2+ hours',
+        'Mature or clickbait recommendations on unsupervised accounts'
+      ],
+      guidanceTips: [
+        'Turn on YouTube Restricted Mode or Google Family Link Supervised Account',
+        'Disable Autoplay and set a "Remind me to take a break" timer every 30 mins',
+        'Review Watch History together and encourage educational channels'
+      ]
+    };
+  }
+  if (n.includes('facebook')) {
+    return {
+      category: 'Social Networking & Reels',
+      typicalContent: [
+        'Facebook Reels, public groups, pages & viral video feeds',
+        'Newsfeed posts, Marketplace & Messenger chats'
+      ],
+      parentalRisks: [
+        'Exposure to unverified news, public groups & stranger friend requests',
+        'High time spent on autoplay video tabs'
+      ],
+      guidanceTips: [
+        'Lock profile privacy so only real-life friends can view or message',
+        'Set a daily app timer via Android Digital Wellbeing'
+      ]
+    };
+  }
+  if (n.includes('whatsapp') || n.includes('telegram') || n.includes('snapchat')) {
+    return {
+      category: 'Messaging, Stories & Group Chats',
+      typicalContent: [
+        '1-on-1 & school/friend group chats, voice notes & shared media',
+        'Status / Streaks & public Channels / Spotlight feeds'
+      ],
+      parentalRisks: [
+        'Distracting group chat notifications during study or bedtime',
+        'Unknown group invites or disappearing messages (Snapchat)'
+      ],
+      guidanceTips: [
+        'Restrict "Who can add me to groups" to My Contacts Only',
+        'Keep phone outside the bedroom after 10 PM'
+      ]
+    };
+  }
+  if (n.includes('chrome') || n.includes('browser')) {
+    return {
+      category: 'Web Browser & Search',
+      typicalContent: [
+        'Google Search, web articles, online study portals & web videos/games'
+      ],
+      parentalRisks: [
+        'Unfiltered web search results or distracting web games/videos'
+      ],
+      guidanceTips: [
+        'Turn on Google SafeSearch (Filter Explicit Results) & Family Link web filters'
+      ]
+    };
+  }
+  if (n.includes('game') || n.includes('bgmi') || n.includes('free fire') || n.includes('roblox')) {
+    return {
+      category: 'Online Gaming & Voice Chat',
+      typicalContent: [
+        'Multiplayer matches, in-game voice/text chat & virtual items'
+      ],
+      parentalRisks: [
+        'High addictive loop, stranger voice chat & accidental in-app purchases'
+      ],
+      guidanceTips: [
+        'Set fixed daily gaming hours after homework & require password for Play Store purchases',
+        'Disable voice chat with strangers in game privacy settings'
+      ]
+    };
+  }
+  return {
+    category: 'General & Utility / Other Mobile Apps',
+    typicalContent: [
+      'Combination of installed utility, entertainment, shopping, music, gallery or third-party apps'
+    ],
+    parentalRisks: [
+      'Hidden time spent across multiple smaller entertainment or gaming apps'
+    ],
+    guidanceTips: [
+      'Install the latest SecureComm APK so every individual app name appears separately instead of under "Other Apps"',
+      'Check Android Digital Wellbeing on the device for per-app daily timers'
+    ]
+  };
 }
 
 export default function AdminMessengerTrackingPage() {
@@ -154,6 +283,12 @@ export default function AdminMessengerTrackingPage() {
   const [pinPopupOpen, setPinPopupOpen] = useState(false);
   const [addressMap, setAddressMap] = useState<Record<string, { placeName: string; fullAddress: string }>>({});
   const [dailyActivities, setDailyActivities] = useState<DailyActivity[]>([]);
+  const [selectedAppPopup, setSelectedAppPopup] = useState<{
+    appName: string;
+    minutes: number;
+    totalMinutes: number;
+    date: string;
+  } | null>(null);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [liveAutoRefresh, setLiveAutoRefresh] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -756,7 +891,10 @@ export default function AdminMessengerTrackingPage() {
                   </span>
                 </div>
 
-                <div className="mt-4 space-y-2.5">
+                <div className="mt-4 space-y-2">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-violet-700/80">
+                    Tap any app below for Content Type, Other Apps Breakdown &amp; Parental Guidance
+                  </p>
                   {Object.entries(todaySummary.app_breakdown || {})
                     .sort((a, b) => b[1] - a[1])
                     .map(([appName, mins]) => {
@@ -765,18 +903,37 @@ export default function AdminMessengerTrackingPage() {
                         Math.max(4, Math.round((mins / Math.max(1, todaySummary.total_screen_minutes)) * 100))
                       );
                       return (
-                        <div key={appName} className="min-w-0">
+                        <button
+                          key={appName}
+                          type="button"
+                          onClick={() =>
+                            setSelectedAppPopup({
+                              appName,
+                              minutes: mins,
+                              totalMinutes: todaySummary.total_screen_minutes,
+                              date: todaySummary.activity_date
+                            })
+                          }
+                          className="block w-full min-w-0 rounded-xl bg-white/75 p-2.5 text-left transition hover:bg-white hover:shadow-xs cursor-pointer"
+                        >
                           <div className="mb-1 flex items-center justify-between gap-2 text-xs font-semibold text-stone-800">
-                            <span className="truncate">{appName}</span>
-                            <span className="shrink-0 font-mono text-stone-600">{formatMins(mins)}</span>
+                            <span className="flex min-w-0 items-center gap-1.5 truncate">
+                              <span className="truncate font-bold">{appName}</span>
+                              <span className="shrink-0 rounded bg-violet-100 px-1.5 py-0.5 text-[9px] font-bold text-violet-700">
+                                Details
+                              </span>
+                            </span>
+                            <span className="shrink-0 font-mono font-bold text-stone-700">
+                              {formatMins(mins)} ({pct}%)
+                            </span>
                           </div>
-                          <div className="h-2 w-full overflow-hidden rounded-full bg-white">
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-stone-100">
                             <div
                               className={`h-full rounded-full ${appBarColor(appName)}`}
                               style={{ width: `${pct}%` }}
                             />
                           </div>
-                        </div>
+                        </button>
                       );
                     })}
                 </div>
@@ -805,12 +962,21 @@ export default function AdminMessengerTrackingPage() {
                             <span className="text-[11px] text-stone-400">No app breakdown recorded</span>
                           ) : (
                             topApps.map(([k, v]) => (
-                              <span
+                              <button
                                 key={k}
-                                className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-700"
+                                type="button"
+                                onClick={() =>
+                                  setSelectedAppPopup({
+                                    appName: k,
+                                    minutes: v,
+                                    totalMinutes: day.total_screen_minutes,
+                                    date: day.activity_date
+                                  })
+                                }
+                                className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-700 hover:bg-violet-100 hover:text-violet-900 cursor-pointer"
                               >
                                 {k}: {formatMins(v)}
-                              </span>
+                              </button>
                             ))
                           )}
                         </div>
@@ -829,6 +995,172 @@ export default function AdminMessengerTrackingPage() {
           )}
         </div>
       </div>
+
+      {/* APP CONTENT INSIGHT & PARENTAL GUIDANCE POPUP MODAL */}
+      {selectedAppPopup &&
+        (() => {
+          const profile = getAppGuidanceProfile(selectedAppPopup.appName);
+          const pct = Math.round(
+            (selectedAppPopup.minutes / Math.max(1, selectedAppPopup.totalMinutes)) * 100
+          );
+          const healthBadge =
+            selectedAppPopup.minutes >= 60
+              ? { label: 'High Usage Alert', cls: 'bg-rose-100 text-rose-800' }
+              : selectedAppPopup.minutes >= 30
+              ? { label: 'Moderate Usage', cls: 'bg-amber-100 text-amber-900' }
+              : { label: 'Healthy Usage', cls: 'bg-emerald-100 text-emerald-800' };
+
+          const majorSocials = ['instagram', 'youtube', 'facebook', 'whatsapp', 'snapchat', 'telegram'];
+          const otherIndividualApps = Object.entries(todaySummary?.app_breakdown || {})
+            .filter(([name]) => !majorSocials.some((s) => name.toLowerCase().includes(s)))
+            .sort((a, b) => b[1] - a[1]);
+
+          const app7DayHistory = dailyActivities
+            .slice(0, 7)
+            .map((d) => ({
+              date: d.activity_date,
+              mins: d.app_breakdown?.[selectedAppPopup.appName] || 0
+            }))
+            .filter((x) => x.mins > 0);
+
+          return (
+            <div
+              onClick={() => setSelectedAppPopup(null)}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/70 p-3 backdrop-blur-xs sm:p-5"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-stone-200 bg-white shadow-2xl"
+              >
+                {/* Modal Header */}
+                <div className="flex items-start justify-between gap-3 bg-gradient-to-r from-stone-950 via-[#1C1433] to-[#075E54] px-5 py-4 text-white">
+                  <div className="min-w-0">
+                    <span className="inline-block rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
+                      {profile.category}
+                    </span>
+                    <h3 className="mt-1 truncate text-lg font-black">{selectedAppPopup.appName}</h3>
+                    <p className="text-[11px] text-emerald-100/85">
+                      {selectedUser?.display_name || 'Device'} • {selectedAppPopup.date}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAppPopup(null)}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Modal Body */}
+                <div className="space-y-4 p-5 text-xs">
+                  {/* Usage Summary Strip */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-violet-50 p-3.5">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-violet-700">
+                        Screen Time on {selectedAppPopup.appName}
+                      </p>
+                      <p className="text-xl font-black text-violet-950">
+                        {formatMins(selectedAppPopup.minutes)}{' '}
+                        <span className="text-xs font-bold text-violet-700">({pct}% of day)</span>
+                      </p>
+                    </div>
+                    <span className={`rounded-full px-3 py-1 text-[11px] font-black ${healthBadge.cls}`}>
+                      {healthBadge.label}
+                    </span>
+                  </div>
+
+                  {/* If "Other Apps" clicked, list all non-social individual apps detected */}
+                  {selectedAppPopup.appName.toLowerCase().includes('other') && (
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5">
+                      <p className="font-black text-amber-950">
+                        Individual Non-Social Apps Detected on Device
+                      </p>
+                      {otherIndividualApps.length > 0 ? (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {otherIndividualApps.map(([name, mins]) => (
+                            <span
+                              key={name}
+                              className="rounded-lg border border-amber-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-800"
+                            >
+                              {name}: <span className="text-amber-800">{formatMins(mins)}</span>
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="mt-1 text-[11px] text-amber-900">
+                          No individual app names yet — update the phone to the latest SecureComm APK so Android automatically sends each app&apos;s exact name (e.g., Roblox, BGMI, Spotify, Chrome, Gallery) instead of grouping under &ldquo;Other Apps&rdquo;.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Typical Content Watched on this App */}
+                  <div className="rounded-2xl border border-stone-200 bg-stone-50/70 p-3.5">
+                    <p className="font-black text-stone-950">
+                      What Type of Content Is Typically Viewed on {selectedAppPopup.appName}
+                    </p>
+                    <ul className="mt-2 list-disc space-y-1 pl-4 text-[11px] text-stone-700">
+                      {profile.typicalContent.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {/* Key Risks */}
+                  <div className="rounded-2xl border border-rose-200/80 bg-rose-50/60 p-3.5">
+                    <p className="font-black text-rose-950">Key Habits &amp; Risks to Watch</p>
+                    <ul className="mt-2 list-disc space-y-1 pl-4 text-[11px] text-rose-900/90">
+                      {profile.parentalRisks.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {/* Parental Guidance Steps */}
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+                    <p className="flex items-center gap-1.5 font-black text-emerald-950">
+                      <ShieldCheck className="h-4 w-4 text-emerald-700" />
+                      How to Guide Your Child Positively
+                    </p>
+                    <ul className="mt-2 list-disc space-y-1 pl-4 text-[11px] text-emerald-900">
+                      {profile.guidanceTips.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {/* 7-Day Trend for this App */}
+                  {app7DayHistory.length > 0 && (
+                    <div>
+                      <p className="mb-1.5 text-[11px] font-black text-stone-800">
+                        Recent Days on {selectedAppPopup.appName}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {app7DayHistory.map((h) => (
+                          <span
+                            key={h.date}
+                            className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 font-mono text-[10px] font-bold text-stone-700"
+                          >
+                            {h.date.slice(5)}: {formatMins(h.mins)}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Honest Android/iOS Privacy Note */}
+                  <div className="flex items-start gap-2 rounded-xl bg-stone-100 p-3 text-[10px] text-stone-600">
+                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-stone-500" />
+                    <span>
+                      <strong>Privacy Note:</strong> Android &amp; iOS security allows tracking exact app names &amp; daily time via UsageStats, but never exposes private in-app video titles or DMs to third-party apps. For direct content filtering inside Instagram/YouTube, pair this report with official Instagram Family Center or Google Family Link.
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
     </div>
   );
 }

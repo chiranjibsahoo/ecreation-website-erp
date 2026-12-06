@@ -12,6 +12,7 @@ import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
@@ -385,8 +386,36 @@ public class MainActivity extends Activity {
         if (p.contains("netflix")) return "Netflix";
         if (p.contains("hotstar") || p.contains("jio.media")) return "Hotstar / JioCinema";
         if (p.contains("in.ecreation.messenger")) return "SecureComm";
-        if (p.contains("pubg") || p.contains("freefire") || p.contains("bgmi") || p.contains("supercell") || p.contains("roblox")) return "Games";
+        if (p.contains("pubg") || p.contains("bgmi")) return "BGMI / PUBG";
+        if (p.contains("freefire")) return "Free Fire";
+        if (p.contains("roblox")) return "Roblox";
+        if (p.contains("supercell")) return "Supercell Games";
+        if (p.contains("discord")) return "Discord";
+        if (p.contains("reddit")) return "Reddit";
+        if (p.contains("pinterest")) return "Pinterest";
+        if (p.contains("spotify")) return "Spotify";
+        if (p.contains("amazon.avod") || p.contains("primevideo")) return "Prime Video";
         return null;
+    }
+
+    private String resolveRealAppLabel(String pkg) {
+        String known = mapPackageToFriendlyName(pkg);
+        if (known != null) return known;
+        if (pkg == null) return "Other App";
+        try {
+            PackageManager pm = getPackageManager();
+            ApplicationInfo info = pm.getApplicationInfo(pkg, 0);
+            CharSequence label = pm.getApplicationLabel(info);
+            if (label != null && label.length() > 0) {
+                String clean = label.toString().replace("\"", "").trim();
+                if (clean.length() > 0) return clean;
+            }
+        } catch (Exception ignored) {
+        }
+        // Fallback: readable tail of package name (e.g. com.example.myapp -> Myapp)
+        int dot = pkg.lastIndexOf('.');
+        String tail = dot >= 0 && dot + 1 < pkg.length() ? pkg.substring(dot + 1) : pkg;
+        return tail.substring(0, 1).toUpperCase() + tail.substring(1);
     }
 
     String collectDailySocialUsageJson() {
@@ -415,9 +444,13 @@ public class MainActivity extends Activity {
                 for (UsageStats s : stats) {
                     long fg = s.getTotalTimeInForeground();
                     if (fg < 60000L) continue;
+                    String pkg = s.getPackageName();
+                    // Skip Android system launcher / system UI noise
+                    if (pkg != null && (pkg.contains("launcher") || pkg.equals("com.android.systemui"))) {
+                        continue;
+                    }
                     grandTotalMs += fg;
-                    String label = mapPackageToFriendlyName(s.getPackageName());
-                    if (label == null) label = "Other Apps";
+                    String label = resolveRealAppLabel(pkg);
                     Long prev = totalsMs.get(label);
                     totalsMs.put(label, (prev == null ? 0L : prev) + fg);
                 }
