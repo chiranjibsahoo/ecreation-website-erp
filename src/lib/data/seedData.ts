@@ -138,6 +138,190 @@ export const SERVICES_DATA: Service[] = [
     ],
     techStack: ['Figma', 'Tailwind CSS', 'shadcn/ui', 'Radix UI', 'KaTeX'],
     featured: false
+  },
+  {
+    id: 'svc-7',
+    slug: 'ecommerce-omnichannel-platforms',
+    title: 'E-Commerce & Omnichannel Retail Platforms',
+    shortDescription: 'High-converting D2C & B2B online stores, multi-vendor marketplaces, GST invoicing, and seamless Razorpay/Stripe checkout experiences.',
+    fullDescription: 'Launch fast, scalable online stores engineered for maximum checkout conversion. Whether you need a custom headless Next.js storefront, a multi-vendor marketplace, or a Shopify/WooCommerce build synced with your warehouse ERP and shipping partners, we handle the full retail stack.',
+    iconName: 'ShoppingCart',
+    category: 'ecommerce',
+    features: [
+      'Custom Headless Next.js, Shopify Plus & Multi-Vendor Marketplaces',
+      'Razorpay, Stripe, UPI & International Multi-Currency Payments',
+      'Automated GST Invoicing, Shiprocket/Delhivery Tracking & Inventory Sync',
+      'Abandoned cart recovery, coupon engines & WhatsApp order alerts',
+      'Sub-second product search, filtering & mobile-first checkout'
+    ],
+    deliverables: [
+      'Complete production storefront with Admin Order & Inventory Panel',
+      'Integrated payment gateway & automated logistics webhooks',
+      'SEO-optimized product catalog schema for Google Shopping'
+    ],
+    techStack: ['Next.js', 'Shopify', 'Razorpay', 'Stripe', 'PostgreSQL', 'Redis'],
+    featured: true
+  },
+  {
+    id: 'svc-8',
+    slug: 'cybersecurity-vapt-compliance',
+    title: 'Cybersecurity, VAPT & Cloud Security Hardening',
+    shortDescription: 'Vulnerability assessment, penetration testing (VAPT), zero-trust authentication, WAF protection, and enterprise data security audits.',
+    fullDescription: 'Protect your business data, customer credentials, and cloud infrastructure from modern cyber threats. Our security engineers run deep OWASP Top-10 penetration tests, harden APIs and databases with Row-Level Security, and establish continuous threat monitoring.',
+    iconName: 'ShieldCheck',
+    category: 'security',
+    features: [
+      'Web, Mobile & API Vulnerability Assessment & Penetration Testing (VAPT)',
+      'Zero-Trust RBAC, End-to-End Encryption (AES-256) & MFA Implementation',
+      'Cloudflare WAF, DDoS Mitigation & Bot/Spam Protection',
+      'Database Security Auditing, Automated Encrypted Backups & Disaster Recovery',
+      'ISO 27001, GDPR & India DPDP Act Compliance Readiness'
+    ],
+    deliverables: [
+      'Detailed VAPT Audit Report with severity scores & remediation patches',
+      'Hardened cloud firewall, SSL/TLS & security headers configuration',
+      'Incident response playbook & security monitoring alerts'
+    ],
+    techStack: ['Cloudflare WAF', 'OWASP ZAP', 'OAuth 2.0 / OIDC', 'AES-256-GCM', 'Supabase RLS'],
+    featured: false
+  },
+  {
+    id: 'svc-9',
+    slug: 'seo-digital-marketing-growth',
+    title: 'SEO, Performance Marketing & B2B Lead Generation',
+    shortDescription: 'Technical SEO, high-intent Google & Meta ad funnels, content marketing automation, and conversion-focused growth engineering.',
+    fullDescription: 'Turn your website into a predictable 24/7 enquiry engine. We combine Core Web Vitals technical SEO, structured JSON-LD schema, targeted Google & Meta ad campaigns, and CRM-connected landing pages to attract qualified B2B & B2C customers with measurable ROI.',
+    iconName: 'TrendingUp',
+    category: 'marketing',
+    features: [
+      'Technical SEO Audits, Core Web Vitals & Rich Schema Markup',
+      'High-Intent Google Search Ads, Meta Ads & LinkedIn B2B Funnels',
+      'Automated SEO Content Marketing & Keyword Strategy',
+      'Conversion Rate Optimization (CRO) & A/B Tested Landing Pages',
+      'Real-Time Lead Attribution & ROI Analytics Dashboards'
+    ],
+    deliverables: [
+      'Monthly SEO ranking, traffic & keyword growth reports',
+      'Live Google/Meta ad campaigns wired directly into your CRM',
+      'High-converting landing pages & creative ad kits'
+    ],
+    techStack: ['Google Analytics 4', 'Search Console', 'Meta Ads', 'Google Ads', 'Next.js SEO'],
+    featured: false
+  },
+  {
+    id: 'svc-10',
+    slug: 'data-analytics-bi-dashboards',
+    title: 'Data Analytics, BI Dashboards & Data Engineering',
+    shortDescription: 'Real-time executive KPI dashboards, BigQuery/PostgreSQL data warehouses, automated ETL pipelines, and predictive sales reporting.',
+    fullDescription: 'Stop making decisions from scattered spreadsheets. We consolidate sales, finance, operations, and customer telemetry into unified real-time Business Intelligence dashboards with automated daily reports and drill-down forecasting.',
+    iconName: 'BarChart3',
+    category: 'data',
+    features: [
+      'Executive Real-Time KPI & Revenue Dashboards (Web & Mobile)',
+      'Automated ETL / ELT Data Pipelines (BigQuery, PostgreSQL, Snowflake)',
+      'Power BI, Looker Studio & Custom Interactive React Charts',
+      'Automated Daily/Weekly WhatsApp & Email Management Summaries',
+      'Customer Churn, Demand & Inventory Forecasting Models'
+    ],
+    deliverables: [
+      'Centralized cloud data warehouse with automated sync jobs',
+      'Interactive role-based BI dashboard suite for leadership',
+      'Exportable PDF/Excel financial & operational reporting templates'
+    ],
+    techStack: ['BigQuery', 'PostgreSQL', 'Python', 'Power BI', 'Looker Studio', 'Next.js'],
+    featured: false
+  },
+  {
+    id: 'svc-11',
+    slug: 'saas-product-mvp-development',
+    title: 'SaaS Product Engineering & Rapid MVP Launch',
+    shortDescription: 'Multi-tenant SaaS architectures, subscription billing, user onboarding flows, and investor-ready MVPs launched in 4–6 weeks.',
+    fullDescription: 'Have a startup or B2B software idea? We partner with founders and enterprises to architect multi-tenant SaaS platforms from day one—complete with tenant isolation, tiered subscription billing, admin super-panels, and scalable cloud deployment.',
+    iconName: 'Rocket',
+    category: 'engineering',
+    features: [
+      'Multi-Tenant Organization Architecture with Strict Data Isolation',
+      'Automated Subscription Plans, Trials, Coupons & Webhooks (Stripe/Razorpay)',
+      'Super-Admin SaaS Control Panel for Tenant & Usage Management',
+      'Rapid 4-Week Clickable Prototype & Production MVP Delivery',
+      'Built-in API Keys, Webhooks & Self-Service Onboarding Flows'
+    ],
+    deliverables: [
+      'Launch-ready Multi-Tenant SaaS Web & Mobile Application',
+      'Automated billing, invoicing & subscription lifecycle system',
+      'Full IP ownership, clean Git repository & scaling roadmap'
+    ],
+    techStack: ['Next.js', 'TypeScript', 'Supabase', 'Stripe', 'Vercel', 'PostgreSQL'],
+    featured: true
+  },
+  {
+    id: 'svc-12',
+    slug: 'api-integration-legacy-modernization',
+    title: 'API Integration, Payment Gateways & Legacy Modernization',
+    shortDescription: 'Connect Tally, SAP, WhatsApp Business API, SMS/SMTP, and payment gateways—or upgrade slow legacy apps into modern cloud systems.',
+    fullDescription: 'Eliminate data silos and manual copy-pasting between tools. We engineer reliable middleware APIs connecting your ERP, accounting software, WhatsApp Business, logistics providers, and banking gateways, while safely migrating legacy monoliths without downtime.',
+    iconName: 'Plug',
+    category: 'enterprise',
+    features: [
+      'WhatsApp Business Cloud API, SMS, Email SMTP & Webhook Integrations',
+      'Tally, Zoho, SAP, Salesforce & Banking/UPI API Connectors',
+      'Zero-Downtime Legacy PHP / .NET / Java to Next.js & Node Modernization',
+      'Rate-Limited, Idempotent & Queue-Backed Sync Middleware',
+      'Comprehensive OpenAPI / Swagger Documentation'
+    ],
+    deliverables: [
+      'Production API integration layer with retry & error alerting',
+      'Legacy database migration scripts with 100% data verification',
+      'Developer API documentation & Postman collections'
+    ],
+    techStack: ['Node.js', 'TypeScript', 'REST / GraphQL', 'Webhooks', 'Redis', 'PostgreSQL'],
+    featured: false
+  },
+  {
+    id: 'svc-13',
+    slug: 'qa-automation-performance-testing',
+    title: 'QA Automation, Load Testing & Speed Optimization',
+    shortDescription: 'Automated Playwright/Cypress test suites, high-traffic load testing, bug hunting, and Core Web Vitals speed optimization.',
+    fullDescription: 'Ensure every release is bug-free and blazing fast before customers ever see it. Our QA engineers build automated end-to-end regression suites, simulate thousands of concurrent users under stress tests, and optimize slow pages and database queries.',
+    iconName: 'CheckCircle2',
+    category: 'engineering',
+    features: [
+      'Automated End-to-End Regression Testing (Playwright & Cypress)',
+      'High-Concurrency Load & Stress Testing (k6 / JMeter)',
+      'Cross-Browser & Real Mobile Device Compatibility Testing (iOS & Android)',
+      'Core Web Vitals, Lighthouse 95+ & Database Query Speed Tuning',
+      'CI/CD Automated Pre-Release Quality Gates'
+    ],
+    deliverables: [
+      'Automated test suite integrated into GitHub Actions / CI',
+      'Performance bottleneck & load-capacity benchmark report',
+      'Cross-device bug audit & verified fixes'
+    ],
+    techStack: ['Playwright', 'Cypress', 'k6 Load Testing', 'Lighthouse', 'GitHub Actions'],
+    featured: false
+  },
+  {
+    id: 'svc-14',
+    slug: 'managed-it-support-amc-dedicated-teams',
+    title: '24/7 Managed IT Support, AMC & Dedicated Developers',
+    shortDescription: 'Annual Maintenance Contracts (AMC), 99.99% uptime monitoring, rapid bug fixes, cloud cost optimization, and dedicated engineering pods.',
+    fullDescription: 'Keep your websites, mobile apps, and ERP systems running smoothly year-round without hiring a massive in-house team. Our Managed IT & AMC plans provide proactive uptime monitoring, security patching, feature upgrades, and dedicated full-stack engineers on demand.',
+    iconName: 'Headphones',
+    category: 'cloud',
+    features: [
+      'Annual Maintenance Contracts (AMC) with Guaranteed SLA Response Times',
+      '24/7 Uptime, Server Health & Automated Backup Monitoring',
+      'Monthly Feature Enhancements, OS/Library Upgrades & Security Patching',
+      'Cloud Cost Reduction Audits (AWS, GCP, Vercel & Supabase)',
+      'Dedicated Full-Stack, Mobile & AI Developers on Flexible Monthly Retainers'
+    ],
+    deliverables: [
+      'Dedicated Slack/WhatsApp support channel & ticketing SLA',
+      'Monthly system health, uptime & security maintenance reports',
+      'Proactive cloud cost & performance optimization reviews'
+    ],
+    techStack: ['AWS / GCP', 'Vercel', 'Supabase', 'GitHub', 'Datadog / Sentry'],
+    featured: false
   }
 ];
 

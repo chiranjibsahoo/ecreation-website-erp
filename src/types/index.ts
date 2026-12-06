@@ -5,7 +5,7 @@ export interface Service {
   shortDescription: string;
   fullDescription: string;
   iconName: string;
-  category: 'engineering' | 'cloud' | 'enterprise' | 'ai' | 'design';
+  category: 'engineering' | 'cloud' | 'enterprise' | 'ai' | 'design' | 'ecommerce' | 'security' | 'marketing' | 'data';
   features: string[];
   deliverables: string[];
   techStack: string[];
