@@ -57,27 +57,17 @@ export const BLOG_COVER_IMAGES: { label: string; url: string }[] = [
 export function resolveBlogCoverImage(
   category?: string,
   coverTheme?: CoverTheme,
-  explicit?: string,
-  slug?: string,
-  title?: string
+  explicit?: string
 ): string {
-  // If Admin explicitly set a custom external/uploaded image URL or dynamic cover, keep it
-  if (
-    explicit &&
-    explicit.trim() &&
-    (explicit.startsWith('http://') ||
-      explicit.startsWith('https://') ||
-      explicit.startsWith('data:') ||
-      explicit.startsWith('/api/blogs/cover'))
-  ) {
-    return explicit.trim();
-  }
-
-  // Generate a 100% unique, copyright-free themed editorial cover SVG per blog!
-  const params = new URLSearchParams();
-  params.set('slug', slug || explicit || category || 'ecreation-blog');
-  if (title) params.set('title', title);
-  if (category) params.set('category', category);
-  if (coverTheme) params.set('theme', coverTheme);
-  return `/api/blogs/cover?${params.toString()}`;
+  if (explicit && explicit.trim()) return explicit.trim();
+  const cat = (category || '').toLowerCase();
+  if (cat.includes('industrial') || cat.includes('qr')) return '/images/showcase/erp-automation-showcase.jpg';
+  if (cat.includes('erp') || cat.includes('architecture') || cat.includes('edtech')) return '/images/blog/erp-architecture.jpg';
+  if (cat.includes('ai') || cat.includes('artificial') || cat.includes('insurtech')) return '/images/blog/ai-b2b-automation.jpg';
+  if (cat.includes('seo') || cat.includes('web') || cat.includes('marketing')) return '/images/blog/seo-web-growth.jpg';
+  if (cat.includes('mobile')) return '/images/showcase/mobile-app-showcase.jpg';
+  if (cat.includes('cloud') || cat.includes('security') || cat.includes('engineering')) return '/images/blog/microservices-cloud.jpg';
+  if (coverTheme === 'indigo-slate') return '/images/blog/microservices-cloud.jpg';
+  if (coverTheme === 'amber-obsidian') return '/images/blog/ai-b2b-automation.jpg';
+  return '/images/blog/erp-architecture.jpg';
 }
