@@ -179,7 +179,9 @@ export default function BlogListClient({ initialPosts }: BlogListClientProps) {
                   src={resolveBlogCoverImage(
                     featuredPost.category,
                     featuredPost.coverTheme,
-                    featuredPost.coverImage
+                    featuredPost.coverImage,
+                    featuredPost.slug,
+                    featuredPost.title
                   )}
                   alt={featuredPost.title}
                   className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
@@ -273,7 +275,13 @@ export default function BlogListClient({ initialPosts }: BlogListClientProps) {
           {gridPosts.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
               {gridPosts.map((post) => {
-                const imgUrl = resolveBlogCoverImage(post.category, post.coverTheme, post.coverImage);
+                const imgUrl = resolveBlogCoverImage(
+                  post.category,
+                  post.coverTheme,
+                  post.coverImage,
+                  post.slug,
+                  post.title
+                );
                 return (
                   <CardHover
                     key={post.id}

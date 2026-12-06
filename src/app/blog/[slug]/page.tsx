@@ -46,7 +46,13 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const post = staticPost || (await getBlogPostBySlug(slug));
   if (!post) return { title: 'Article Not Found | Ecreation IT Solution' };
 
-  const coverImg = resolveBlogCoverImage(post.category, post.coverTheme, post.coverImage);
+  const coverImg = resolveBlogCoverImage(
+    post.category,
+    post.coverTheme,
+    post.coverImage,
+    post.slug,
+    post.title
+  );
 
   return {
     title: `${post.title} | Ecreation Blogs`,
@@ -118,7 +124,13 @@ export default async function BlogPostPage({ params }: PageProps) {
     notFound();
   }
 
-  const coverImg = resolveBlogCoverImage(post.category, post.coverTheme, post.coverImage);
+  const coverImg = resolveBlogCoverImage(
+    post.category,
+    post.coverTheme,
+    post.coverImage,
+    post.slug,
+    post.title
+  );
   const relatedPosts = [...blueprintPool.slice(0, 2), ...seedBlogs]
     .filter((p) => p.slug !== post.slug)
     .slice(0, 3);
