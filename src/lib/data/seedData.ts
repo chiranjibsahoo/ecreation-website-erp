@@ -327,6 +327,37 @@ export const SERVICES_DATA: Service[] = [
 
 export const PROJECTS_DATA: Project[] = [
   {
+    id: 'proj-rwa-financial-dashboard',
+    slug: 'rwa-financial-dashboard',
+    title: 'RWA Financial Dashboard: Society Accounting & Transparency Portal',
+    client: 'Maa Katyayni Apartment RWA',
+    category: 'FinTech & Society ERP',
+    summary: 'A real-time Resident Welfare Association (RWA) financial management dashboard tracking monthly maintenance collections, operational expenses, net surplus/deficit trends, and audit-ready resident statements.',
+    challenge: 'Apartment committee treasurers struggled with scattered Excel sheets, manual receipt tracking, delayed monthly expense reconciliations, and repeated resident queries about how society maintenance funds were spent.',
+    solution: 'Built a fast, mobile-responsive Next.js financial dashboard providing 100% transparent monthly collections vs. expense charts, category-wise cost breakdowns, flat-wise dues visibility, and instant surplus/deficit analytics.',
+    results: [
+      { metric: '100%', label: 'Transparent month-by-month fund audit visibility' },
+      { metric: '96%+', label: 'On-time monthly maintenance collection tracking' },
+      { metric: '< 1 sec', label: 'Instant financial KPI & ledger load speed' }
+    ],
+    tags: ['Next.js', 'TypeScript', 'FinTech BI', 'Tailwind CSS', 'Interactive Charts', 'Vercel'],
+    image: '/images/projects/rwa-financial-dashboard.svg',
+    liveUrl: 'https://rwa-financial-dashboard.vercel.app/',
+    deliverables: [
+      'Executive RWA KPI dashboard for total collections, operational expenses, and net surplus',
+      'Interactive monthly Income vs. Expense and Surplus/Deficit comparison charts',
+      'Category-wise society expense breakdown (Security, Power/DG, Lift AMC, Maintenance)',
+      'Mobile-friendly resident transparency portal with clean tabular financial ledgers'
+    ],
+    architecture: [
+      'Next.js App Router with static-first performance and responsive mobile-first layout',
+      'Structured financial ledger model tracking collections, operational heads, and net balances',
+      'Edge-deployed on Vercel for instant 24/7 access by RWA committee members and residents'
+    ],
+    featured: true,
+    publishedAt: '2026-12-07'
+  },
+  {
     id: 'proj-study-tracker',
     slug: 'study-tracker-lockon',
     title: 'Study Tracker Lockon: Deep Work & Student Analytics Suite',
