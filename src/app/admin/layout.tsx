@@ -26,7 +26,8 @@ import {
   Sliders,
   MapPin,
   Route,
-  BarChart3
+  BarChart3,
+  FolderKanban
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Logo } from '@/components/common/Logo';
@@ -112,6 +113,7 @@ export default function AdminLayout({
       heading: 'Operations & CRM',
       items: [
         { label: 'Overview & Reports', href: '/admin', icon: LayoutDashboard },
+        { label: 'Live Projects Index', href: '/admin/project-index', icon: FolderKanban },
         { label: 'Enquiries & Reply CRM', href: '/admin/leads', icon: Users },
         { label: 'AI Chat Logs', href: '/admin/chats', icon: Bot }
       ]
