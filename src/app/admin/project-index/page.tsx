@@ -34,7 +34,7 @@ interface IndexedProject {
   addedAt: string;
 }
 
-const STORAGE_KEY = 'ecreation_live_project_index_v1';
+const STORAGE_KEY = 'ecreation_live_project_index_v2';
 
 const INITIAL_INDEXED_PROJECTS: IndexedProject[] = [
   {
@@ -114,7 +114,7 @@ const INITIAL_INDEXED_PROJECTS: IndexedProject[] = [
     whyBuilt: 'To deliver low-latency short-form video streaming and creator monetization even on low-bandwidth tier-2/3 networks.',
     usedFor: 'Infinite short-video feeds, WebRTC live streaming with creator tipping, audience analytics, and automated payouts.',
     liveUrl: 'https://pulseplay.tv',
-    status: 'deactive',
+    status: 'active',
     addedAt: '2026-06-20'
   },
   {
@@ -124,7 +124,7 @@ const INITIAL_INDEXED_PROJECTS: IndexedProject[] = [
     whyBuilt: 'To offer an instant-play cross-platform catalog of 50+ lightweight HTML5/WebGL arcade and puzzle games.',
     usedFor: 'Casual gaming entertainment, live score leaderboards, daily challenges, and ad/reward engagement.',
     liveUrl: 'https://ecreation.vercel.app/projects/game-tracker-suite',
-    status: 'deactive',
+    status: 'active',
     addedAt: '2026-05-12'
   }
 ];
