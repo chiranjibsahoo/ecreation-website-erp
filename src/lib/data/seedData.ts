@@ -373,7 +373,7 @@ export const PROJECTS_DATA: Project[] = [
     ],
     tags: ['Next.js', 'React Native', 'WebSockets', 'Tailwind CSS', 'PostgreSQL', 'Redis'],
     image: '/images/projects/study-tracker-lockon.svg',
-    liveUrl: 'https://app.lockonstudy.com',
+    liveUrl: 'https://study-tracker-lockon.vercel.app/',
     deliverables: [
       'Cross-platform lock-in study timer with background distraction blocker',
       'Subject mastery visualizer (Physics, Chemistry, Mathematics, Biology)',
