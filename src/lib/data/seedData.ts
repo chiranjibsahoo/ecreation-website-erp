@@ -422,20 +422,20 @@ export const PROJECTS_DATA: Project[] = [
   {
     id: 'proj-duragrit-qr-erp',
     slug: 'duragrit-qr-erp',
-    title: 'Duragrit QR ERP: Industrial Asset & Inventory Serialization Suite',
-    client: 'Duragrit Abrasives & Manufacturing Ltd.',
+    title: 'Duragrit Vitrified: Retail & QR Manage Admin ERP Suite',
+    client: 'Duragrit Vitrified',
     category: 'Industrial ERP & Asset Tracking',
-    summary: 'A rugged, barcode/QR-driven enterprise manufacturing ERP tracking factory floor inventory, batch serialization, machine uptime, and dispatch logistics across 4 plants.',
-    challenge: 'High-volume abrasive manufacturing plants faced pallet loss, counterfeit product complaints, slow dispatch verification, and disconnected GST E-Way bill generation.',
-    solution: 'Built a real-time QR asset lifecycle platform with industrial thermal printer integration, sub-second handheld scanner APIs, automated batch genealogy, and direct GST portal synchronization.',
+    summary: 'A full-scale QR serialization, contractor cashback, and tile box scan analytics Admin ERP tracking factory dispatch batches, UPI payouts, fraud anomalies, and regional dealership velocity.',
+    challenge: 'High-volume vitrified tile plants faced duplicate QR claims, slow manual contractor cashback settlements, pallet loss across territories, and zero real-time dealer scan visibility.',
+    solution: 'Built a real-time Retail & QR Manage Admin ERP with encrypted batch QR allocation, instant UPI cashback disbursement, anti-fraud duplicate scan shielding, and regional dealership loyalty analytics.',
     results: [
-      { metric: '48,250+', label: 'Serialized QR items scanned daily' },
-      { metric: '1.2 sec', label: 'Pallet dispatch scan verification speed' },
-      { metric: '99.85%', label: 'Factory machine uptime reliability' }
+      { metric: '48,290+', label: 'Authenticated tile boxes scanned & tracked' },
+      { metric: '₹24.14 L', label: 'Instant UPI contractor cashback disbursed' },
+      { metric: '1,248+', label: 'Active verified tile applicators onboarded' }
     ],
-    tags: ['Industrial ERP', 'QR Serialization', 'IoT Sensors', 'Thermal Printing API', 'Next.js', 'PostgreSQL'],
-    image: '/images/projects/duragrit-qr-erp.svg',
-    liveUrl: 'https://erp.duragrit.com',
+    tags: ['Admin ERP', 'QR Serialization', 'UPI Cashback', 'Anti-Fraud Shield', 'React / Vite', 'Supabase'],
+    image: '/images/projects/duragrit-qr-erp.png',
+    liveUrl: 'https://duragrit-virtrified-admin.vercel.app/',
     deliverables: [
       'High-speed batch QR code generator with thermal printer driver integration',
       'Mobile scanner PWA with offline caching for warehouse floor staff',

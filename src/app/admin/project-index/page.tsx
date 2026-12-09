@@ -89,11 +89,11 @@ const INITIAL_INDEXED_PROJECTS: IndexedProject[] = [
   },
   {
     id: 'idx-duragrit-qr',
-    name: 'Duragrit QR Industrial ERP',
+    name: 'Duragrit Vitrified — Retail & QR Admin ERP',
     category: 'Industrial ERP & Logistics',
-    whyBuilt: 'To stop warehouse pallet loss and counterfeit claims across 4 manufacturing plants using serialized QR tracking.',
-    usedFor: 'Batch QR code generation, thermal label printing, handheld warehouse scanning, and automated GST E-Way dispatch bills.',
-    liveUrl: 'https://erp.duragrit.com',
+    whyBuilt: 'To track serialized vitrified tile box QR scans, prevent duplicate fraud claims, and automate instant UPI cashback payouts for contractors.',
+    usedFor: 'QR batch allocation, scan velocity analytics, contractor cashback disbursements, fraud safeguard, and regional dealership reporting.',
+    liveUrl: 'https://duragrit-virtrified-admin.vercel.app/',
     status: 'active',
     addedAt: '2026-08-25'
   },
