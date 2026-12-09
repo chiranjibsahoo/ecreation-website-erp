@@ -23,8 +23,8 @@ interface ProjectsClientProps {
 }
 
 const CATEGORIES = [
-  { id: 'all', label: 'All Projects (6)' },
-  { id: 'erp', label: 'Enterprise ERP' },
+  { id: 'all', label: 'All Projects' },
+  { id: 'erp', label: 'FinTech & Enterprise ERP' },
   { id: 'edtech', label: 'EdTech & Focus' },
   { id: 'insurtech', label: 'InsurTech & Claims' },
   { id: 'media-gaming', label: 'Video App & Gaming' },
@@ -67,7 +67,7 @@ export default function ProjectsClient({ projects }: ProjectsClientProps) {
                   : 'text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-stone-800'
               }`}
             >
-              {cat.label}
+              {cat.id === 'all' ? `${cat.label} (${projects.length})` : cat.label}
             </button>
           );
         })}
@@ -200,13 +200,24 @@ export default function ProjectsClient({ projects }: ProjectsClientProps) {
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {project.liveUrl && (
+                  <a href={project.liveUrl} target="_blank" rel="noreferrer">
+                    <Button
+                      size="sm"
+                      className="rounded-xl text-xs font-black bg-amber-500 hover:bg-amber-400 text-stone-950 shadow-sm cursor-pointer"
+                    >
+                      Live Website
+                      <ExternalLink className="w-3.5 h-3.5 ml-1.5" />
+                    </Button>
+                  </a>
+                )}
                 <Link href={`/projects/${project.slug}`}>
                   <Button
                     size="sm"
-                    className="subsection-bordered-item rounded-xl text-xs font-bold bg-white hover:bg-stone-100 text-stone-950 dark:bg-stone-900 dark:hover:bg-stone-800 dark:text-white border border-stone-200 dark:border-stone-700"
+                    className="subsection-bordered-item rounded-xl text-xs font-bold bg-white hover:bg-stone-100 text-stone-950 dark:bg-stone-900 dark:hover:bg-stone-800 dark:text-white border border-stone-200 dark:border-stone-700 cursor-pointer"
                   >
-                    Detailed Case Study
+                    Case Study
                     <ArrowRight className="w-3.5 h-3.5 ml-1.5 text-amber-600" />
                   </Button>
                 </Link>
