@@ -80,7 +80,7 @@ export default function AdminMessengerSettingsPage() {
     appUrl: '/messenger'
   });
   const [devices, setDevices] = useState<DeviceVersionRow[]>([]);
-  const [latestRelease, setLatestRelease] = useState('1.6.1');
+  const [latestRelease, setLatestRelease] = useState('1.6.2');
   const [autoBumpOnSave, setAutoBumpOnSave] = useState(true);
   const [autoPushOnSave, setAutoPushOnSave] = useState(true);
   const [pushedIds, setPushedIds] = useState<Record<string, string>>({});

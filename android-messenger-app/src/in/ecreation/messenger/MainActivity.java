@@ -53,9 +53,10 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.6.1";
+    private static final String APP_VERSION = "1.6.2";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
-    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v5";
+    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
+    private static final String MSG_OTA_CHANNEL_ID = "ecreation_msg_hanuman_ota_v6";
     private static final String OTA_TONE_FILE = "hanuman_tone_ota.wav";
     private static final int FILE_CHOOSER_CODE = 2001;
     private static final int PERMISSION_REQUEST_CODE = 2002;
@@ -63,6 +64,7 @@ public class MainActivity extends Activity {
     private WebView webView;
     private ProgressBar progressBar;
     private ValueCallback<Uri[]> filePathCallback;
+    private long lastPlayedToneMs = 0L;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -70,8 +72,9 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         createNotificationChannel();
-        requestRequiredPermissions();
-        requestBatteryExemptionIfNeeded();
+        if (!requestRequiredPermissions()) {
+            requestBatteryExemptionIfNeeded();
+        }
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#EFEAE2"));
@@ -102,7 +105,7 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(true);
         settings.setGeolocationEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setUserAgentString(settings.getUserAgentString() + " EcreationMessengerAPK/" + APP_VERSION);
 
         CookieManager cookieManager = CookieManager.getInstance();
@@ -147,30 +150,51 @@ public class MainActivity extends Activity {
                 String[] legacyChannels = new String[] {
                         "ecreation_msg_alerts_v2",
                         "ecreation_msg_hanuman_v3",
-                        "ecreation_msg_hanuman_v4"
+                        "ecreation_msg_hanuman_v4",
+                        "ecreation_msg_hanuman_v5"
                 };
                 for (String oldId : legacyChannels) {
                     try { manager.deleteNotificationChannel(oldId); } catch (Exception ignored) {}
                 }
+
+                Uri bundledTone = Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.hanuman_tone);
+                AudioAttributes notifAttrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build();
 
                 NotificationChannel msgCh = new NotificationChannel(
                         MSG_CHANNEL_ID,
                         "SecureComm Jai Hanuman Alerts",
                         NotificationManager.IMPORTANCE_HIGH
                 );
-                msgCh.setDescription("Instant heads-up message banners with Jai Jai Hanuman Gosai devotional chant even when locked or closed");
+                msgCh.setDescription("Instant heads-up message alerts with Jai Jai Hanuman Gosai chant even when locked or closed");
                 msgCh.enableVibration(true);
                 msgCh.setVibrationPattern(new long[] { 0, 220, 120, 220 });
                 msgCh.enableLights(true);
                 msgCh.setShowBadge(true);
                 msgCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-                msgCh.setSound(null, null);
+                msgCh.setSound(bundledTone, notifAttrs);
                 manager.createNotificationChannel(msgCh);
+
+                NotificationChannel otaCh = new NotificationChannel(
+                        MSG_OTA_CHANNEL_ID,
+                        "SecureComm Custom OTA Alerts",
+                        NotificationManager.IMPORTANCE_HIGH
+                );
+                otaCh.setDescription("OTA updated SecureComm message alerts");
+                otaCh.enableVibration(true);
+                otaCh.setVibrationPattern(new long[] { 0, 220, 120, 220 });
+                otaCh.enableLights(true);
+                otaCh.setShowBadge(true);
+                otaCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                otaCh.setSound(null, null);
+                manager.createNotificationChannel(otaCh);
             }
         }
     }
 
-    private void requestRequiredPermissions() {
+    private boolean requestRequiredPermissions() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             String[] perms = Build.VERSION.SDK_INT >= 33
                     ? new String[]{
@@ -195,7 +219,17 @@ public class MainActivity extends Activity {
             }
             if (needs) {
                 requestPermissions(perms, PERMISSION_REQUEST_CODE);
+                return true;
             }
+        }
+        return false;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == PERMISSION_REQUEST_CODE) {
+            requestBatteryExemptionIfNeeded();
         }
     }
 
@@ -296,21 +330,31 @@ public class MainActivity extends Activity {
 
     void playHanumanToneDirect() {
         try {
+            long now = System.currentTimeMillis();
+            if (now - lastPlayedToneMs < 2500L) return; // Prevent double/echo chime
+            lastPlayedToneMs = now;
+
             AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
             if (am != null && am.getRingerMode() == AudioManager.RINGER_MODE_SILENT) {
                 return;
             }
+            boolean useNotifStream = true;
+            if (am != null) {
+                int nVol = am.getStreamVolume(AudioManager.STREAM_NOTIFICATION);
+                int mVol = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                if (nVol <= 0 && mVol > 0) useNotifStream = false;
+            }
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(useNotifStream ? AudioAttributes.USAGE_NOTIFICATION : AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build();
+
             MediaPlayer mp = null;
             java.io.File otaFile = new java.io.File(getFilesDir(), OTA_TONE_FILE);
             if (otaFile.exists() && otaFile.length() > 10000L) {
                 try {
                     mp = new MediaPlayer();
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        mp.setAudioAttributes(new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                .build());
-                    }
+                    mp.setAudioAttributes(attrs);
                     mp.setDataSource(otaFile.getAbsolutePath());
                     mp.prepare();
                 } catch (Exception e) {
@@ -319,7 +363,14 @@ public class MainActivity extends Activity {
                 }
             }
             if (mp == null) {
-                mp = MediaPlayer.create(getApplicationContext(), R.raw.hanuman_tone);
+                android.content.res.AssetFileDescriptor afd = getResources().openRawResourceFd(R.raw.hanuman_tone);
+                if (afd != null) {
+                    mp = new MediaPlayer();
+                    mp.setAudioAttributes(attrs);
+                    mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                    afd.close();
+                    mp.prepare();
+                }
             }
             if (mp != null) {
                 mp.setVolume(1.0f, 1.0f);
@@ -332,7 +383,11 @@ public class MainActivity extends Activity {
 
     void triggerMessageNotification(String title, String body) {
         try {
-            playHanumanToneDirect();
+            java.io.File otaFile = new java.io.File(getFilesDir(), OTA_TONE_FILE);
+            boolean hasOtaTone = otaFile.exists() && otaFile.length() > 10000L;
+            if (hasOtaTone || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                playHanumanToneDirect();
+            }
             Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (vibrator != null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -349,8 +404,9 @@ public class MainActivity extends Activity {
                     : PendingIntent.FLAG_UPDATE_CURRENT;
             PendingIntent pending = PendingIntent.getActivity(this, 101, openIntent, flags);
 
+            String targetChannel = hasOtaTone ? MSG_OTA_CHANNEL_ID : MSG_CHANNEL_ID;
             Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? new Notification.Builder(this, MSG_CHANNEL_ID)
+                    ? new Notification.Builder(this, targetChannel)
                     : new Notification.Builder(this);
 
             Notification notif = builder
@@ -394,6 +450,16 @@ public class MainActivity extends Activity {
                 return true;
             } catch (Exception e) {
                 return false;
+            }
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            super.onPageFinished(view, url);
+            try {
+                CookieManager.getInstance().flush();
+                activity.startBackgroundService();
+            } catch (Exception ignored) {
             }
         }
 

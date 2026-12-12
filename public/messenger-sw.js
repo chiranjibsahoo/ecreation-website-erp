@@ -1,5 +1,5 @@
-// Ecreation SecureComm Service Worker v1.6.1 — Background & Lock-Screen Web Push Notifications + Auto-OTA Cache
-const PWA_CACHE = 'ecreation-securecomm-pwa-v1.6.1';
+// Ecreation SecureComm Service Worker v1.6.2 — Background & Lock-Screen Web Push Notifications + Auto-OTA Cache
+const PWA_CACHE = 'ecreation-securecomm-pwa-v1.6.2';
 const PRECACHE_ASSETS = [
   '/messenger-manifest.webmanifest',
   '/icons/messenger-192.png',

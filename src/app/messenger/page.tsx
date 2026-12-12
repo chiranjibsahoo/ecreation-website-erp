@@ -381,7 +381,7 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   );
 }
 
-const MIN_NATIVE_APK_VERSION = '1.0.0';
+const MIN_NATIVE_APK_VERSION = '1.6.2';
 const MAX_VOICE_SECONDS = 30;
 const MAX_VOICE_BYTES = 350 * 1024; // 350 KB security & bandwidth cap
 
@@ -983,8 +983,17 @@ export default function SecureMessengerPage() {
         // ignore
       }
     };
+    const initTimer = setTimeout(checkVersion, 1200);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') checkVersion();
+    };
+    document.addEventListener('visibilitychange', onVis);
     const timer = setInterval(checkVersion, 30000);
-    return () => clearInterval(timer);
+    return () => {
+      clearTimeout(initTimer);
+      document.removeEventListener('visibilitychange', onVis);
+      clearInterval(timer);
+    };
   }, [activeCall, incomingCall]);
 
   const applyOtaUpdate = () => {
@@ -1751,7 +1760,7 @@ export default function SecureMessengerPage() {
           Boolean(nativeVer) && compareSemverClient(nativeVer, MIN_NATIVE_APK_VERSION) < 0;
         const clientVer = needsNativeUpgrade
           ? nativeVer
-          : loadedVersionRef.current || nativeVer || '1.6.1';
+          : loadedVersionRef.current || nativeVer || '1.6.2';
         const params = new URLSearchParams();
         if (lastSignalIsoRef.current) params.set('after', lastSignalIsoRef.current);
         params.set('cv', clientVer);
@@ -1792,20 +1801,25 @@ export default function SecureMessengerPage() {
                 ? 'Sent you a document — tap to open'
                 : 'Sent you a new message — tap to open';
 
-            // One-time notification chime + vibration
+            // One-time Jai Jai Hanuman Gosai notification chime + vibration
             playMessageChime();
             showToast(notifTitle);
 
-            // Native Android APK heads-up notification + 1-time sound
-            try {
-              window.MessengerBridge?.notifyNewMessage?.(notifTitle, notifBody);
-            } catch {
-              // ignore
+            // Native Android APK heads-up notification: ONLY trigger on v1.6.1+ (which uses Hanuman Chalisa channel)
+            // OR when app is hidden — prevents old APKs (< v1.6.1) from blasting OS default beep over Hanuman tone!
+            const supportsHanumanNative = typeof window.MessengerBridge?.playHanumanTone === 'function';
+            if (supportsHanumanNative || isHidden) {
+              try {
+                window.MessengerBridge?.notifyNewMessage?.(notifTitle, notifBody);
+              } catch {
+                // ignore
+              }
             }
 
-            // Browser / PWA system notification when app is minimized or viewing another chat
+            // Browser / PWA system notification (ONLY outside native Android APK, with silent:true so Chrome never plays OS default ding!)
             try {
               if (
+                !window.MessengerBridge &&
                 typeof Notification !== 'undefined' &&
                 Notification.permission === 'granted' &&
                 (isHidden || latestUnread?.room_id !== activeRoomRef.current)
@@ -1813,7 +1827,8 @@ export default function SecureMessengerPage() {
                 const n = new Notification(notifTitle, {
                   body: notifBody,
                   icon: '/icons/messenger-192.png',
-                  tag: `msg-${latestUnread?.room_id || 'new'}`
+                  tag: `msg-${latestUnread?.room_id || 'new'}`,
+                  silent: true
                 });
                 n.onclick = () => {
                   window.focus();
@@ -2683,9 +2698,28 @@ export default function SecureMessengerPage() {
           <div className="min-w-0 flex-1 leading-tight">
             <div className="flex items-center gap-1.5">
               <span className="truncate text-sm font-bold tracking-tight sm:text-base">{settings.app_name}</span>
-              <span className="shrink-0 rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-100">
-                v{settings.app_version}
-              </span>
+              {(() => {
+                const nativeApkVer =
+                  typeof window !== 'undefined' ? window.MessengerBridge?.getAppVersion?.() || '' : '';
+                const needsOneTimeApk =
+                  Boolean(nativeApkVer) &&
+                  compareSemverClient(nativeApkVer, MIN_NATIVE_APK_VERSION) < 0;
+                return (
+                  <>
+                    <span className="shrink-0 rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-100">
+                      v{settings.app_version}
+                    </span>
+                    {needsOneTimeApk && (
+                      <a
+                        href={`https://github.com/chiranjibsahoo/ecreation-website-erp/raw/main/public/downloads/ecreation-messenger.apk?v=${MIN_NATIVE_APK_VERSION}`}
+                        className="shrink-0 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-slate-950 shadow-xs hover:bg-amber-300"
+                      >
+                        Sync APK v{MIN_NATIVE_APK_VERSION}
+                      </a>
+                    )}
+                  </>
+                );
+              })()}
             </div>
             <div className="flex items-center gap-1.5 truncate text-[11px] text-emerald-100/90">
               <span className="truncate">{me.display_name}</span>

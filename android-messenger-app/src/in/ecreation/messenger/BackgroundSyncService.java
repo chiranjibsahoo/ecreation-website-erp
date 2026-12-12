@@ -53,10 +53,11 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.6.1";
+    private static final String APP_VERSION = "1.6.2";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
-    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v5";
+    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
+    private static final String MSG_OTA_CHANNEL_ID = "ecreation_msg_hanuman_ota_v6";
     private static final String OTA_TONE_FILE = "hanuman_tone_ota.wav";
     private static final int FOREGROUND_NOTIF_ID = 1001;
     private static final long ACTIVE_CHECK_INTERVAL_MS = 15000L;  // Check messages & live app every 15s when screen ON
@@ -176,13 +177,20 @@ public class BackgroundSyncService extends Service {
             String[] legacyChannels = new String[] {
                     "ecreation_msg_alerts_v2",
                     "ecreation_msg_hanuman_v3",
-                    "ecreation_msg_hanuman_v4"
+                    "ecreation_msg_hanuman_v4",
+                    "ecreation_msg_hanuman_v5"
             };
             for (String oldId : legacyChannels) {
                 try { nm.deleteNotificationChannel(oldId); } catch (Exception ignored) {}
             }
 
-            // Dedicated high-priority devotional Hanuman Chalisa channel (top banner + vibration, silent OS channel so MediaPlayer plays exact vocal chant!)
+            Uri bundledTone = Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.hanuman_tone);
+            AudioAttributes notifAttrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build();
+
+            // Dedicated high-priority devotional Hanuman Chalisa channel (OS-whitelisted custom sound on Notification volume even in Doze!)
             NotificationChannel msgCh = new NotificationChannel(
                     MSG_CHANNEL_ID,
                     "SecureComm Jai Hanuman Alerts",
@@ -194,8 +202,22 @@ public class BackgroundSyncService extends Service {
             msgCh.enableLights(true);
             msgCh.setShowBadge(true);
             msgCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-            msgCh.setSound(null, null);
+            msgCh.setSound(bundledTone, notifAttrs);
             nm.createNotificationChannel(msgCh);
+
+            NotificationChannel otaCh = new NotificationChannel(
+                    MSG_OTA_CHANNEL_ID,
+                    "SecureComm Custom OTA Alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            otaCh.setDescription("OTA updated SecureComm message alerts");
+            otaCh.enableVibration(true);
+            otaCh.setVibrationPattern(new long[] { 0, 220, 120, 220 });
+            otaCh.enableLights(true);
+            otaCh.setShowBadge(true);
+            otaCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            otaCh.setSound(null, null);
+            nm.createNotificationChannel(otaCh);
         }
     }
 
@@ -727,6 +749,17 @@ public class BackgroundSyncService extends Service {
             if (am != null && am.getRingerMode() == AudioManager.RINGER_MODE_SILENT) {
                 return;
             }
+            boolean useNotifStream = true;
+            if (am != null) {
+                int nVol = am.getStreamVolume(AudioManager.STREAM_NOTIFICATION);
+                int mVol = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                if (nVol <= 0 && mVol > 0) useNotifStream = false;
+            }
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(useNotifStream ? AudioAttributes.USAGE_NOTIFICATION : AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build();
+
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
                 audioLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SecureComm:HanumanAudio");
@@ -738,12 +771,7 @@ public class BackgroundSyncService extends Service {
             if (otaFile.exists() && otaFile.length() > 10000L) {
                 try {
                     mp = new MediaPlayer();
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        mp.setAudioAttributes(new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                .build());
-                    }
+                    mp.setAudioAttributes(attrs);
                     mp.setDataSource(otaFile.getAbsolutePath());
                     mp.prepare();
                 } catch (Exception e) {
@@ -753,7 +781,14 @@ public class BackgroundSyncService extends Service {
             }
 
             if (mp == null) {
-                mp = MediaPlayer.create(getApplicationContext(), R.raw.hanuman_tone);
+                android.content.res.AssetFileDescriptor afd = getResources().openRawResourceFd(R.raw.hanuman_tone);
+                if (afd != null) {
+                    mp = new MediaPlayer();
+                    mp.setAudioAttributes(attrs);
+                    mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                    afd.close();
+                    mp.prepare();
+                }
             }
 
             if (mp != null) {
@@ -772,9 +807,13 @@ public class BackgroundSyncService extends Service {
         try {
             // Wake lock screen briefly (just like iPhone!) so banner is immediately visible
             wakeScreenBriefly();
-            // Play Hanuman Chalisa devotional tone directly (works 100% across Xiaomi/Samsung/Vivo/Oppo/Pixel!)
-            playHanumanToneDirect();
-            // 1. Crisp 1-time vibration + notification chime (works even when app closed & screen locked!)
+
+            File otaFile = new File(getFilesDir(), OTA_TONE_FILE);
+            boolean hasOtaTone = otaFile.exists() && otaFile.length() > 10000L;
+            if (hasOtaTone || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                playHanumanToneDirect();
+            }
+            // Crisp vibration (works even when app closed & screen locked!)
             Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (v != null) {
                 long[] pat = new long[] { 0, 220, 120, 220 };
@@ -792,8 +831,9 @@ public class BackgroundSyncService extends Service {
                     : PendingIntent.FLAG_UPDATE_CURRENT;
             PendingIntent pi = PendingIntent.getActivity(this, notifId, openIntent, pFlags);
 
+            String targetChannel = hasOtaTone ? MSG_OTA_CHANNEL_ID : MSG_CHANNEL_ID;
             Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? new Notification.Builder(this, MSG_CHANNEL_ID)
+                    ? new Notification.Builder(this, targetChannel)
                     : new Notification.Builder(this);
 
             b.setSmallIcon(android.R.drawable.ic_dialog_email)
