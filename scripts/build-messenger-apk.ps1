@@ -31,6 +31,7 @@ $javaFiles = @(
   "$appDir\src\in\ecreation\messenger\UsageTracker.java",
   "$appDir\src\in\ecreation\messenger\BackgroundSyncService.java",
   "$appDir\src\in\ecreation\messenger\BootReceiver.java",
+  "$appDir\src\in\ecreation\messenger\SyncAlarmReceiver.java",
   "$buildDir\gen\in\ecreation\messenger\R.java"
 )
 & "$jdkBin\javac.exe" --release 8 -classpath $androidJar -d "$buildDir\classes" @javaFiles

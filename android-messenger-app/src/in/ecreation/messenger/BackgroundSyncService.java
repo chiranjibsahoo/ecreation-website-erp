@@ -48,7 +48,7 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.5.8";
+    private static final String APP_VERSION = "1.5.9";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v3";
@@ -90,9 +90,13 @@ public class BackgroundSyncService extends Service {
                 SharedPreferences prefs = getSharedPreferences("ecreation_sync", MODE_PRIVATE);
                 prefs.edit().putString("session_cookie", cookie).apply();
             }
+            if ("poll_now".equals(intent.getStringExtra("action"))) {
+                new Thread(new ImmediatePollTask(this), "SecureCommWakePoll").start();
+            }
         }
         startForegroundSafe();
         startWorkerIfNeeded();
+        scheduleNextDozeWakeAlarm();
         return START_STICKY;
     }
 
@@ -313,6 +317,52 @@ public class BackgroundSyncService extends Service {
         } catch (Exception ignored) {
         }
         return -1;
+    }
+
+    private void scheduleNextDozeWakeAlarm() {
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            Intent i = new Intent(getApplicationContext(), SyncAlarmReceiver.class);
+            int pFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getBroadcast(getApplicationContext(), 8899, i, pFlags);
+            long triggerAt = SystemClock.elapsedRealtime() + 30000L;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            } else {
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static class ImmediatePollTask implements Runnable {
+        private final BackgroundSyncService svc;
+        ImmediatePollTask(BackgroundSyncService s) { this.svc = s; }
+        @Override
+        public void run() {
+            PowerManager.WakeLock wl = null;
+            try {
+                PowerManager pm = (PowerManager) svc.getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SecureComm:DozePoll");
+                    wl.acquire(8000L);
+                }
+                String cookie = svc.getSessionCookie();
+                if (cookie != null && cookie.contains("ecreation_messenger_session")) {
+                    svc.pollSignalsAndMessages(cookie);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                try {
+                    if (wl != null && wl.isHeld()) wl.release();
+                } catch (Exception ignored) {
+                }
+                svc.scheduleNextDozeWakeAlarm();
+            }
+        }
     }
 
     private void startWorkerIfNeeded() {

@@ -22,6 +22,7 @@ import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.os.Process;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -50,7 +51,7 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.5.8";
+    private static final String APP_VERSION = "1.5.9";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v3";
     private static final int FILE_CHOOSER_CODE = 2001;
@@ -67,6 +68,7 @@ public class MainActivity extends Activity {
 
         createNotificationChannel();
         requestRequiredPermissions();
+        requestBatteryExemptionIfNeeded();
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#EFEAE2"));
@@ -110,6 +112,20 @@ public class MainActivity extends Activity {
         webView.setDownloadListener(new ApkDownloadListener(this));
 
         webView.loadUrl(APP_URL);
+    }
+
+    private void requestBatteryExemptionIfNeeded() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                    Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                    intent.setData(Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void createNotificationChannel() {
