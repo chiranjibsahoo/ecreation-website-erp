@@ -380,6 +380,18 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   );
 }
 
+const MIN_NATIVE_APK_VERSION = '1.5.4';
+
+function compareSemverClient(a: string, b: string): number {
+  const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 export default function SecureMessengerPage() {
   // Auth & Boot
   const [booting, setBooting] = useState(true);
@@ -893,7 +905,7 @@ export default function SecureMessengerPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // OTA Auto-Update Version Polling (checks every 30s if Admin bumped version or pushed code)
+  // Fully Automatic Zero-Reinstall OTA Auto-Update Polling (checks every 30s)
   useEffect(() => {
     const checkVersion = async () => {
       if (!navigator.onLine) return;
@@ -901,11 +913,25 @@ export default function SecureMessengerPage() {
         const res = await fetch('/api/messenger/version', { cache: 'no-store' });
         if (!res.ok) return;
         const data = await res.json();
-        if (data.version && loadedVersionRef.current && data.version !== loadedVersionRef.current) {
+        if (
+          data.version &&
+          loadedVersionRef.current &&
+          compareSemverClient(data.version, loadedVersionRef.current) > 0
+        ) {
           setUpdateAvailable({
             version: data.version,
-            notes: data.releaseNotes || 'New security and feature update ready.'
+            notes: data.releaseNotes || 'Auto-updating SecureComm...'
           });
+          // Auto-apply OTA update silently without requiring APK reinstall (skip if currently on a call)
+          if (!activeCall && !incomingCall) {
+            setTimeout(() => {
+              if (typeof window !== 'undefined' && window.MessengerBridge?.clearCacheAndReload) {
+                window.MessengerBridge.clearCacheAndReload();
+              } else {
+                window.location.reload();
+              }
+            }, 2200);
+          }
         }
       } catch {
         // ignore
@@ -913,7 +939,7 @@ export default function SecureMessengerPage() {
     };
     const timer = setInterval(checkVersion, 30000);
     return () => clearInterval(timer);
-  }, []);
+  }, [activeCall, incomingCall]);
 
   const applyOtaUpdate = () => {
     if (typeof window !== 'undefined' && window.MessengerBridge?.clearCacheAndReload) {
@@ -1669,10 +1695,13 @@ export default function SecureMessengerPage() {
         lastBgPollMsRef.current = nowMs;
       }
       try {
-        const clientVer =
-          (typeof window !== 'undefined' && window.MessengerBridge?.getAppVersion?.()) ||
-          loadedVersionRef.current ||
-          '1.5.3';
+        const nativeVer =
+          (typeof window !== 'undefined' && window.MessengerBridge?.getAppVersion?.()) || '';
+        const needsNativeUpgrade =
+          Boolean(nativeVer) && compareSemverClient(nativeVer, MIN_NATIVE_APK_VERSION) < 0;
+        const clientVer = needsNativeUpgrade
+          ? nativeVer
+          : loadedVersionRef.current || nativeVer || '1.5.4';
         const params = new URLSearchParams();
         if (lastSignalIsoRef.current) params.set('after', lastSignalIsoRef.current);
         params.set('cv', clientVer);
@@ -2456,11 +2485,10 @@ export default function SecureMessengerPage() {
               {(() => {
                 const nativeApkVer =
                   typeof window !== 'undefined' ? window.MessengerBridge?.getAppVersion?.() || '' : '';
-                const shownVer = nativeApkVer || settings.app_version;
                 const needsApkUpdate =
                   Boolean(nativeApkVer) &&
-                  Boolean(settings.app_version) &&
-                  nativeApkVer.replace(/^v/i, '') !== settings.app_version.replace(/^v/i, '');
+                  compareSemverClient(nativeApkVer, MIN_NATIVE_APK_VERSION) < 0;
+                const shownVer = needsApkUpdate ? nativeApkVer : settings.app_version || nativeApkVer;
                 return (
                   <>
                     <span

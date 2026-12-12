@@ -1050,7 +1050,9 @@ export async function updateDeviceReportedVersion(userId: string, version: strin
   if (!target) return;
 
   const parsed = parseDeviceOsVersion(target.bound_device_os);
-  if (parsed.installedVersion === cleanVer) return; // Already recorded — skip write
+  if (parsed.installedVersion && compareSemver(parsed.installedVersion, cleanVer) >= 0) {
+    return; // Never downgrade an already OTA-updated device back to a lower shell version
+  }
 
   const nextOs = attachDeviceVersion(target.bound_device_os || target.device_type, cleanVer);
   const nowIso = new Date().toISOString();
