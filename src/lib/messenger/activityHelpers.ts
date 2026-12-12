@@ -1,9 +1,11 @@
 export interface ParsedDailyUsage {
-  /** Real per-app totals for the day (excludes __hHH| hourly metadata keys) */
+  /** Real per-app totals for the day (excludes __hHH| and __live| metadata keys) */
   apps: Record<string, number>;
   /** Exact hour-by-hour per-app minutes (0..23 -> { AppName: mins }) from Android UsageEvents */
   hourly: Record<number, Record<string, number>>;
   hasHourlyData: boolean;
+  /** Most recent foreground app reported by the device (if available) */
+  currentApp: string | null;
 }
 
 export interface WindowUsageResult {
@@ -13,22 +15,37 @@ export interface WindowUsageResult {
 }
 
 const HOURLY_KEY_RE = /^__h(\d{2})\|(.+)$/;
+const LIVE_KEY_RE = /^__live\|(.+)$/;
 
 /**
  * Splits a raw `app_breakdown` JSONB map into:
- * - `apps`: real per-app daily totals (never including internal `__hHH|` keys)
+ * - `apps`: real per-app daily totals (never including internal `__hHH|` or `__live|` keys)
  * - `hourly`: hour-by-hour per-app breakdown (0..23) captured via Android UsageEvents
+ * - `currentApp`: exact app currently in foreground (from `__live|<AppName>`)
  */
 export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDailyUsage {
   const apps: Record<string, number> = {};
   const hourly: Record<number, Record<string, number>> = {};
   let hasHourlyData = false;
+  let currentApp: string | null = null;
+  let currentAppTs = -1;
 
   if (!raw || typeof raw !== 'object') {
-    return { apps, hourly, hasHourlyData };
+    return { apps, hourly, hasHourlyData, currentApp };
   }
 
   for (const [key, val] of Object.entries(raw)) {
+    const liveMatch = LIVE_KEY_RE.exec(key);
+    if (liveMatch) {
+      const ts = Number(val) || 0;
+      const appName = liveMatch[1].trim();
+      if (appName && ts >= currentAppTs) {
+        currentAppTs = ts;
+        currentApp = appName;
+      }
+      continue;
+    }
+
     const mins = Math.max(0, Math.round(Number(val) || 0));
     if (mins <= 0) continue;
 
@@ -43,17 +60,16 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
       }
     } else {
       const cleanName = key.trim();
-      if (!cleanName) continue;
-      // Preserve real app names; label legacy v1.2 bucket transparently
+      if (!cleanName || cleanName.startsWith('__')) continue;
       const displayName =
         cleanName.toLowerCase() === 'other apps' || cleanName.toLowerCase() === 'other app'
-          ? 'Other Apps (Old APK — Update v1.4)'
+          ? 'Other Apps (Old APK — Update v1.5)'
           : cleanName;
       apps[displayName] = (apps[displayName] || 0) + mins;
     }
   }
 
-  return { apps, hourly, hasHourlyData };
+  return { apps, hourly, hasHourlyData, currentApp };
 }
 
 /**

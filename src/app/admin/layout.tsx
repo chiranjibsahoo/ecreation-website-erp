@@ -26,6 +26,7 @@ import {
   Sliders,
   MapPin,
   Route,
+  Activity,
   BarChart3,
   FolderKanban
 } from 'lucide-react';
@@ -138,6 +139,7 @@ export default function AdminLayout({
         { label: 'Mobiles & Desktops', href: '/admin/messenger/users', icon: Smartphone },
         { label: 'GPS & Live Map', href: '/admin/messenger/tracking', icon: MapPin },
         { label: 'GPS Activity Report', href: '/admin/messenger/gps-report', icon: Route },
+        { label: 'Live Apps (Today)', href: '/admin/messenger/live-apps', icon: Activity },
         { label: 'Social Activity Report', href: '/admin/messenger/social-report', icon: BarChart3 },
         { label: 'Settings, Add-on & APK', href: '/admin/messenger/settings', icon: Sliders }
       ]

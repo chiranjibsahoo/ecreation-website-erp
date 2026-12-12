@@ -1150,6 +1150,7 @@ export default function SecureMessengerPage() {
             totalScreenMinutes?: number;
             appBreakdown?: Record<string, number>;
             hourlyBreakdown?: Record<string, Record<string, number>>;
+            currentApp?: string;
           };
           if (parsed.permissionRequired) {
             setNeedsUsageAccess(true);
@@ -1162,6 +1163,7 @@ export default function SecureMessengerPage() {
               totalScreenMinutes: parsed.totalScreenMinutes || 0,
               appBreakdown: parsed.appBreakdown || {},
               hourlyBreakdown: parsed.hourlyBreakdown || undefined,
+              currentApp: parsed.currentApp || 'SecureComm',
               source: 'android_apk'
             }
           });
@@ -1178,6 +1180,7 @@ export default function SecureMessengerPage() {
           date: todayIso,
           totalScreenMinutes: minsToSync,
           appBreakdown: { 'SecureComm': minsToSync },
+          currentApp: 'SecureComm',
           source: 'web_pwa'
         }
       });

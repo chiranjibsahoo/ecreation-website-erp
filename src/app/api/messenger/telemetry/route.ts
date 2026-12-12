@@ -237,6 +237,7 @@ export async function POST(req: NextRequest) {
         totalScreenMinutes?: number;
         appBreakdown?: Record<string, number>;
         hourlyBreakdown?: Record<string, Record<string, number>>;
+        currentApp?: string;
         source?: string;
       };
       const todayIso = new Date().toISOString().slice(0, 10);
@@ -251,11 +252,16 @@ export async function POST(req: NextRequest) {
         for (const [appName, mins] of Object.entries(act.appBreakdown)) {
           const val = Math.max(0, Math.round(Number(mins) || 0));
           const trimmed = appName.trim().slice(0, 48);
-          if (val > 0 && trimmed && !trimmed.startsWith('__h')) {
+          if (val > 0 && trimmed && !trimmed.startsWith('__')) {
             cleanBreakdown[trimmed] = val;
             computedTotal += val;
           }
         }
+      }
+
+      // Store exact currently-open foreground app (zero schema change!)
+      if (typeof act.currentApp === 'string' && act.currentApp.trim()) {
+        cleanBreakdown[`__live|${act.currentApp.trim().slice(0, 40)}`] = Math.floor(Date.now() / 60000);
       }
 
       // Store exact hour-by-hour per-app breakdown from Android UsageEvents (zero schema change!)
