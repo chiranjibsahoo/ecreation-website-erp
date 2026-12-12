@@ -75,6 +75,19 @@ public class UsageTracker {
         if (p.contains("meesho")) return "Meesho";
         if (p.contains("swiggy")) return "Swiggy";
         if (p.contains("zomato")) return "Zomato";
+        if (p.contains("ixigo")) return "Ixigo";
+        if (p.contains("makemytrip")) return "MakeMyTrip";
+        if (p.contains("irctc")) return "IRCTC";
+        if (p.contains("uber")) return "Uber";
+        if (p.contains("olacabs")) return "Ola";
+        if (p.contains("rapido")) return "Rapido";
+        if (p.contains("blinkit") || p.contains("grofers")) return "Blinkit";
+        if (p.contains("zepto")) return "Zepto";
+        if (p.contains("myntra")) return "Myntra";
+        if (p.contains("nykaa")) return "Nykaa";
+        if (p.contains("penpencil") || p.contains("physicswallah")) return "Physics Wallah";
+        if (p.contains("unacademy")) return "Unacademy";
+        if (p.contains("openai.chatgpt")) return "ChatGPT";
         if (p.contains("mxtech.videoplayer")) return "MX Player";
         if (p.contains("ludo")) return "Ludo King";
         if (p.contains("subwaysurf")) return "Subway Surfers";
@@ -246,16 +259,16 @@ public class UsageTracker {
                 long activeWinnerTs = 0L;
                 for (Map.Entry<String, Long> activeEntry : activeStart.entrySet()) {
                     long sTs = activeEntry.getValue();
-                    if (end > sTs) {
+                    if (end >= sTs) {
                         long dur = end - sTs;
-                        if (dur >= 2000L && dur <= 14400000L) {
+                        if (dur <= 14400000L) {
                             String label = resolveRealAppLabel(ctx, activeEntry.getKey());
                             if (sTs >= activeWinnerTs) {
                                 activeWinnerTs = sTs;
                                 activeWinnerLabel = label;
                             }
                             long countedDur = Math.max(dur, 60000L);
-                            grandTotalMs += dur;
+                            grandTotalMs += Math.max(dur, 1000L);
                             Long prev = totalsMs.get(label);
                             totalsMs.put(label, (prev == null ? 0L : prev) + countedDur);
                             lastCloseMin.put(label, nowMinOfDay);

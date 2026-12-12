@@ -380,7 +380,7 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   );
 }
 
-const MIN_NATIVE_APK_VERSION = '1.5.4';
+const MIN_NATIVE_APK_VERSION = '1.5.5';
 
 function compareSemverClient(a: string, b: string): number {
   const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -1313,7 +1313,9 @@ export default function SecureMessengerPage() {
         }
       }
 
-      // Web / iOS PWA fallback: sync active SecureComm minutes + exact open/close times
+      // Web / iOS PWA fallback: ONLY report SecureComm when actually visible in foreground!
+      // (Never overwrite live Android background app like Snapchat/Ixigo when WebView is hidden!)
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       const minsToSync = Math.max(1, webActiveMins);
       const nowD = new Date();
       const nowMin = nowD.getHours() * 60 + nowD.getMinutes();

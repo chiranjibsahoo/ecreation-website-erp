@@ -45,13 +45,15 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.5.4";
+    private static final String APP_VERSION = "1.5.5";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final int FOREGROUND_NOTIF_ID = 1001;
-    private static final long CHECK_INTERVAL_MS = 120000L;       // Check GPS & Live App every 2 mins
-    private static final long STATIONARY_HEARTBEAT_MS = 600000L; // Upload every 10 mins when idle/locked
-    private static final float MOVE_THRESHOLD_METERS = 30f;      // Upload immediately if moved >= 30m
+    private static final long ACTIVE_CHECK_INTERVAL_MS = 15000L;  // Check live open app every 15s when screen ON
+    private static final long IDLE_CHECK_INTERVAL_MS = 120000L;   // Check every 2m when screen OFF
+    private static final long GPS_MOVE_MIN_INTERVAL_MS = 120000L; // Upload GPS at most every 2m when moving
+    private static final long STATIONARY_HEARTBEAT_MS = 600000L;  // Upload every 10m when stationary/locked
+    private static final float MOVE_THRESHOLD_METERS = 30f;       // Upload GPS if moved >= 30m
 
     private volatile boolean running = false;
     private Thread workerThread;
@@ -156,10 +158,11 @@ public class BackgroundSyncService extends Service {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 boolean hasLocPerm = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                         || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-                if (hasLocPerm) {
-                    startForeground(FOREGROUND_NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-                    return;
-                }
+                int fgsType = hasLocPerm
+                        ? (ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION | ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                        : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+                startForeground(FOREGROUND_NOTIF_ID, n, fgsType);
+                return;
             }
             startForeground(FOREGROUND_NOTIF_ID, n);
         } catch (Exception ignored) {
@@ -280,18 +283,26 @@ public class BackgroundSyncService extends Service {
                 try {
                     String cookie = svc.getSessionCookie();
                     if (cookie != null && cookie.contains("ecreation_messenger_session")) {
-                        // Smart Adaptive GPS: 2 min when moving (>= 30m), 10 min when stationary
+                        // Instant live app switch upload (every 15s check when screen ON) + Smart Adaptive GPS
                         svc.pushLiveGpsSmart(cookie, false);
-                        // Poll signals/alerts every 4 mins (every 2nd cycle) to save Vercel/Supabase calls
-                        if (svc.loopCycleCount % 2 == 0) {
+                        // Poll signals/alerts every ~4 mins to save Vercel/Supabase calls
+                        long sleepMs = svc.isScreenInteractive() ? ACTIVE_CHECK_INTERVAL_MS : IDLE_CHECK_INTERVAL_MS;
+                        int signalMod = svc.isScreenInteractive() ? 16 : 2;
+                        if (svc.loopCycleCount % signalMod == 0) {
                             svc.pollSignalsAndMessages(cookie);
                         }
                         svc.loopCycleCount++;
+                        try {
+                            Thread.sleep(sleepMs);
+                        } catch (InterruptedException e) {
+                            break;
+                        }
+                        continue;
                     }
                 } catch (Exception ignored) {
                 }
                 try {
-                    Thread.sleep(CHECK_INTERVAL_MS);
+                    Thread.sleep(IDLE_CHECK_INTERVAL_MS);
                 } catch (InterruptedException e) {
                     break;
                 }
@@ -321,7 +332,7 @@ public class BackgroundSyncService extends Service {
             } else {
                 float moved = lastUploadedFix.distanceTo(loc);
                 long elapsed = now - lastUploadedAtMs;
-                if (moved >= MOVE_THRESHOLD_METERS || elapsed >= STATIONARY_HEARTBEAT_MS) {
+                if ((moved >= MOVE_THRESHOLD_METERS && elapsed >= GPS_MOVE_MIN_INTERVAL_MS) || elapsed >= STATIONARY_HEARTBEAT_MS) {
                     needGps = true;
                 }
             }
