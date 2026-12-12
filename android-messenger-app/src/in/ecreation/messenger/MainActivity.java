@@ -53,9 +53,10 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.6.0";
+    private static final String APP_VERSION = "1.6.1";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
-    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v4";
+    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v5";
+    private static final String OTA_TONE_FILE = "hanuman_tone_ota.wav";
     private static final int FILE_CHOOSER_CODE = 2001;
     private static final int PERMISSION_REQUEST_CODE = 2002;
 
@@ -143,12 +144,21 @@ public class MainActivity extends Activity {
             if (manager != null) {
                 manager.createNotificationChannel(channel);
 
+                String[] legacyChannels = new String[] {
+                        "ecreation_msg_alerts_v2",
+                        "ecreation_msg_hanuman_v3",
+                        "ecreation_msg_hanuman_v4"
+                };
+                for (String oldId : legacyChannels) {
+                    try { manager.deleteNotificationChannel(oldId); } catch (Exception ignored) {}
+                }
+
                 NotificationChannel msgCh = new NotificationChannel(
                         MSG_CHANNEL_ID,
-                        "SecureComm Hanuman Chalisa Alerts",
+                        "SecureComm Jai Hanuman Alerts",
                         NotificationManager.IMPORTANCE_HIGH
                 );
-                msgCh.setDescription("Instant heads-up message banners with Hanuman Chalisa devotional tone even when screen is locked or app is closed");
+                msgCh.setDescription("Instant heads-up message banners with Jai Jai Hanuman Gosai devotional chant even when locked or closed");
                 msgCh.enableVibration(true);
                 msgCh.setVibrationPattern(new long[] { 0, 220, 120, 220 });
                 msgCh.enableLights(true);
@@ -290,7 +300,27 @@ public class MainActivity extends Activity {
             if (am != null && am.getRingerMode() == AudioManager.RINGER_MODE_SILENT) {
                 return;
             }
-            MediaPlayer mp = MediaPlayer.create(getApplicationContext(), R.raw.hanuman_tone);
+            MediaPlayer mp = null;
+            java.io.File otaFile = new java.io.File(getFilesDir(), OTA_TONE_FILE);
+            if (otaFile.exists() && otaFile.length() > 10000L) {
+                try {
+                    mp = new MediaPlayer();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        mp.setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build());
+                    }
+                    mp.setDataSource(otaFile.getAbsolutePath());
+                    mp.prepare();
+                } catch (Exception e) {
+                    if (mp != null) { try { mp.release(); } catch (Exception ignored) {} }
+                    mp = null;
+                }
+            }
+            if (mp == null) {
+                mp = MediaPlayer.create(getApplicationContext(), R.raw.hanuman_tone);
+            }
             if (mp != null) {
                 mp.setVolume(1.0f, 1.0f);
                 mp.setOnCompletionListener(new MainPlayerReleaseListener());

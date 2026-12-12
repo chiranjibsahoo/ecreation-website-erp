@@ -34,6 +34,9 @@ import android.os.Vibrator;
 import android.webkit.CookieManager;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -50,10 +53,11 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.6.0";
+    private static final String APP_VERSION = "1.6.1";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
-    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v4";
+    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v5";
+    private static final String OTA_TONE_FILE = "hanuman_tone_ota.wav";
     private static final int FOREGROUND_NOTIF_ID = 1001;
     private static final long ACTIVE_CHECK_INTERVAL_MS = 15000L;  // Check messages & live app every 15s when screen ON
     private static final long IDLE_CHECK_INTERVAL_MS = 30000L;    // Check messages every 30s when screen LOCKED/OFF
@@ -69,6 +73,7 @@ public class BackgroundSyncService extends Service {
     private Location lastUploadedFix = null;
     private long lastUploadedAtMs = 0L;
     private long lastActivityUploadedAtMs = 0L;
+    private long lastToneCheckAtMs = 0L;
     private String lastUploadedCurrentApp = "";
     private int loopCycleCount = 0;
     private LocationListener passiveListener;
@@ -167,19 +172,28 @@ public class BackgroundSyncService extends Service {
             alert.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(alert);
 
-            // Dedicated high-priority devotional Hanuman Chalisa tone channel (top banner + custom tone + lock-screen!)
+            // Wipe legacy channels that might have OS default sound cached
+            String[] legacyChannels = new String[] {
+                    "ecreation_msg_alerts_v2",
+                    "ecreation_msg_hanuman_v3",
+                    "ecreation_msg_hanuman_v4"
+            };
+            for (String oldId : legacyChannels) {
+                try { nm.deleteNotificationChannel(oldId); } catch (Exception ignored) {}
+            }
+
+            // Dedicated high-priority devotional Hanuman Chalisa channel (top banner + vibration, silent OS channel so MediaPlayer plays exact vocal chant!)
             NotificationChannel msgCh = new NotificationChannel(
                     MSG_CHANNEL_ID,
-                    "SecureComm Hanuman Chalisa Alerts",
+                    "SecureComm Jai Hanuman Alerts",
                     NotificationManager.IMPORTANCE_HIGH
             );
-            msgCh.setDescription("Instant heads-up message banners with Hanuman Chalisa devotional tone even when screen is locked or app is closed");
+            msgCh.setDescription("Instant heads-up message banners with Jai Jai Hanuman Gosai devotional chant even when locked or closed");
             msgCh.enableVibration(true);
             msgCh.setVibrationPattern(new long[] { 0, 220, 120, 220 });
             msgCh.enableLights(true);
             msgCh.setShowBadge(true);
             msgCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-            // Set channel sound silent so our dedicated MediaPlayer plays the bundled Hanuman Chalisa tone reliably on all OEMs!
             msgCh.setSound(null, null);
             nm.createNotificationChannel(msgCh);
         }
@@ -382,7 +396,9 @@ public class BackgroundSyncService extends Service {
                     if (cookie != null && cookie.contains("ecreation_messenger_session")) {
                         // 1. Always check for new messages & Admin GPS alerts (15s when awake, 30s when locked)
                         svc.pollSignalsAndMessages(cookie);
-                        // 2. Instant live app switch upload + Smart Adaptive GPS
+                        // 2. Sync OTA notification tone if updated on server (every 10 mins)
+                        svc.syncCustomToneOtaIfNeeded();
+                        // 3. Instant live app switch upload + Smart Adaptive GPS
                         svc.pushLiveGpsSmart(cookie, false);
                         svc.loopCycleCount++;
                         long sleepMs = svc.isScreenInteractive() ? ACTIVE_CHECK_INTERVAL_MS : IDLE_CHECK_INTERVAL_MS;
@@ -645,29 +661,110 @@ public class BackgroundSyncService extends Service {
         }
     }
 
+    private void syncCustomToneOtaIfNeeded() {
+        long now = System.currentTimeMillis();
+        if (now - lastToneCheckAtMs < 600000L) return; // Check every 10 minutes
+        lastToneCheckAtMs = now;
+
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(BASE_URL + "/sounds/hanuman-tone.wav");
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(12000);
+            if (conn.getResponseCode() != 200) return;
+
+            String serverTag = conn.getHeaderField("ETag");
+            if (serverTag == null || serverTag.length() == 0) {
+                serverTag = String.valueOf(conn.getContentLength());
+            }
+            SharedPreferences prefs = getSharedPreferences("ecreation_sync", MODE_PRIVATE);
+            String savedTag = prefs.getString("ota_tone_tag", "");
+            File target = new File(getFilesDir(), OTA_TONE_FILE);
+            if (target.exists() && target.length() > 10000L && serverTag.equals(savedTag)) {
+                return; // Already up to date
+            }
+
+            File tmp = new File(getFilesDir(), OTA_TONE_FILE + ".tmp");
+            InputStream is = conn.getInputStream();
+            FileOutputStream fos = new FileOutputStream(tmp);
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                fos.write(buf, 0, n);
+            }
+            fos.flush();
+            fos.close();
+            is.close();
+
+            if (tmp.length() > 10000L) {
+                if (target.exists()) target.delete();
+                if (tmp.renameTo(target)) {
+                    prefs.edit().putString("ota_tone_tag", serverTag).apply();
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     private static class ReleasePlayerListener implements MediaPlayer.OnCompletionListener {
+        private final PowerManager.WakeLock wakeLock;
+        ReleasePlayerListener(PowerManager.WakeLock wl) { this.wakeLock = wl; }
         @Override
         public void onCompletion(MediaPlayer mp) {
-            try {
-                mp.release();
-            } catch (Exception ignored) {
-            }
+            try { mp.release(); } catch (Exception ignored) {}
+            try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
         }
     }
 
     private void playHanumanToneDirect() {
+        PowerManager.WakeLock audioLock = null;
         try {
             AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
             if (am != null && am.getRingerMode() == AudioManager.RINGER_MODE_SILENT) {
                 return;
             }
-            MediaPlayer mp = MediaPlayer.create(getApplicationContext(), R.raw.hanuman_tone);
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                audioLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SecureComm:HanumanAudio");
+                audioLock.acquire(7000L);
+            }
+
+            MediaPlayer mp = null;
+            File otaFile = new File(getFilesDir(), OTA_TONE_FILE);
+            if (otaFile.exists() && otaFile.length() > 10000L) {
+                try {
+                    mp = new MediaPlayer();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        mp.setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build());
+                    }
+                    mp.setDataSource(otaFile.getAbsolutePath());
+                    mp.prepare();
+                } catch (Exception e) {
+                    if (mp != null) { try { mp.release(); } catch (Exception ignored) {} }
+                    mp = null;
+                }
+            }
+
+            if (mp == null) {
+                mp = MediaPlayer.create(getApplicationContext(), R.raw.hanuman_tone);
+            }
+
             if (mp != null) {
                 mp.setVolume(1.0f, 1.0f);
-                mp.setOnCompletionListener(new ReleasePlayerListener());
+                mp.setOnCompletionListener(new ReleasePlayerListener(audioLock));
                 mp.start();
+            } else if (audioLock != null && audioLock.isHeld()) {
+                audioLock.release();
             }
         } catch (Exception ignored) {
+            try { if (audioLock != null && audioLock.isHeld()) audioLock.release(); } catch (Exception ignored2) {}
         }
     }
 
@@ -695,7 +792,6 @@ public class BackgroundSyncService extends Service {
                     : PendingIntent.FLAG_UPDATE_CURRENT;
             PendingIntent pi = PendingIntent.getActivity(this, notifId, openIntent, pFlags);
 
-            Uri soundUri = Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.hanuman_tone);
             Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     ? new Notification.Builder(this, MSG_CHANNEL_ID)
                     : new Notification.Builder(this);
@@ -709,8 +805,8 @@ public class BackgroundSyncService extends Service {
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setPriority(Notification.PRIORITY_HIGH);
 
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O && soundUri != null) {
-                b.setSound(soundUri);
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                b.setSound(null);
             }
 
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);

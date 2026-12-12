@@ -529,7 +529,7 @@ export default function SecureMessengerPage() {
     const unlockAudio = () => {
       try {
         if (!hanumanAudioRef.current && typeof Audio !== 'undefined') {
-          const pre = new Audio('/sounds/hanuman-tone.wav?v=3');
+          const pre = new Audio('/sounds/hanuman-tone.wav?v=4');
           pre.preload = 'auto';
           pre.load();
           hanumanAudioRef.current = pre;
@@ -574,7 +574,7 @@ export default function SecureMessengerPage() {
       }
     }
     try {
-      const audio = hanumanAudioRef.current || new Audio('/sounds/hanuman-tone.wav?v=3');
+      const audio = hanumanAudioRef.current || new Audio('/sounds/hanuman-tone.wav?v=4');
       hanumanAudioRef.current = audio;
       audio.currentTime = 0;
       audio.volume = 0.9;
@@ -1751,7 +1751,7 @@ export default function SecureMessengerPage() {
           Boolean(nativeVer) && compareSemverClient(nativeVer, MIN_NATIVE_APK_VERSION) < 0;
         const clientVer = needsNativeUpgrade
           ? nativeVer
-          : loadedVersionRef.current || nativeVer || '1.6.0';
+          : loadedVersionRef.current || nativeVer || '1.6.1';
         const params = new URLSearchParams();
         if (lastSignalIsoRef.current) params.set('after', lastSignalIsoRef.current);
         params.set('cv', clientVer);
@@ -2068,6 +2068,22 @@ export default function SecureMessengerPage() {
   };
 
   const subscribeWebPush = useCallback(async () => {
+    // Inside Android APK, BackgroundSyncService handles offline/closed notifications natively
+    // with the Jai Jai Hanuman Gosai chant — disable Web Push so Chrome never fires a default ding!
+    if (typeof window !== 'undefined' && window.MessengerBridge) {
+      try {
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          for (const r of regs) {
+            const existing = await r.pushManager?.getSubscription?.();
+            if (existing) await existing.unsubscribe().catch(() => {});
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return false;
+    }
     if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
       return false;
     }
