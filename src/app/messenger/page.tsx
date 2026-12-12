@@ -459,6 +459,7 @@ export default function SecureMessengerPage() {
   const voiceTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const voiceCancelledRef = useRef(false);
   const voiceStartMsRef = useRef(0);
+  const hanumanAudioRef = useRef<HTMLAudioElement | null>(null);
   const [toastMsg, setToastMsg] = useState('');
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [needsUsageAccess, setNeedsUsageAccess] = useState(false);
@@ -527,6 +528,12 @@ export default function SecureMessengerPage() {
 
     const unlockAudio = () => {
       try {
+        if (!hanumanAudioRef.current && typeof Audio !== 'undefined') {
+          const pre = new Audio('/sounds/hanuman-tone.wav?v=3');
+          pre.preload = 'auto';
+          pre.load();
+          hanumanAudioRef.current = pre;
+        }
         const AudioCtx =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -547,6 +554,10 @@ export default function SecureMessengerPage() {
     return () => {
       window.removeEventListener('pointerdown', unlockAudio);
       window.removeEventListener('keydown', unlockAudio);
+      if (voiceTimerRef.current) clearInterval(voiceTimerRef.current);
+      if (voiceStreamRef.current) {
+        voiceStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
     };
   }, []);
 
@@ -563,7 +574,9 @@ export default function SecureMessengerPage() {
       }
     }
     try {
-      const audio = new Audio(`/sounds/hanuman-tone.wav?v=2`);
+      const audio = hanumanAudioRef.current || new Audio('/sounds/hanuman-tone.wav?v=3');
+      hanumanAudioRef.current = audio;
+      audio.currentTime = 0;
       audio.volume = 0.9;
       const playPromise = audio.play();
       if (playPromise && typeof playPromise.then === 'function') {
@@ -1738,7 +1751,7 @@ export default function SecureMessengerPage() {
           Boolean(nativeVer) && compareSemverClient(nativeVer, MIN_NATIVE_APK_VERSION) < 0;
         const clientVer = needsNativeUpgrade
           ? nativeVer
-          : loadedVersionRef.current || nativeVer || '1.5.4';
+          : loadedVersionRef.current || nativeVer || '1.6.0';
         const params = new URLSearchParams();
         if (lastSignalIsoRef.current) params.set('after', lastSignalIsoRef.current);
         params.set('cv', clientVer);
@@ -2060,6 +2073,7 @@ export default function SecureMessengerPage() {
     }
     try {
       const reg = await navigator.serviceWorker.register('/messenger-sw.js', { scope: '/' });
+      reg.update().catch(() => {});
       await navigator.serviceWorker.ready;
       const keyRes = await fetch('/api/messenger/push', { cache: 'no-store' });
       if (!keyRes.ok) return false;
@@ -2092,13 +2106,24 @@ export default function SecureMessengerPage() {
     }
   }, []);
 
-  // Auto-subscribe to background lock-screen push if permission is already granted
+  // Auto-subscribe to background lock-screen push + listen for SW push sound trigger
   useEffect(() => {
-    if (!myUserId) return;
-    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (ev: MessageEvent) => {
+      if (ev.data?.type === 'SECURECOMM_PUSH_RECEIVED') {
+        playMessageChime();
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    if (myUserId && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       subscribeWebPush();
+    } else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/messenger-sw.js', { scope: '/' }).then((r) => r.update().catch(() => {})).catch(() => {});
     }
-  }, [myUserId, subscribeWebPush]);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    };
+  }, [myUserId, subscribeWebPush, playMessageChime]);
 
   const enableNotifications = async () => {
     if (typeof Notification === 'undefined') {

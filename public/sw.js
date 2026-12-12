@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ecreation-erp-v2.4.0';
+const CACHE_NAME = 'ecreation-erp-v2.6.0';
 const APP_SHELL = ['/admin', '/login', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
