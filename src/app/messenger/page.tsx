@@ -139,6 +139,7 @@ declare global {
     MessengerBridge?: {
       notifyIncomingCall: (caller: string, mode: string) => void;
       notifyNewMessage?: (title: string, body: string) => void;
+      playHanumanTone?: () => void;
       getAppVersion: () => string;
       clearCacheAndReload: () => void;
       hasUsageStatsPermission?: () => boolean;
@@ -381,6 +382,8 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
 }
 
 const MIN_NATIVE_APK_VERSION = '1.0.0';
+const MAX_VOICE_SECONDS = 30;
+const MAX_VOICE_BYTES = 350 * 1024; // 350 KB security & bandwidth cap
 
 function compareSemverClient(a: string, b: string): number {
   const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -448,6 +451,14 @@ export default function SecureMessengerPage() {
     preview: string;
   } | null>(null);
   const [forwardingMsg, setForwardingMsg] = useState<ChatMessage | null>(null);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
+  const voiceTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const voiceCancelledRef = useRef(false);
+  const voiceStartMsRef = useRef(0);
   const [toastMsg, setToastMsg] = useState('');
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [needsUsageAccess, setNeedsUsageAccess] = useState(false);
@@ -542,13 +553,22 @@ export default function SecureMessengerPage() {
   // Devotional Hanuman Chalisa-inspired notification chime when a new message arrives
   const playMessageChime = useCallback(() => {
     if (!soundEnabledRef.current) return;
+    // Prefer Native Android MediaPlayer so Hanuman Chalisa tone plays reliably without WebView blocks
+    if (typeof window !== 'undefined' && window.MessengerBridge?.playHanumanTone) {
+      try {
+        window.MessengerBridge.playHanumanTone();
+        return;
+      } catch {
+        // fall through to HTML5 Audio
+      }
+    }
     try {
-      const audio = new Audio('/sounds/hanuman-tone.wav');
-      audio.volume = 0.85;
+      const audio = new Audio(`/sounds/hanuman-tone.wav?v=2`);
+      audio.volume = 0.9;
       const playPromise = audio.play();
       if (playPromise && typeof playPromise.then === 'function') {
         playPromise.catch(() => {
-          // Fallback to Web Audio if HTMLAudio is blocked
+          // Fallback to Web Audio if blocked
         });
         return;
       }
@@ -2242,6 +2262,129 @@ export default function SecureMessengerPage() {
     showToast(`Forwarded to ${targetLabel}!`);
   };
 
+  const stopVoiceRecording = (cancel: boolean) => {
+    voiceCancelledRef.current = cancel;
+    if (voiceTimerRef.current) {
+      clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    setIsRecordingVoice(false);
+    setVoiceSeconds(0);
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        // ignore
+      }
+    }
+    mediaRecorderRef.current = null;
+    if (voiceStreamRef.current) {
+      voiceStreamRef.current.getTracks().forEach((t) => t.stop());
+      voiceStreamRef.current = null;
+    }
+    if (cancel) {
+      voiceChunksRef.current = [];
+      showToast('Voice recording cancelled.');
+    }
+  };
+
+  const startVoiceRecording = async () => {
+    if (sending || isRecordingVoice) return;
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showToast('Voice recording is not supported on this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      voiceStreamRef.current = stream;
+      voiceChunksRef.current = [];
+      voiceCancelledRef.current = false;
+      voiceStartMsRef.current = Date.now();
+
+      const candidates = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+        'audio/ogg'
+      ];
+      const chosenMime =
+        candidates.find((m) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(m)) ||
+        '';
+      const recorder = chosenMime
+        ? new MediaRecorder(stream, { mimeType: chosenMime, audioBitsPerSecond: 24000 })
+        : new MediaRecorder(stream, { audioBitsPerSecond: 24000 });
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          voiceChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const wasCancelled = voiceCancelledRef.current;
+        const chunks = voiceChunksRef.current;
+        voiceChunksRef.current = [];
+        if (voiceStreamRef.current) {
+          voiceStreamRef.current.getTracks().forEach((t) => t.stop());
+          voiceStreamRef.current = null;
+        }
+        if (wasCancelled || chunks.length === 0) return;
+
+        const durSec = Math.max(
+          1,
+          Math.min(MAX_VOICE_SECONDS, Math.round((Date.now() - voiceStartMsRef.current) / 1000))
+        );
+        const rawMime = (recorder.mimeType || chosenMime || 'audio/webm').split(';')[0].trim();
+        const blob = new Blob(chunks, { type: rawMime });
+        if (blob.size < 400) {
+          showToast('Voice note too short — hold & speak for at least 1 second.');
+          return;
+        }
+        if (blob.size > MAX_VOICE_BYTES) {
+          showToast('Voice note exceeded 350 KB limit. Please keep it under 30 seconds.');
+          return;
+        }
+
+        const ext = rawMime.includes('mp4') ? 'm4a' : rawMime.includes('ogg') ? 'ogg' : 'webm';
+        const reader = new FileReader();
+        reader.onload = async () => {
+          const dataUrl = String(reader.result || '');
+          if (!dataUrl) return;
+          await sendPayload({
+            text: '',
+            messageType: 'document',
+            fileName: `Voice Note (${durSec}s).${ext}`,
+            fileMime: rawMime,
+            fileSize: blob.size,
+            fileData: dataUrl
+          });
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      recorder.start(250);
+      setIsRecordingVoice(true);
+      setVoiceSeconds(0);
+
+      voiceTimerRef.current = setInterval(() => {
+        setVoiceSeconds((prev) => {
+          const next = prev + 1;
+          if (next >= MAX_VOICE_SECONDS) {
+            showToast(`Max ${MAX_VOICE_SECONDS}s limit reached — sending voice message!`);
+            stopVoiceRecording(false);
+            return MAX_VOICE_SECONDS;
+          }
+          return next;
+        });
+      }, 1000);
+    } catch {
+      showToast('Microphone permission denied. Please allow microphone access to send voice messages.');
+    }
+  };
+
   const handleSendText = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft.trim() || sending) return;
@@ -2957,22 +3100,44 @@ export default function SecureMessengerPage() {
                       </div>
                     )}
 
-                    {msg.message_type === 'document' && msg.file_data && (
-                      <a
-                        href={msg.file_data}
-                        download={msg.file_name || 'document'}
-                        className="mb-1.5 flex items-center gap-2.5 rounded-xl border border-emerald-200/80 bg-black/5 px-3 py-2.5 transition hover:bg-black/10"
-                      >
-                        <FileText className="h-6 w-6 shrink-0 text-[#075E54]" />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-semibold text-slate-900">
-                            {msg.file_name || 'Document'}
-                          </p>
-                          <p className="text-[10px] text-slate-500">{formatBytes(msg.file_size)}</p>
+                    {msg.message_type === 'document' &&
+                      msg.file_data &&
+                      (msg.file_mime?.toLowerCase().startsWith('audio/') ? (
+                        <div className="mb-1.5 rounded-xl border border-emerald-200/80 bg-black/5 px-3 py-2">
+                          <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
+                            <span className="inline-flex items-center gap-1.5 font-bold text-[#075E54]">
+                              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#00A884] text-white">
+                                <Mic className="h-3 w-3" />
+                              </span>
+                              {msg.file_name?.replace(/\.(webm|m4a|ogg|mp4)$/i, '') || 'Voice Note'}
+                            </span>
+                            <span className="text-[10px] font-medium text-slate-500">
+                              {formatBytes(msg.file_size)}
+                            </span>
+                          </div>
+                          <audio
+                            controls
+                            preload="metadata"
+                            src={msg.file_data}
+                            className="h-9 w-full min-w-[210px] sm:min-w-[240px]"
+                          />
                         </div>
-                        <Download className="h-4 w-4 shrink-0 text-[#075E54]" />
-                      </a>
-                    )}
+                      ) : (
+                        <a
+                          href={msg.file_data}
+                          download={msg.file_name || 'document'}
+                          className="mb-1.5 flex items-center gap-2.5 rounded-xl border border-emerald-200/80 bg-black/5 px-3 py-2.5 transition hover:bg-black/10"
+                        >
+                          <FileText className="h-6 w-6 shrink-0 text-[#075E54]" />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-semibold text-slate-900">
+                              {msg.file_name || 'Document'}
+                            </p>
+                            <p className="text-[10px] text-slate-500">{formatBytes(msg.file_size)}</p>
+                          </div>
+                          <Download className="h-4 w-4 shrink-0 text-[#075E54]" />
+                        </a>
+                      ))}
 
                     {cleanBody && (
                       <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">
@@ -3097,6 +3262,43 @@ export default function SecureMessengerPage() {
               </span>
               {sending && <span className="shrink-0 text-emerald-700">Uploading...</span>}
             </div>
+            {isRecordingVoice ? (
+              <div className="flex w-full items-center gap-2 px-3 py-2.5 sm:px-4">
+                <button
+                  type="button"
+                  onClick={() => stopVoiceRecording(true)}
+                  title="Cancel voice recording"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-100 text-rose-600 transition hover:bg-rose-200 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+                <div className="flex min-w-0 flex-1 flex-col gap-1 rounded-full border border-rose-200 bg-white px-3.5 py-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-rose-600">
+                      <span className="h-2 w-2 rounded-full bg-rose-600 animate-ping" />
+                      Recording Voice...
+                    </span>
+                    <span className="font-mono font-black text-rose-600">
+                      0:{String(voiceSeconds).padStart(2, '0')} / 0:{MAX_VOICE_SECONDS}
+                    </span>
+                  </div>
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-rose-100">
+                    <div
+                      className="h-full rounded-full bg-rose-600 transition-all duration-300"
+                      style={{ width: `${Math.min(100, (voiceSeconds / MAX_VOICE_SECONDS) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => stopVoiceRecording(false)}
+                  title="Send Voice Message"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow-md transition hover:bg-[#008F6F] cursor-pointer"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
             <form
               onSubmit={handleSendText}
               className="flex w-full min-w-0 items-center gap-1.5 px-2 pt-2 sm:gap-2 sm:px-4 sm:py-2.5"
@@ -3151,15 +3353,29 @@ export default function SecureMessengerPage() {
                 className="min-w-0 w-full flex-1 rounded-full border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-[#00A884] sm:px-4 sm:py-2.5"
               />
 
-              <button
-                type="submit"
-                aria-label="Send message"
-                disabled={!draft.trim() || sending}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow-md transition hover:bg-[#008F6F] disabled:bg-[#00A884]/45"
-              >
-                <Send className="h-4 w-4" />
-              </button>
+              {draft.trim().length > 0 ? (
+                <button
+                  type="submit"
+                  aria-label="Send message"
+                  disabled={sending}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#00A884] text-white shadow-md transition hover:bg-[#008F6F] disabled:bg-[#00A884]/45 cursor-pointer"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="Record voice message (max 30s)"
+                  disabled={sending}
+                  onClick={startVoiceRecording}
+                  title="Record Voice Message (Max 30s)"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#075E54] text-white shadow-md transition hover:bg-[#008F6F] disabled:opacity-45 cursor-pointer"
+                >
+                  <Mic className="h-4 w-4" />
+                </button>
+              )}
             </form>
+            )}
           </div>
         </section>
       </div>

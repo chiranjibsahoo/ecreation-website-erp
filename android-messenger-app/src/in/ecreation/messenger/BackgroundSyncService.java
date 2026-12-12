@@ -16,6 +16,8 @@ import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.net.Uri;
@@ -48,10 +50,10 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.5.9";
+    private static final String APP_VERSION = "1.5.10";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
-    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v3";
+    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v4";
     private static final int FOREGROUND_NOTIF_ID = 1001;
     private static final long ACTIVE_CHECK_INTERVAL_MS = 15000L;  // Check messages & live app every 15s when screen ON
     private static final long IDLE_CHECK_INTERVAL_MS = 30000L;    // Check messages every 30s when screen LOCKED/OFF
@@ -168,7 +170,7 @@ public class BackgroundSyncService extends Service {
             // Dedicated high-priority devotional Hanuman Chalisa tone channel (top banner + custom tone + lock-screen!)
             NotificationChannel msgCh = new NotificationChannel(
                     MSG_CHANNEL_ID,
-                    "SecureComm Devotional Message Alerts",
+                    "SecureComm Hanuman Chalisa Alerts",
                     NotificationManager.IMPORTANCE_HIGH
             );
             msgCh.setDescription("Instant heads-up message banners with Hanuman Chalisa devotional tone even when screen is locked or app is closed");
@@ -177,12 +179,8 @@ public class BackgroundSyncService extends Service {
             msgCh.enableLights(true);
             msgCh.setShowBadge(true);
             msgCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-            Uri customSound = Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.hanuman_tone);
-            AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build();
-            msgCh.setSound(customSound, attrs);
+            // Set channel sound silent so our dedicated MediaPlayer plays the bundled Hanuman Chalisa tone reliably on all OEMs!
+            msgCh.setSound(null, null);
             nm.createNotificationChannel(msgCh);
         }
     }
@@ -647,10 +645,38 @@ public class BackgroundSyncService extends Service {
         }
     }
 
+    private static class ReleasePlayerListener implements MediaPlayer.OnCompletionListener {
+        @Override
+        public void onCompletion(MediaPlayer mp) {
+            try {
+                mp.release();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void playHanumanToneDirect() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null && am.getRingerMode() == AudioManager.RINGER_MODE_SILENT) {
+                return;
+            }
+            MediaPlayer mp = MediaPlayer.create(getApplicationContext(), R.raw.hanuman_tone);
+            if (mp != null) {
+                mp.setVolume(1.0f, 1.0f);
+                mp.setOnCompletionListener(new ReleasePlayerListener());
+                mp.start();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private void showMessageHeadsUpNotification(String title, String body, int notifId) {
         try {
             // Wake lock screen briefly (just like iPhone!) so banner is immediately visible
             wakeScreenBriefly();
+            // Play Hanuman Chalisa devotional tone directly (works 100% across Xiaomi/Samsung/Vivo/Oppo/Pixel!)
+            playHanumanToneDirect();
             // 1. Crisp 1-time vibration + notification chime (works even when app closed & screen locked!)
             Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (v != null) {

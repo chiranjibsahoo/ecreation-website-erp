@@ -120,6 +120,34 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'File sharing is disabled by Admin.' }, { status: 403 });
     }
 
+    const ALLOWED_VOICE_MIMES = new Set([
+      'audio/webm',
+      'audio/ogg',
+      'audio/mp4',
+      'audio/aac',
+      'audio/mpeg',
+      'audio/wav',
+      'audio/x-m4a'
+    ]);
+    const baseMime = fileMime.toLowerCase().split(';')[0].trim();
+    const isVoiceMessage = messageType === 'document' && baseMime.startsWith('audio/');
+    const MAX_VOICE_BYTES = 350 * 1024; // 350 KB hard cap (~30s compressed voice note)
+
+    if (isVoiceMessage) {
+      if (!ALLOWED_VOICE_MIMES.has(baseMime)) {
+        return NextResponse.json(
+          { error: 'Unsupported audio format for voice message.' },
+          { status: 400 }
+        );
+      }
+      if (fileSize > MAX_VOICE_BYTES || fileData.length > 520_000) {
+        return NextResponse.json(
+          { error: 'Voice message exceeds the 30-second / 350 KB security limit.' },
+          { status: 413 }
+        );
+      }
+    }
+
     const maxBytes = Math.max(1, settings.max_file_mb || 10) * 1024 * 1024;
     if (fileSize > maxBytes) {
       return NextResponse.json(
@@ -171,6 +199,8 @@ export async function POST(req: NextRequest) {
       const kindLabel =
         messageType === 'image'
           ? 'Sent you a photo — tap to view'
+          : isVoiceMessage
+          ? 'Sent you a voice message — tap to listen'
           : messageType === 'document'
           ? `Sent you a document (${fileName || 'file'}) — tap to open`
           : 'Sent you a new message — tap to open';

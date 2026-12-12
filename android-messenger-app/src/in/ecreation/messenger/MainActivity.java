@@ -17,6 +17,8 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.BatteryManager;
@@ -51,9 +53,9 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.5.9";
+    private static final String APP_VERSION = "1.5.10";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
-    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v3";
+    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v4";
     private static final int FILE_CHOOSER_CODE = 2001;
     private static final int PERMISSION_REQUEST_CODE = 2002;
 
@@ -143,7 +145,7 @@ public class MainActivity extends Activity {
 
                 NotificationChannel msgCh = new NotificationChannel(
                         MSG_CHANNEL_ID,
-                        "SecureComm Devotional Message Alerts",
+                        "SecureComm Hanuman Chalisa Alerts",
                         NotificationManager.IMPORTANCE_HIGH
                 );
                 msgCh.setDescription("Instant heads-up message banners with Hanuman Chalisa devotional tone even when screen is locked or app is closed");
@@ -152,12 +154,7 @@ public class MainActivity extends Activity {
                 msgCh.enableLights(true);
                 msgCh.setShowBadge(true);
                 msgCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-                Uri customSound = Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.hanuman_tone);
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build();
-                msgCh.setSound(customSound, attrs);
+                msgCh.setSound(null, null);
                 manager.createNotificationChannel(msgCh);
             }
         }
@@ -277,8 +274,35 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static class MainPlayerReleaseListener implements MediaPlayer.OnCompletionListener {
+        @Override
+        public void onCompletion(MediaPlayer mp) {
+            try {
+                mp.release();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    void playHanumanToneDirect() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null && am.getRingerMode() == AudioManager.RINGER_MODE_SILENT) {
+                return;
+            }
+            MediaPlayer mp = MediaPlayer.create(getApplicationContext(), R.raw.hanuman_tone);
+            if (mp != null) {
+                mp.setVolume(1.0f, 1.0f);
+                mp.setOnCompletionListener(new MainPlayerReleaseListener());
+                mp.start();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     void triggerMessageNotification(String title, String body) {
         try {
+            playHanumanToneDirect();
             Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (vibrator != null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -565,6 +589,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void notifyNewMessage(String title, String body) {
             activity.triggerMessageNotification(title, body);
+        }
+
+        @JavascriptInterface
+        public void playHanumanTone() {
+            activity.playHanumanToneDirect();
         }
 
         @JavascriptInterface
