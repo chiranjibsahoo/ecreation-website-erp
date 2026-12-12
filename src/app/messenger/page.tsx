@@ -380,7 +380,7 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   );
 }
 
-const MIN_NATIVE_APK_VERSION = '1.5.5';
+const MIN_NATIVE_APK_VERSION = '1.0.0';
 
 function compareSemverClient(a: string, b: string): number {
   const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -2486,35 +2486,9 @@ export default function SecureMessengerPage() {
           <div className="min-w-0 flex-1 leading-tight">
             <div className="flex items-center gap-1.5">
               <span className="truncate text-sm font-bold tracking-tight sm:text-base">{settings.app_name}</span>
-              {(() => {
-                const nativeApkVer =
-                  typeof window !== 'undefined' ? window.MessengerBridge?.getAppVersion?.() || '' : '';
-                const needsApkUpdate =
-                  Boolean(nativeApkVer) &&
-                  compareSemverClient(nativeApkVer, MIN_NATIVE_APK_VERSION) < 0;
-                const shownVer = needsApkUpdate ? nativeApkVer : settings.app_version || nativeApkVer;
-                return (
-                  <>
-                    <span
-                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                        needsApkUpdate
-                          ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-300/50'
-                          : 'bg-white/15 text-emerald-100'
-                      }`}
-                    >
-                      v{shownVer}
-                    </span>
-                    {needsApkUpdate && (
-                      <a
-                        href={`https://github.com/chiranjibsahoo/ecreation-website-erp/raw/main/public/downloads/ecreation-messenger.apk?v=${encodeURIComponent(settings.app_version)}`}
-                        className="shrink-0 rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-black text-slate-950 shadow-xs hover:bg-amber-300"
-                      >
-                        Update v{settings.app_version}
-                      </a>
-                    )}
-                  </>
-                );
-              })()}
+              <span className="shrink-0 rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-100">
+                v{settings.app_version}
+              </span>
             </div>
             <div className="flex items-center gap-1.5 truncate text-[11px] text-emerald-100/90">
               <span className="truncate">{me.display_name}</span>
