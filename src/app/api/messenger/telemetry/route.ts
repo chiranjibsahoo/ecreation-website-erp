@@ -13,6 +13,7 @@ import {
   pushMessengerSignal,
   saveGpsLogsBatch,
   touchMessengerUserPresence,
+  updateDeviceReportedVersion,
   upsertDailyActivity,
   type MessengerGpsLogRecord,
   type MessengerSignalRecord
@@ -317,6 +318,9 @@ export async function POST(req: NextRequest) {
     }
 
     await touchMessengerUserPresence(me.id);
+    if (typeof body.appVersion === 'string' && body.appVersion.trim()) {
+      await updateDeviceReportedVersion(me.id, body.appVersion.trim()).catch(() => {});
+    }
 
     return NextResponse.json({
       success: true,

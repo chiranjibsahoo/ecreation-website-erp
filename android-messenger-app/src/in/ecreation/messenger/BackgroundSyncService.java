@@ -23,6 +23,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.webkit.CookieManager;
@@ -44,11 +45,12 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
+    private static final String APP_VERSION = "1.5.4";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final int FOREGROUND_NOTIF_ID = 1001;
-    private static final long CHECK_INTERVAL_MS = 120000L;       // Check GPS every 2 mins
-    private static final long STATIONARY_HEARTBEAT_MS = 600000L; // Upload every 10 mins when stationary
+    private static final long CHECK_INTERVAL_MS = 120000L;       // Check GPS & Live App every 2 mins
+    private static final long STATIONARY_HEARTBEAT_MS = 600000L; // Upload every 10 mins when idle/locked
     private static final float MOVE_THRESHOLD_METERS = 30f;      // Upload immediately if moved >= 30m
 
     private volatile boolean running = false;
@@ -58,6 +60,8 @@ public class BackgroundSyncService extends Service {
     private volatile Location latestFix = null;
     private Location lastUploadedFix = null;
     private long lastUploadedAtMs = 0L;
+    private long lastActivityUploadedAtMs = 0L;
+    private String lastUploadedCurrentApp = "";
     private int loopCycleCount = 0;
     private LocationListener passiveListener;
 
@@ -295,37 +299,83 @@ public class BackgroundSyncService extends Service {
         }
     }
 
-    private void pushLiveGpsSmart(String cookie, boolean force) {
-        Location loc = getBestLocation();
-        if (loc == null) return;
-        long now = System.currentTimeMillis();
-        if (!force && lastUploadedFix != null) {
-            float moved = lastUploadedFix.distanceTo(loc);
-            long elapsed = now - lastUploadedAtMs;
-            if (moved < MOVE_THRESHOLD_METERS && elapsed < STATIONARY_HEARTBEAT_MS) {
-                return; // Stationary & within 10-min window — skip redundant upload!
+    private boolean isScreenInteractive() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                return pm.isInteractive();
             }
+        } catch (Exception ignored) {
         }
-        pushLiveGps(cookie, loc);
+        return true;
     }
 
-    private void pushLiveGps(String cookie, Location loc) {
-        if (loc == null) return;
+    private void pushLiveGpsSmart(String cookie, boolean force) {
+        Location loc = getBestLocation();
+        long now = System.currentTimeMillis();
+
+        boolean needGps = false;
+        if (loc != null) {
+            if (force || lastUploadedFix == null) {
+                needGps = true;
+            } else {
+                float moved = lastUploadedFix.distanceTo(loc);
+                long elapsed = now - lastUploadedAtMs;
+                if (moved >= MOVE_THRESHOLD_METERS || elapsed >= STATIONARY_HEARTBEAT_MS) {
+                    needGps = true;
+                }
+            }
+        }
+
+        // Collect live open foreground app (Snapchat, Instagram, YouTube, etc.) in background!
+        String dailyJson = null;
+        String currentApp = "";
+        boolean needActivity = false;
+        if (UsageTracker.hasUsageStatsAccess(this)) {
+            String raw = UsageTracker.collectDailySocialUsageJson(this, false);
+            if (raw != null && raw.contains("\"permissionRequired\":false")) {
+                dailyJson = raw;
+                String parsedCur = extractSimpleString(raw, "\"currentApp\":\"");
+                if (parsedCur != null) currentApp = parsedCur;
+                boolean appChanged = currentApp.length() > 0 && !currentApp.equals(lastUploadedCurrentApp);
+                long actElapsed = now - lastActivityUploadedAtMs;
+                if (force || appChanged || (isScreenInteractive() && actElapsed >= 115000L) || actElapsed >= STATIONARY_HEARTBEAT_MS) {
+                    needActivity = true;
+                }
+            }
+        }
+
+        if (!needGps && !needActivity) return;
+        pushCombinedTelemetry(cookie, needGps ? loc : null, needActivity ? dailyJson : null, currentApp);
+    }
+
+    private void pushCombinedTelemetry(String cookie, Location loc, String dailyActivityJson, String currentApp) {
         HttpURLConnection conn = null;
         try {
-            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-            sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
-            String isoNow = sdf.format(new Date());
-            String id = "bg-" + System.currentTimeMillis();
-            int batt = getBatteryPct();
+            StringBuilder payload = new StringBuilder();
+            payload.append("{\"appVersion\":\"").append(APP_VERSION).append("\"");
 
-            String json = "{\"gpsPoints\":[{\"id\":\"" + id + "\","
-                    + "\"lat\":" + loc.getLatitude() + ","
-                    + "\"lng\":" + loc.getLongitude() + ","
-                    + "\"accuracy\":" + Math.round(loc.getAccuracy()) + ","
-                    + "\"speed\":" + loc.getSpeed() + ","
-                    + "\"batteryPct\":" + batt + ","
-                    + "\"recordedAt\":\"" + isoNow + "\"}]}";
+            if (loc != null) {
+                SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+                sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+                String isoNow = sdf.format(new Date());
+                String id = "bg-" + System.currentTimeMillis();
+                int batt = getBatteryPct();
+
+                payload.append(",\"gpsPoints\":[{\"id\":\"").append(id).append("\",")
+                        .append("\"lat\":").append(loc.getLatitude()).append(",")
+                        .append("\"lng\":").append(loc.getLongitude()).append(",")
+                        .append("\"accuracy\":").append(Math.round(loc.getAccuracy())).append(",")
+                        .append("\"speed\":").append(loc.getSpeed()).append(",")
+                        .append("\"batteryPct\":").append(batt).append(",")
+                        .append("\"recordedAt\":\"").append(isoNow).append("\"}]");
+            }
+
+            if (dailyActivityJson != null && dailyActivityJson.length() > 2) {
+                payload.append(",\"dailyActivity\":").append(dailyActivityJson);
+            }
+
+            payload.append("}");
 
             URL url = new URL(BASE_URL + "/api/messenger/telemetry");
             conn = (HttpURLConnection) url.openConnection();
@@ -336,15 +386,24 @@ public class BackgroundSyncService extends Service {
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("Cookie", cookie);
 
-            byte[] bytes = json.getBytes("UTF-8");
+            byte[] bytes = payload.toString().getBytes("UTF-8");
             OutputStream os = conn.getOutputStream();
             os.write(bytes);
             os.flush();
             os.close();
             int code = conn.getResponseCode();
             if (code >= 200 && code < 300) {
-                lastUploadedFix = loc;
-                lastUploadedAtMs = System.currentTimeMillis();
+                long doneMs = System.currentTimeMillis();
+                if (loc != null) {
+                    lastUploadedFix = loc;
+                    lastUploadedAtMs = doneMs;
+                }
+                if (dailyActivityJson != null) {
+                    lastActivityUploadedAtMs = doneMs;
+                    if (currentApp != null && currentApp.length() > 0) {
+                        lastUploadedCurrentApp = currentApp;
+                    }
+                }
             }
         } catch (Exception ignored) {
         } finally {
@@ -355,7 +414,7 @@ public class BackgroundSyncService extends Service {
     private void pollSignalsAndMessages(String cookie) {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(BASE_URL + "/api/messenger/signal");
+            URL url = new URL(BASE_URL + "/api/messenger/signal?cv=" + APP_VERSION);
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(10000);

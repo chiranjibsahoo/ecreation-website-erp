@@ -13,6 +13,7 @@ import {
   listMessengerUsers,
   loadMessengerSettings,
   touchMessengerUserPresence,
+  updateDeviceReportedVersion,
   upsertMessengerUser,
   usersShareGroup,
   type MessengerGroupRecord,
@@ -121,6 +122,10 @@ export async function GET(req: NextRequest) {
     }
 
     await touchMessengerUserPresence(me.id);
+    const clientVer = (req.nextUrl.searchParams.get('cv') || '').trim();
+    if (clientVer) {
+      await updateDeviceReportedVersion(me.id, clientVer).catch(() => {});
+    }
     const { myGroups, peers } = buildAuthorizedScope(me, users, groups);
 
     return NextResponse.json({

@@ -126,7 +126,7 @@ export default function AdminLiveAppsPage() {
     if (!liveAutoRefresh) return;
     const t = setInterval(() => {
       if (document.visibilityState === 'visible') loadLiveToday();
-    }, 30000);
+    }, 15000);
     return () => clearInterval(t);
   }, [liveAutoRefresh, loadLiveToday]);
 
@@ -175,6 +175,11 @@ export default function AdminLiveAppsPage() {
     return appSlices[0]?.name || null;
   }, [parsedToday, appSlices]);
 
+  const liveAppSlice = useMemo(
+    () => (liveOpenApp ? appSlices.find((s) => s.name === liveOpenApp) || null : null),
+    [appSlices, liveOpenApp]
+  );
+
   const isRecentlySynced = useMemo(() => {
     if (!todayRow?.updated_at) return false;
     return Date.now() - Date.parse(todayRow.updated_at) <= 12 * 60_000;
@@ -213,7 +218,7 @@ export default function AdminLiveAppsPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.5.2" />
+      <MessengerSubNav version="1.5.4" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -282,7 +287,7 @@ export default function AdminLiveAppsPage() {
               }`}
             >
               <Radio className={`h-3.5 w-3.5 ${liveAutoRefresh ? 'animate-pulse text-emerald-300' : ''}`} />
-              {liveAutoRefresh ? 'Live 30s' : 'Paused'}
+              {liveAutoRefresh ? 'Live 15s' : 'Paused'}
             </button>
             <button
               type="button"
@@ -394,7 +399,35 @@ export default function AdminLiveAppsPage() {
                   </span>
                 )}
               </div>
-              <p className="mt-1.5 text-[11px] text-stone-600">
+              {liveAppSlice && (
+                <div className="mt-2.5 grid grid-cols-3 gap-2 rounded-xl bg-white/80 p-2.5 text-center ring-1 ring-emerald-200/80">
+                  <div>
+                    <p className="text-[9px] font-bold uppercase tracking-wider text-stone-500">
+                      Start Time
+                    </p>
+                    <p className="mt-0.5 font-mono text-xs font-black text-emerald-900">
+                      {liveAppSlice.openTime}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[9px] font-bold uppercase tracking-wider text-stone-500">
+                      End Time
+                    </p>
+                    <p className="mt-0.5 font-mono text-xs font-black text-emerald-700">
+                      {isRecentlySynced ? 'Running Live' : liveAppSlice.closeTime}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[9px] font-bold uppercase tracking-wider text-stone-500">
+                      Time Used
+                    </p>
+                    <p className="mt-0.5 font-mono text-xs font-black text-stone-950">
+                      {formatMins(liveAppSlice.mins)}
+                    </p>
+                  </div>
+                </div>
+              )}
+              <p className="mt-2 text-[11px] text-stone-600">
                 Device: <strong>{selectedUser?.display_name || '—'}</strong>
                 {selectedUser?.last_seen_at && (
                   <>
@@ -416,7 +449,7 @@ export default function AdminLiveAppsPage() {
               </p>
               {appSlices.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-stone-200 bg-stone-50 p-4 text-center text-xs text-stone-500">
-                  No apps logged yet for today. Ensure Android APK v1.5.2+ is updated and Usage Access is enabled.
+                  No apps logged yet for today. Ensure Android APK v1.5.4 is installed and Usage Access is enabled.
                 </p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
@@ -586,8 +619,8 @@ export default function AdminLiveAppsPage() {
               <tr className="border-b border-stone-200 bg-stone-50 text-[10px] font-black uppercase tracking-wider text-stone-500">
                 <th className="w-12 px-4 py-3 text-center">#</th>
                 <th className="px-3 py-3">App Name</th>
-                <th className="px-3 py-3">Open Time</th>
-                <th className="px-3 py-3">Close Time</th>
+                <th className="px-3 py-3">Start Time</th>
+                <th className="px-3 py-3">End Time</th>
                 <th className="px-3 py-3">Total Time Used</th>
                 <th className="w-44 px-3 py-3">Usage Share</th>
                 <th className="px-4 py-3 text-right">Status</th>
@@ -604,7 +637,14 @@ export default function AdminLiveAppsPage() {
                 filteredTableApps.map((app, idx) => {
                   const isLiveApp = liveOpenApp === app.name;
                   return (
-                    <tr key={app.name} className="hover:bg-emerald-50/40">
+                    <tr
+                      key={app.name}
+                      className={
+                        isLiveApp && isRecentlySynced
+                          ? 'bg-emerald-50/70 hover:bg-emerald-50'
+                          : 'hover:bg-emerald-50/40'
+                      }
+                    >
                       <td className="px-4 py-3 text-center font-mono font-bold text-stone-400">
                         {idx + 1}
                       </td>
@@ -622,7 +662,10 @@ export default function AdminLiveAppsPage() {
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono font-bold text-stone-700">
                         {isLiveApp && isRecentlySynced ? (
-                          <span className="text-emerald-700">Still Open</span>
+                          <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-ping" />
+                            Running Live
+                          </span>
                         ) : (
                           app.closeTime
                         )}

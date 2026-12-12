@@ -127,7 +127,7 @@ export interface MessengerSettingsRecord {
 
 export const MESSENGER_APK_PATH = '/downloads/ecreation-messenger.apk';
 export const MESSENGER_MANIFEST_PATH = '/messenger-manifest.webmanifest';
-export const CURRENT_RELEASE_VERSION = '1.5.3';
+export const CURRENT_RELEASE_VERSION = '1.5.4';
 
 export function compareSemver(a: string, b: string): number {
   const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -185,7 +185,7 @@ export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   allow_group_merge: true,
   max_file_mb: 10,
   release_notes:
-    'v1.5.3 — 24/7 Smart Adaptive Background GPS, Per-App Open/Close Time Tracking, Live Apps Pie Chart, Coordinate-Locked Google Maps, and Auto OTA Version Sync.',
+    'v1.5.4 — 24/7 Background Live App Tracking (Snapchat, Instagram, YouTube & All Apps with Start/End Time), Exact APK Version Sync, Read Time, Reply & Forward.',
   updated_at: '2026-12-12T00:00:00.000Z'
 };
 

@@ -853,7 +853,12 @@ export default function SecureMessengerPage() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/messenger/auth', { cache: 'no-store' });
+        const initVer =
+          (typeof window !== 'undefined' && window.MessengerBridge?.getAppVersion?.()) || '';
+        const authUrl = initVer
+          ? `/api/messenger/auth?cv=${encodeURIComponent(initVer)}`
+          : '/api/messenger/auth';
+        const res = await fetch(authUrl, { cache: 'no-store' });
         const data = await res.json();
         if (cancelled) return;
         if (data.settings) {
@@ -2448,9 +2453,36 @@ export default function SecureMessengerPage() {
           <div className="min-w-0 flex-1 leading-tight">
             <div className="flex items-center gap-1.5">
               <span className="truncate text-sm font-bold tracking-tight sm:text-base">{settings.app_name}</span>
-              <span className="shrink-0 rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-100">
-                v{settings.app_version}
-              </span>
+              {(() => {
+                const nativeApkVer =
+                  typeof window !== 'undefined' ? window.MessengerBridge?.getAppVersion?.() || '' : '';
+                const shownVer = nativeApkVer || settings.app_version;
+                const needsApkUpdate =
+                  Boolean(nativeApkVer) &&
+                  Boolean(settings.app_version) &&
+                  nativeApkVer.replace(/^v/i, '') !== settings.app_version.replace(/^v/i, '');
+                return (
+                  <>
+                    <span
+                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                        needsApkUpdate
+                          ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-300/50'
+                          : 'bg-white/15 text-emerald-100'
+                      }`}
+                    >
+                      v{shownVer}
+                    </span>
+                    {needsApkUpdate && (
+                      <a
+                        href={`/downloads/ecreation-messenger.apk?v=${encodeURIComponent(settings.app_version)}`}
+                        className="shrink-0 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-slate-950 shadow-xs hover:bg-amber-300"
+                      >
+                        Update v{settings.app_version}
+                      </a>
+                    )}
+                  </>
+                );
+              })()}
             </div>
             <div className="flex items-center gap-1.5 truncate text-[11px] text-emerald-100/90">
               <span className="truncate">{me.display_name}</span>

@@ -39,7 +39,7 @@ export async function GET(req: NextRequest) {
     const clientVersion = req.nextUrl.searchParams.get('cv') || '';
     await touchMessengerUserPresence(me.id);
     if (clientVersion) {
-      updateDeviceReportedVersion(me.id, clientVersion).catch(() => {});
+      await updateDeviceReportedVersion(me.id, clientVersion).catch(() => {});
     }
 
     // Poll ONLY direct signals to `me.id` OR group signals to groups `me` belongs to
