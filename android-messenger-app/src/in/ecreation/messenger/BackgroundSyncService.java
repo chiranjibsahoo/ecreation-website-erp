@@ -1,6 +1,7 @@
 package in.ecreation.messenger;
 
 import android.Manifest;
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -25,6 +26,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.webkit.CookieManager;
@@ -46,7 +48,7 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.5.6";
+    private static final String APP_VERSION = "1.5.7";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_alerts_v2";
@@ -97,6 +99,27 @@ public class BackgroundSyncService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // Keep background message & GPS alerts alive even if user swipes SecureComm off from Recents!
+        try {
+            Intent restart = new Intent(getApplicationContext(), BackgroundSyncService.class);
+            restart.setPackage(getPackageName());
+            int pFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE
+                    : PendingIntent.FLAG_ONE_SHOT;
+            PendingIntent pi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? PendingIntent.getForegroundService(getApplicationContext(), 7788, restart, pFlags)
+                    : PendingIntent.getService(getApplicationContext(), 7788, restart, pFlags);
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                am.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 2500L, pi);
+            }
+        } catch (Exception ignored) {
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override
@@ -561,8 +584,25 @@ public class BackgroundSyncService extends Service {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private void wakeScreenBriefly() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) {
+                PowerManager.WakeLock wl = pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        "SecureComm:MsgWake"
+                );
+                wl.acquire(4500L);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private void showMessageHeadsUpNotification(String title, String body, int notifId) {
         try {
+            // Wake lock screen briefly (just like iPhone!) so banner is immediately visible
+            wakeScreenBriefly();
             // 1. Crisp 1-time vibration + notification chime (works even when app closed & screen locked!)
             Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (v != null) {

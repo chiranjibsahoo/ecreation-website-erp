@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="in.ecreation.messenger"
-    android:versionCode="156"
-    android:versionName="1.5.6">
+    android:versionCode="157"
+    android:versionName="1.5.7">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -20,6 +20,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
@@ -50,6 +51,7 @@
         <service
             android:name=".BackgroundSyncService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="location|dataSync" />
 
         <receiver
