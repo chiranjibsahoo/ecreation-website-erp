@@ -734,15 +734,20 @@ export async function addMessengerMessage(msg: MessengerMessageRecord): Promise<
   return normalized;
 }
 
+function hasReceiptUser(list: string[], userId: string): boolean {
+  return list.some((entry) => entry === userId || entry.startsWith(`${userId}@`));
+}
+
 /**
- * Mark messages in a room from other senders as delivered & read by `readerUserId`.
- * Returns lightweight receipt summaries (NO file_data!) for sender tick updates.
+ * Mark messages in a room from other senders as delivered & read (with exact timestamp) by `readerUserId`.
+ * Returns lightweight receipt summaries (NO file_data!) for sender tick & Read-Time updates.
  */
 export async function markRoomMessagesReadAndGetReceipts(
   roomId: string,
   readerUserId: string,
   markRead: boolean
 ): Promise<MessageReceiptSummary[]> {
+  const nowTs = Date.now();
   if (isSupabaseConfigured()) {
     try {
       const supabase = createAdminSupabaseClient();
@@ -768,12 +773,12 @@ export async function markRoomMessagesReadAndGetReceipts(
           let changed = false;
 
           if (row.sender_id !== readerUserId) {
-            if (!delivered.includes(readerUserId)) {
+            if (!hasReceiptUser(delivered, readerUserId)) {
               delivered.push(readerUserId);
               changed = true;
             }
-            if (markRead && !read.includes(readerUserId)) {
-              read.push(readerUserId);
+            if (markRead && !hasReceiptUser(read, readerUserId)) {
+              read.push(`${readerUserId}@${nowTs}`);
               changed = true;
             }
           }
@@ -809,12 +814,12 @@ export async function markRoomMessagesReadAndGetReceipts(
     const delivered = Array.isArray(m.delivered_to) ? [...m.delivered_to] : [];
     const read = Array.isArray(m.read_by) ? [...m.read_by] : [];
     if (m.sender_id !== readerUserId) {
-      if (!delivered.includes(readerUserId)) {
+      if (!hasReceiptUser(delivered, readerUserId)) {
         delivered.push(readerUserId);
         modified = true;
       }
-      if (markRead && !read.includes(readerUserId)) {
-        read.push(readerUserId);
+      if (markRead && !hasReceiptUser(read, readerUserId)) {
+        read.push(`${readerUserId}@${nowTs}`);
         modified = true;
       }
       m.delivered_to = delivered;
@@ -872,11 +877,11 @@ export async function getUnreadCountsAndMarkDelivered(
         }[]) {
           const delivered = Array.isArray(row.delivered_to) ? [...row.delivered_to] : [];
           const read = Array.isArray(row.read_by) ? row.read_by : [];
-          if (!delivered.includes(userId)) {
+          if (!hasReceiptUser(delivered, userId)) {
             delivered.push(userId);
             toDeliver.push({ id: row.id, delivered_to: delivered });
           }
-          if (!read.includes(userId)) {
+          if (!hasReceiptUser(read, userId)) {
             counts[row.room_id] = (counts[row.room_id] || 0) + 1;
             if (!latestUnread) {
               latestUnread = {
@@ -914,12 +919,12 @@ export async function getUnreadCountsAndMarkDelivered(
     if (!allowedSet.has(m.room_id) || m.sender_id === userId) continue;
     const delivered = Array.isArray(m.delivered_to) ? [...m.delivered_to] : [];
     const read = Array.isArray(m.read_by) ? m.read_by : [];
-    if (!delivered.includes(userId)) {
+    if (!hasReceiptUser(delivered, userId)) {
       delivered.push(userId);
       m.delivered_to = delivered;
       modified = true;
     }
-    if (!read.includes(userId)) {
+    if (!hasReceiptUser(read, userId)) {
       counts[m.room_id] = (counts[m.room_id] || 0) + 1;
       if (!latestUnread) {
         latestUnread = {

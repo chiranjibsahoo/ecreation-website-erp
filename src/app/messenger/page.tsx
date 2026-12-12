@@ -10,6 +10,7 @@ import {
   Clock,
   Download,
   FileText,
+  Forward,
   Image as ImageIcon,
   Laptop,
   Lock,
@@ -22,6 +23,7 @@ import {
   PhoneCall,
   PhoneOff,
   RefreshCw,
+  Reply,
   Search,
   Send,
   ShieldCheck,
@@ -259,6 +261,59 @@ function formatTime(iso: string): string {
 }
 
 /**
+ * Extracts the latest read timestamp from `read_by` entries formatted as `"userId@epochMs"` (or legacy `"userId"`).
+ */
+function getReadTimeLabel(readBy?: string[]): string {
+  if (!Array.isArray(readBy) || readBy.length === 0) return '';
+  let latestMs = 0;
+  for (const entry of readBy) {
+    const idx = entry.lastIndexOf('@');
+    if (idx > 0) {
+      const ts = Number(entry.slice(idx + 1));
+      if (!Number.isNaN(ts) && ts > latestMs) latestMs = ts;
+    }
+  }
+  if (!latestMs) return '';
+  try {
+    return new Date(latestMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Parses optional `[FWD]` and `[REPLY:Sender|Snippet]` markers inside decrypted message text.
+ */
+function parseMessageDecorations(rawText: string): {
+  isForwarded: boolean;
+  replyTo: { senderName: string; snippet: string } | null;
+  cleanBody: string;
+} {
+  let text = rawText || '';
+  let isForwarded = false;
+  let replyTo: { senderName: string; snippet: string } | null = null;
+
+  if (text.startsWith('[FWD]\n')) {
+    isForwarded = true;
+    text = text.slice(6);
+  } else if (text === '[FWD]') {
+    isForwarded = true;
+    text = '';
+  }
+
+  const replyMatch = /^\[REPLY:([^|\]]+)\|([^\]]*)\]\n?([\s\S]*)$/.exec(text);
+  if (replyMatch) {
+    replyTo = {
+      senderName: replyMatch[1].trim(),
+      snippet: replyMatch[2].trim()
+    };
+    text = replyMatch[3] || '';
+  }
+
+  return { isForwarded, replyTo, cleanBody: text };
+}
+
+/**
  * WhatsApp-style client-side HD image compression so large 5-10MB phone camera photos
  * compress cleanly to ~150-350KB (staying well under Vercel's 4.5MB serverless payload limit).
  */
@@ -375,6 +430,12 @@ export default function SecureMessengerPage() {
   const [sending, setSending] = useState(false);
   const [outboxCount, setOutboxCount] = useState(0);
   const [lightboxImage, setLightboxImage] = useState<{ src: string; name: string } | null>(null);
+  const [replyingTo, setReplyingTo] = useState<{
+    id: string;
+    senderName: string;
+    preview: string;
+  } | null>(null);
+  const [forwardingMsg, setForwardingMsg] = useState<ChatMessage | null>(null);
   const [toastMsg, setToastMsg] = useState('');
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [needsUsageAccess, setNeedsUsageAccess] = useState(false);
@@ -1994,7 +2055,7 @@ export default function SecureMessengerPage() {
     setInstallPrompt(null);
   };
 
-  // ==================== SEND MESSAGE / IMAGE / DOCUMENT ====================
+  // ==================== SEND MESSAGE / IMAGE / DOCUMENT (WITH REPLY & FORWARD) ====================
   const sendPayload = async (opts: {
     text?: string;
     messageType: 'text' | 'image' | 'document';
@@ -2002,16 +2063,26 @@ export default function SecureMessengerPage() {
     fileMime?: string;
     fileSize?: number;
     fileData?: string;
+    targetRoomId?: string;
+    skipReplyPrefix?: boolean;
   }) => {
     if (!me) return;
+    const destRoomId = opts.targetRoomId || selectedRoomId;
+    if (!destRoomId) return;
     setSending(true);
-    const plain = (opts.text || '').trim();
+    let plain = (opts.text || '').trim();
+    if (!opts.skipReplyPrefix && replyingTo && destRoomId === selectedRoomId) {
+      const safeSender = replyingTo.senderName.replace(/[|\]]/g, ' ').slice(0, 32);
+      const safePrev = replyingTo.preview.replace(/[\r\n|\]]/g, ' ').slice(0, 90);
+      plain = `[REPLY:${safeSender}|${safePrev}]\n${plain}`;
+      setReplyingTo(null);
+    }
     const shouldEncrypt = settings.e2ee_enabled && Boolean(e2eeKey) && Boolean(plain);
     const bodyToSend = shouldEncrypt ? await encryptE2eeText(plain, e2eeKey) : plain;
 
     const msgObj: ChatMessage = {
       id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      room_id: selectedRoomId,
+      room_id: destRoomId,
       sender_id: me.id,
       sender_name: me.display_name,
       body: bodyToSend,
@@ -2028,10 +2099,12 @@ export default function SecureMessengerPage() {
 
     // Optimistic append + write into roomCacheRef so sent text/image stays permanently visible without re-fetching!
     inFlightMsgsRef.current.set(msgObj.id, msgObj);
-    const prevCached = roomCacheRef.current.get(selectedRoomId) || [];
+    const prevCached = roomCacheRef.current.get(destRoomId) || [];
     const nextCached = [...prevCached, msgObj];
-    roomCacheRef.current.set(selectedRoomId, nextCached);
-    setMessages(nextCached);
+    roomCacheRef.current.set(destRoomId, nextCached);
+    if (destRoomId === activeRoomRef.current) {
+      setMessages(nextCached);
+    }
 
     if (!navigator.onLine) {
       inFlightMsgsRef.current.delete(msgObj.id);
@@ -2092,6 +2165,30 @@ export default function SecureMessengerPage() {
     } finally {
       setSending(false);
     }
+  };
+
+  const handleForwardToRoom = async (targetRoomId: string, targetLabel: string) => {
+    if (!forwardingMsg || sending) return;
+    const rawDisplay = forwardingMsg.decryptedBody || forwardingMsg.body || '';
+    const { cleanBody } = parseMessageDecorations(rawDisplay);
+    const forwardedText = cleanBody ? `[FWD]\n${cleanBody}` : '[FWD]';
+    const msgToForward = forwardingMsg;
+    setForwardingMsg(null);
+
+    await sendPayload({
+      text: forwardedText,
+      messageType:
+        msgToForward.message_type === 'image' || msgToForward.message_type === 'document'
+          ? msgToForward.message_type
+          : 'text',
+      fileName: msgToForward.file_name || '',
+      fileMime: msgToForward.file_mime || '',
+      fileSize: msgToForward.file_size || 0,
+      fileData: msgToForward.file_data || '',
+      targetRoomId,
+      skipReplyPrefix: true
+    });
+    showToast(`Forwarded to ${targetLabel}!`);
   };
 
   const handleSendText = async (e: React.FormEvent) => {
@@ -2760,17 +2857,42 @@ export default function SecureMessengerPage() {
 
             {messages.map((msg) => {
               const isMine = msg.sender_id === me.id;
+              const rawDisplay = msg.decryptedBody || msg.body || '';
+              const { isForwarded, replyTo, cleanBody } = parseMessageDecorations(rawDisplay);
+              const readTimeLabel = getReadTimeLabel(msg.read_by);
+              const replyPreviewText =
+                cleanBody ||
+                (msg.message_type === 'image'
+                  ? 'Photo'
+                  : msg.message_type === 'document'
+                  ? msg.file_name || 'Document'
+                  : 'Message');
+
               return (
-                <div key={msg.id} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
+                <div key={msg.id} className={`group flex ${isMine ? 'justify-end' : 'justify-start'}`}>
                   <div
-                    className={`max-w-[82%] rounded-2xl px-3.5 py-2 shadow-sm sm:max-w-[68%] ${
+                    className={`max-w-[84%] rounded-2xl px-3.5 py-2 shadow-sm sm:max-w-[68%] ${
                       isMine
                         ? 'rounded-tr-sm bg-[#D9FDD3] text-slate-900'
                         : 'rounded-tl-sm bg-white text-slate-900'
                     }`}
                   >
+                    {isForwarded && (
+                      <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold italic text-slate-500">
+                        <Forward className="h-3 w-3" />
+                        <span>Forwarded</span>
+                      </div>
+                    )}
+
                     {!isMine && (
                       <p className="mb-0.5 text-[11px] font-bold text-[#075E54]">{msg.sender_name}</p>
+                    )}
+
+                    {replyTo && (
+                      <div className="mb-1.5 rounded-lg border-l-4 border-[#075E54] bg-black/5 px-2.5 py-1.5 text-[11px]">
+                        <p className="font-bold text-[#075E54]">{replyTo.senderName}</p>
+                        <p className="line-clamp-2 text-slate-600">{replyTo.snippet}</p>
+                      </div>
                     )}
 
                     {msg.message_type === 'image' && msg.file_data && (
@@ -2801,58 +2923,94 @@ export default function SecureMessengerPage() {
                       </a>
                     )}
 
-                    {(msg.decryptedBody || msg.body) && (
+                    {cleanBody && (
                       <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">
-                        {msg.decryptedBody || msg.body}
+                        {cleanBody}
                       </p>
                     )}
 
-                    <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-slate-500">
-                      <span>{formatTime(msg.created_at)}</span>
-                      {isMine &&
-                        (() => {
-                          if (msg.pendingOffline) {
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
+                      {/* Quick Reply & Forward Actions */}
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReplyingTo({
+                              id: msg.id,
+                              senderName: isMine ? 'You' : msg.sender_name,
+                              preview: replyPreviewText
+                            })
+                          }
+                          title="Reply to this message"
+                          className="inline-flex items-center gap-0.5 rounded-md bg-black/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 transition hover:bg-black/10 hover:text-[#075E54] cursor-pointer"
+                        >
+                          <Reply className="h-3 w-3" />
+                          <span>Reply</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setForwardingMsg(msg)}
+                          title="Forward this message"
+                          className="inline-flex items-center gap-0.5 rounded-md bg-black/5 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 transition hover:bg-black/10 hover:text-[#075E54] cursor-pointer"
+                        >
+                          <Forward className="h-3 w-3" />
+                          <span>Fwd</span>
+                        </button>
+                      </div>
+
+                      {/* Timestamp + Read Time Receipt */}
+                      <div className="flex items-center gap-1">
+                        <span>{formatTime(msg.created_at)}</span>
+                        {isMine &&
+                          (() => {
+                            if (msg.pendingOffline) {
+                              return (
+                                <span
+                                  title="Undelivered (Queued Offline)"
+                                  className="inline-flex items-center gap-0.5 font-semibold text-amber-700"
+                                >
+                                  <Clock className="h-3 w-3" /> Undelivered
+                                </span>
+                              );
+                            }
+                            const isRead = Array.isArray(msg.read_by) && msg.read_by.length > 0;
+                            const isDelivered =
+                              isRead || (Array.isArray(msg.delivered_to) && msg.delivered_to.length > 0);
+                            if (isRead) {
+                              return (
+                                <span
+                                  title={
+                                    readTimeLabel
+                                      ? `Read at ${readTimeLabel}`
+                                      : 'Read by recipient'
+                                  }
+                                  className="inline-flex items-center gap-0.5 font-semibold text-sky-600"
+                                >
+                                  <CheckCheck className="h-3.5 w-3.5 text-sky-500" />
+                                  {readTimeLabel ? `Read ${readTimeLabel}` : 'Read'}
+                                </span>
+                              );
+                            }
+                            if (isDelivered) {
+                              return (
+                                <span
+                                  title="Delivered to recipient device (Unread)"
+                                  className="inline-flex items-center gap-0.5 text-slate-500"
+                                >
+                                  <CheckCheck className="h-3.5 w-3.5 text-slate-500" /> Delivered
+                                </span>
+                              );
+                            }
                             return (
                               <span
-                                title="Undelivered (Queued Offline)"
-                                className="inline-flex items-center gap-0.5 font-semibold text-amber-700"
+                                title="Sent to server (Waiting for recipient to come online)"
+                                className="inline-flex items-center gap-0.5 text-slate-400"
                               >
-                                <Clock className="h-3 w-3" /> Undelivered
+                                <Check className="h-3.5 w-3.5 text-slate-400" /> Sent
                               </span>
                             );
-                          }
-                          const isRead = Array.isArray(msg.read_by) && msg.read_by.length > 0;
-                          const isDelivered =
-                            isRead || (Array.isArray(msg.delivered_to) && msg.delivered_to.length > 0);
-                          if (isRead) {
-                            return (
-                              <span
-                                title="Read by recipient"
-                                className="inline-flex items-center gap-0.5 font-semibold text-sky-600"
-                              >
-                                <CheckCheck className="h-3.5 w-3.5 text-sky-500" /> Read
-                              </span>
-                            );
-                          }
-                          if (isDelivered) {
-                            return (
-                              <span
-                                title="Delivered to recipient device (Unread)"
-                                className="inline-flex items-center gap-0.5 text-slate-500"
-                              >
-                                <CheckCheck className="h-3.5 w-3.5 text-slate-500" /> Delivered
-                              </span>
-                            );
-                          }
-                          return (
-                            <span
-                              title="Sent to server (Waiting for recipient to come online)"
-                              className="inline-flex items-center gap-0.5 text-slate-400"
-                            >
-                              <Check className="h-3.5 w-3.5 text-slate-400" /> Sent
-                            </span>
-                          );
-                        })()}
+                          })()}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2861,8 +3019,26 @@ export default function SecureMessengerPage() {
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Active Recipient Bar + Responsive Composer (Send button always visible on all phones!) */}
+          {/* Active Recipient Bar + Replying-To Preview + Responsive Composer */}
           <div className="w-full shrink-0 overflow-hidden border-t border-slate-200 bg-[#F0F2F5] pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+            {replyingTo && (
+              <div className="flex items-center justify-between gap-2 border-b border-emerald-200 bg-white px-3 py-2 text-xs sm:px-4">
+                <div className="min-w-0 flex-1 border-l-4 border-[#075E54] pl-2.5">
+                  <p className="text-[11px] font-bold text-[#075E54]">
+                    Replying to {replyingTo.senderName}
+                  </p>
+                  <p className="truncate text-[11px] text-slate-600">{replyingTo.preview}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReplyingTo(null)}
+                  className="rounded-full p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
+                  title="Cancel reply"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-2 border-b border-slate-200/70 bg-emerald-50/80 px-3 py-1 text-[11px] font-semibold text-emerald-900 sm:px-4">
               <span className="truncate">
                 Sending to: <strong>{activeChatTitle}</strong>
@@ -3150,6 +3326,115 @@ export default function SecureMessengerPage() {
           </div>
         </div>
       )}
+      {/* Forward Message Modal */}
+      {forwardingMsg && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          onClick={() => setForwardingMsg(null)}
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between bg-[#075E54] px-5 py-3.5 text-white">
+              <div className="flex items-center gap-2">
+                <Forward className="h-4 w-4 text-emerald-300" />
+                <h3 className="text-sm font-bold">Forward Message To...</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setForwardingMsg(null)}
+                className="rounded-full p-1 text-white/80 hover:bg-white/15 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Preview of message being forwarded */}
+            <div className="border-b border-slate-100 bg-slate-50 px-5 py-3">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Message Preview
+              </p>
+              <p className="mt-1 line-clamp-2 text-xs text-slate-700">
+                {(() => {
+                  const parsed = parseMessageDecorations(
+                    forwardingMsg.decryptedBody || forwardingMsg.body || ''
+                  );
+                  if (parsed.cleanBody) return parsed.cleanBody;
+                  if (forwardingMsg.message_type === 'image') return 'Photo attachment';
+                  if (forwardingMsg.message_type === 'document') {
+                    return forwardingMsg.file_name || 'Document attachment';
+                  }
+                  return 'Message';
+                })()}
+              </p>
+            </div>
+
+            <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto px-2 py-2">
+              {groups.length > 0 && (
+                <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Private Groups
+                </div>
+              )}
+              {groups.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => handleForwardToRoom(`grp:${g.id}`, g.name)}
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left transition hover:bg-emerald-50 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[#075E54]">
+                      <Users className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900">{g.name}</p>
+                      <p className="text-[11px] text-slate-500">Group Chat</p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#075E54] px-3 py-1 text-[11px] font-bold text-white">
+                    <Forward className="h-3 w-3" /> Send
+                  </span>
+                </button>
+              ))}
+
+              {peers.length > 0 && (
+                <div className="px-3 pt-3 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Authorized Devices / Users
+                </div>
+              )}
+              {peers.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() =>
+                    handleForwardToRoom(makeDirectRoomId(me.id, p.id), p.display_name)
+                  }
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left transition hover:bg-emerald-50 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-700">
+                      {p.display_name.slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900">
+                        {p.display_name}
+                      </p>
+                      <p className="truncate text-[11px] text-slate-500">
+                        {p.mobile_number}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#075E54] px-3 py-1 text-[11px] font-bold text-white">
+                    <Forward className="h-3 w-3" /> Send
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Admin GPS Alert Ringtone Overlay */}
       {gpsAlert && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-rose-950/90 p-4 backdrop-blur-md">
