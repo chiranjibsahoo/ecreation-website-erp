@@ -1171,17 +1171,16 @@ export default function SecureMessengerPage() {
         }
       }
 
-      // Web / Desktop fallback: sync active foreground minutes
-      if (webActiveMins > 0) {
-        await uploadTelemetry({
-          dailyActivity: {
-            date: todayIso,
-            totalScreenMinutes: webActiveMins,
-            appBreakdown: { 'SecureComm Web': webActiveMins },
-            source: 'web_pwa'
-          }
-        });
-      }
+      // Web / iOS PWA fallback: sync active SecureComm minutes (starts at 1m so short opens are recorded)
+      const minsToSync = Math.max(1, webActiveMins);
+      await uploadTelemetry({
+        dailyActivity: {
+          date: todayIso,
+          totalScreenMinutes: minsToSync,
+          appBreakdown: { 'SecureComm': minsToSync },
+          source: 'web_pwa'
+        }
+      });
     };
 
     // Auto-start native Android 24/7 Background GPS & Alert Foreground Service (APK v1.5.0+)
@@ -1210,12 +1209,12 @@ export default function SecureMessengerPage() {
 
     // Live GPS check every 60 seconds (uploads if moved >= 25m or >= 2 mins elapsed)
     const gpsTimer = gpsEnabled ? setInterval(() => captureGpsOnce(false), 60_000) : null;
-    // Daily social/screen summary upsert once every 15 minutes (1 tiny row/day)
+    // Daily social/screen summary upsert every 5 minutes (1 tiny row/day)
     const actTimer = activityEnabled
       ? setInterval(() => {
-          if (document.visibilityState === 'visible') webActiveMins += 15;
+          if (document.visibilityState === 'visible') webActiveMins += 5;
           syncDailyActivityOnce();
-        }, 900_000)
+        }, 300_000)
       : null;
 
     return () => {

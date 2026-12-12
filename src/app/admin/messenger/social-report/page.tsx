@@ -88,7 +88,7 @@ function getAppMinutes(breakdown: Record<string, number> | undefined, keyword: s
 }
 
 export default function AdminSocialActivityReportPage() {
-  const [range, setRange] = useState<TimeRange>('weekly');
+  const [range, setRange] = useState<TimeRange>('daily');
   const [users, setUsers] = useState<ReportUser[]>([]);
   const [activities, setActivities] = useState<DailyActivityRow[]>([]);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
@@ -674,10 +674,10 @@ export default function AdminSocialActivityReportPage() {
           <div>
             <h2 className="flex items-center gap-2 text-sm font-black text-stone-950">
               <TableIcon className="h-4 w-4 text-emerald-700" />
-              Detailed Daily Social Activity Table
+              Detailed Daily App Activity Table (Real App Names)
             </h2>
             <p className="text-[11px] text-stone-500">
-              Showing {filteredRows.length} daily record(s) from Supabase
+              Showing {filteredRows.length} daily record(s) from Supabase • Every individual app split cleanly
             </p>
           </div>
           <Link
@@ -688,45 +688,48 @@ export default function AdminSocialActivityReportPage() {
           </Link>
         </div>
 
+        {/* Honest Platform Tracking Capability Info */}
+        <div className="mb-4 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2.5 text-[11px] text-amber-950">
+          <strong>Platform Note:</strong>{' '}
+          <span className="font-bold text-emerald-800">Android APK (v1.5+)</span> tracks{' '}
+          <strong>all installed apps</strong> (Instagram, YouTube, Meesho, WhatsApp, SecureComm, etc.).{' '}
+          <span className="font-bold text-amber-900">iPhone / Web PWA</span> can only track{' '}
+          <strong>SecureComm</strong> time because Apple iOS blocks Safari/PWAs from reading other apps like Instagram or Meesho (use Apple Screen Time Family Sharing for iPhone third-party apps).
+        </div>
+
         {filteredRows.length === 0 ? (
           <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 p-10 text-center text-xs text-stone-500">
-            No daily records found for the selected filter. Approved Android devices with Usage Access automatically upload 1 compact summary row per day to Supabase.
+            No daily records found for the selected filter. Approved Android devices with Usage Access automatically upload per-app usage summaries to Supabase.
           </div>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-stone-200">
-            <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[760px] border-collapse text-left text-xs">
               <thead>
                 <tr className="bg-stone-950 text-[11px] font-bold uppercase tracking-wider text-amber-300">
                   <th className="px-3.5 py-3">Date</th>
                   <th className="px-3.5 py-3">User / Device</th>
-                  <th className="px-3.5 py-3">Total Active</th>
-                  <th className="px-3.5 py-3">Instagram</th>
-                  <th className="px-3.5 py-3">YouTube</th>
-                  <th className="px-3.5 py-3">Facebook</th>
-                  <th className="px-3.5 py-3">WhatsApp</th>
-                  <th className="px-3.5 py-3">Other Apps</th>
-                  <th className="px-3.5 py-3">Source</th>
+                  <th className="px-3.5 py-3">Total Screen Time</th>
+                  <th className="px-3.5 py-3">All Apps Used (Exact Breakdown)</th>
+                  <th className="px-3.5 py-3">Tracking Mode</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100">
                 {filteredRows.map((row) => {
                   const u = userMap.get(row.user_id);
-                  const ig = getAppMinutes(row.app_breakdown, 'instagram');
-                  const yt = getAppMinutes(row.app_breakdown, 'youtube');
-                  const fb = getAppMinutes(row.app_breakdown, 'facebook');
-                  const wa = getAppMinutes(row.app_breakdown, 'whatsapp');
-                  const knownSum = ig + yt + fb + wa;
-                  const others = Math.max(0, (row.total_screen_minutes || 0) - knownSum);
+                  const realApps = Object.entries(parseAppBreakdown(row.app_breakdown).apps).sort(
+                    (a, b) => b[1] - a[1]
+                  );
+                  const isAndroidApk = row.source === 'android_apk';
 
                   return (
                     <tr
                       key={row.id}
                       className="transition-colors hover:bg-emerald-50/50"
                     >
-                      <td className="whitespace-nowrap px-3.5 py-3 font-mono font-bold text-stone-800">
+                      <td className="whitespace-nowrap px-3.5 py-3 align-top font-mono font-bold text-stone-800">
                         {row.activity_date}
                       </td>
-                      <td className="px-3.5 py-3">
+                      <td className="px-3.5 py-3 align-top">
                         <p className="font-bold text-stone-950">
                           {u?.display_name || row.user_id}
                         </p>
@@ -734,30 +737,46 @@ export default function AdminSocialActivityReportPage() {
                           <p className="text-[10px] text-stone-500">@{u.login_id}</p>
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-3.5 py-3">
+                      <td className="whitespace-nowrap px-3.5 py-3 align-top">
                         <span className="rounded-full bg-violet-100 px-2.5 py-1 font-mono text-[11px] font-black text-violet-900">
                           {formatMins(row.total_screen_minutes)}
                         </span>
                       </td>
-                      <td className="whitespace-nowrap px-3.5 py-3 font-mono font-semibold text-pink-700">
-                        {ig > 0 ? formatMins(ig) : '—'}
+                      <td className="px-3.5 py-3 align-top">
+                        {realApps.length === 0 ? (
+                          <span className="text-stone-400">No app breakdown yet</span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {realApps.map(([appName, mins]) => {
+                              const st = getAppColor(appName);
+                              return (
+                                <span
+                                  key={appName}
+                                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${st.badge}`}
+                                >
+                                  <span>{appName}</span>
+                                  <span className="font-mono font-black opacity-85">
+                                    {formatMins(mins)}
+                                  </span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
                       </td>
-                      <td className="whitespace-nowrap px-3.5 py-3 font-mono font-semibold text-red-700">
-                        {yt > 0 ? formatMins(yt) : '—'}
-                      </td>
-                      <td className="whitespace-nowrap px-3.5 py-3 font-mono font-semibold text-blue-700">
-                        {fb > 0 ? formatMins(fb) : '—'}
-                      </td>
-                      <td className="whitespace-nowrap px-3.5 py-3 font-mono font-semibold text-emerald-700">
-                        {wa > 0 ? formatMins(wa) : '—'}
-                      </td>
-                      <td className="whitespace-nowrap px-3.5 py-3 font-mono text-stone-600">
-                        {others > 0 ? formatMins(others) : '—'}
-                      </td>
-                      <td className="whitespace-nowrap px-3.5 py-3">
-                        <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600">
-                          {row.source === 'android_apk' ? 'Android APK' : 'Web PWA'}
-                        </span>
+                      <td className="whitespace-nowrap px-3.5 py-3 align-top">
+                        {isAndroidApk ? (
+                          <span className="inline-flex items-center rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-black text-emerald-900">
+                            Android APK • All Apps
+                          </span>
+                        ) : (
+                          <span
+                            title="Apple iOS / Web browsers only report SecureComm usage"
+                            className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-900"
+                          >
+                            iOS / Web • SecureComm Only
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );
