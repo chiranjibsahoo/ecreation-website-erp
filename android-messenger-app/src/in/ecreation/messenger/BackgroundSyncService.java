@@ -53,7 +53,7 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.6.2";
+    private static final String APP_VERSION = "1.6.3";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
@@ -474,6 +474,7 @@ public class BackgroundSyncService extends Service {
         String dailyJson = null;
         String currentApp = "";
         boolean needActivity = false;
+        long actElapsed = now - lastActivityUploadedAtMs;
         if (UsageTracker.hasUsageStatsAccess(this)) {
             String raw = UsageTracker.collectDailySocialUsageJson(this, false);
             if (raw != null && raw.contains("\"permissionRequired\":false")) {
@@ -481,11 +482,16 @@ public class BackgroundSyncService extends Service {
                 String parsedCur = extractSimpleString(raw, "\"currentApp\":\"");
                 if (parsedCur != null) currentApp = parsedCur;
                 boolean appChanged = currentApp.length() > 0 && !currentApp.equals(lastUploadedCurrentApp);
-                long actElapsed = now - lastActivityUploadedAtMs;
-                if (force || appChanged || (isScreenInteractive() && actElapsed >= 115000L) || actElapsed >= STATIONARY_HEARTBEAT_MS) {
+                if (force || appChanged || (isScreenInteractive() && actElapsed >= 90000L) || actElapsed >= STATIONARY_HEARTBEAT_MS) {
                     needActivity = true;
                 }
             }
+        } else if (force || actElapsed >= STATIONARY_HEARTBEAT_MS) {
+            // Report missing Usage Access diagnostic once every 10 mins so Admin knows why third-party apps aren't visible
+            SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            String dt = df.format(new Date(now));
+            dailyJson = "{\"permissionRequired\":true,\"date\":\"" + dt + "\",\"source\":\"android_apk\"}";
+            needActivity = true;
         }
 
         if (!needGps && !needActivity) return;

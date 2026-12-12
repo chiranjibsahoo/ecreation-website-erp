@@ -103,14 +103,15 @@ export async function GET(req: NextRequest) {
     // Multi-user Social Activity Report Mode (daily | weekly | monthly | total)
     if (mode === 'report') {
       let sinceIso: string | undefined;
-      const now = new Date();
+      // Use IST (UTC+05:30) date boundary so early-morning IST matches device local calendar day
+      const istNow = new Date(Date.now() + 19800_000);
       if (range === 'daily') {
-        sinceIso = now.toISOString().slice(0, 10);
+        sinceIso = istNow.toISOString().slice(0, 10);
       } else if (range === 'weekly') {
-        const d = new Date(now.getTime() - 6 * 86400_000);
+        const d = new Date(istNow.getTime() - 6 * 86400_000);
         sinceIso = d.toISOString().slice(0, 10);
       } else if (range === 'monthly') {
-        const d = new Date(now.getTime() - 29 * 86400_000);
+        const d = new Date(istNow.getTime() - 29 * 86400_000);
         sinceIso = d.toISOString().slice(0, 10);
       }
       const activities = await listAllDailyActivities(sinceIso, 500);
@@ -240,30 +241,67 @@ export async function POST(req: NextRequest) {
         hourlyBreakdown?: Record<string, Record<string, number>>;
         appTimings?: Record<string, { openMin?: number; closeMin?: number }>;
         currentApp?: string;
+        permissionRequired?: boolean;
         source?: string;
       };
-      const todayIso = new Date().toISOString().slice(0, 10);
+      const istTodayIso = new Date(Date.now() + 19800_000).toISOString().slice(0, 10);
       const activityDate =
         typeof act.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(act.date)
           ? act.date
-          : todayIso;
+          : istTodayIso;
 
-      const cleanBreakdown: Record<string, number> = {};
-      let computedTotal = 0;
+      // Load today's existing row so partial/web syncs NEVER wipe out Android APK 24h apps!
+      const existingList = await listDailyActivities(me.id, 3);
+      const existingToday = existingList.find((a) => a.activity_date === activityDate) || null;
+      const existingMap =
+        existingToday && existingToday.app_breakdown && typeof existingToday.app_breakdown === 'object'
+          ? { ...existingToday.app_breakdown }
+          : {};
+
+      const incomingSource = String(act.source || 'android_apk').slice(0, 30);
+      const cleanBreakdown: Record<string, number> = { ...existingMap };
+
+      // Diagnostic flag when Android Usage Access is OFF
+      if (act.permissionRequired === true) {
+        cleanBreakdown['__perm_missing'] = 1;
+      } else if (
+        incomingSource === 'android_apk' &&
+        act.appBreakdown &&
+        Object.keys(act.appBreakdown).length > 0
+      ) {
+        delete cleanBreakdown['__perm_missing'];
+      }
+
       if (act.appBreakdown && typeof act.appBreakdown === 'object') {
         for (const [appName, mins] of Object.entries(act.appBreakdown)) {
           const val = Math.max(0, Math.round(Number(mins) || 0));
           const trimmed = appName.trim().slice(0, 48);
           if (val > 0 && trimmed && !trimmed.startsWith('__')) {
-            cleanBreakdown[trimmed] = val;
-            computedTotal += val;
+            cleanBreakdown[trimmed] = Math.max(cleanBreakdown[trimmed] || 0, val);
           }
         }
       }
 
-      // Store exact currently-open foreground app (zero schema change!)
-      if (typeof act.currentApp === 'string' && act.currentApp.trim()) {
-        cleanBreakdown[`__live|${act.currentApp.trim().slice(0, 40)}`] = Math.floor(Date.now() / 60000);
+      let computedTotal = 0;
+      for (const [k, v] of Object.entries(cleanBreakdown)) {
+        if (!k.startsWith('__')) computedTotal += Math.max(0, Math.round(Number(v) || 0));
+      }
+
+      // Store exact currently-open foreground app (don't let brief web_pwa pings erase fresh android_apk live app)
+      const incomingApp = typeof act.currentApp === 'string' ? act.currentApp.trim().slice(0, 40) : '';
+      const existingIsApk = existingToday?.source === 'android_apk';
+      const existingFreshMs = existingToday?.updated_at
+        ? Date.now() - Date.parse(existingToday.updated_at)
+        : Infinity;
+      const allowLiveUpdate =
+        Boolean(incomingApp) &&
+        !(incomingSource === 'web_pwa' && existingIsApk && existingFreshMs < 600_000);
+
+      if (allowLiveUpdate && incomingApp) {
+        for (const k of Object.keys(cleanBreakdown)) {
+          if (k.startsWith('__live|')) delete cleanBreakdown[k];
+        }
+        cleanBreakdown[`__live|${incomingApp}`] = Math.floor(Date.now() / 60000);
       }
 
       // Store exact per-app Open Time (__fo|) and Close Time (__lc|) in minute-of-day (0..1439)
@@ -274,10 +312,14 @@ export async function POST(req: NextRequest) {
           const oMin = Math.round(Number(t.openMin));
           const cMin = Math.round(Number(t.closeMin));
           if (!Number.isNaN(oMin) && oMin >= 0 && oMin <= 1439) {
-            cleanBreakdown[`__fo|${trimmed}`] = oMin;
+            const prevFo = cleanBreakdown[`__fo|${trimmed}`];
+            cleanBreakdown[`__fo|${trimmed}`] =
+              typeof prevFo === 'number' ? Math.min(prevFo, oMin) : oMin;
           }
           if (!Number.isNaN(cMin) && cMin >= 0 && cMin <= 1439) {
-            cleanBreakdown[`__lc|${trimmed}`] = cMin;
+            const prevLc = cleanBreakdown[`__lc|${trimmed}`];
+            cleanBreakdown[`__lc|${trimmed}`] =
+              typeof prevLc === 'number' ? Math.max(prevLc, cMin) : cMin;
           }
         }
       }
@@ -293,7 +335,8 @@ export async function POST(req: NextRequest) {
             const val = Math.max(0, Math.round(Number(mins) || 0));
             const trimmed = appName.trim().slice(0, 40);
             if (val > 0 && trimmed) {
-              cleanBreakdown[`__h${hrPad}|${trimmed}`] = val;
+              const hk = `__h${hrPad}|${trimmed}`;
+              cleanBreakdown[hk] = Math.max(cleanBreakdown[hk] || 0, val);
             }
           }
         }
@@ -301,8 +344,10 @@ export async function POST(req: NextRequest) {
 
       const totalScreenMinutes = Math.max(
         computedTotal,
+        existingToday?.total_screen_minutes || 0,
         Math.round(Number(act.totalScreenMinutes || 0))
       );
+      const finalSource = existingIsApk && incomingSource === 'web_pwa' ? 'android_apk' : incomingSource;
 
       const res = await upsertDailyActivity({
         id: `${me.id}:${activityDate}`,
@@ -310,7 +355,7 @@ export async function POST(req: NextRequest) {
         activity_date: activityDate,
         total_screen_minutes: totalScreenMinutes,
         app_breakdown: cleanBreakdown,
-        source: String(act.source || 'android_apk').slice(0, 30),
+        source: finalSource,
         updated_at: new Date().toISOString()
       });
       activitySaved = true;

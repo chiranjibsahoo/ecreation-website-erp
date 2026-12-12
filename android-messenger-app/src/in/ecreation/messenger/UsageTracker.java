@@ -129,7 +129,17 @@ public class UsageTracker {
         if (pkg == null || pkg.length() == 0) return true;
         String p = pkg.toLowerCase();
         return p.contains("launcher")
+                || p.equals("com.miui.home")
+                || p.equals("com.miui.securitycenter")
+                || p.equals("com.lbe.security.miui")
+                || p.equals("com.coloros.safecenter")
+                || p.equals("com.oplus.safecenter")
+                || p.equals("com.iqoo.secure")
+                || p.equals("com.vivo.permissionmanager")
                 || p.equals("com.android.systemui")
+                || p.equals("com.android.packageinstaller")
+                || p.equals("com.google.android.packageinstaller")
+                || p.equals("com.google.android.gms")
                 || p.equals("android")
                 || p.contains("inputmethod")
                 || p.contains("permissioncontroller");
@@ -294,6 +304,104 @@ public class UsageTracker {
                 }
             }
 
+            // 2. Always query dedicated fresh 5-minute window to beat Android's daily queryEvents buffer cap
+            //    (on MIUI/ColorOS/OneUI, midnight-to-evening queryEvents can drop newest events like 7 PM Instagram!)
+            long recentStart = Math.max(start, end - 300000L);
+            UsageEvents recentEvents = usm.queryEvents(recentStart, end);
+            String recentWinnerLabel = "";
+            long recentWinnerTs = 0L;
+            if (recentEvents != null) {
+                UsageEvents.Event rev = new UsageEvents.Event();
+                Map<String, Long> recentActive = new HashMap<String, Long>();
+                while (recentEvents.hasNextEvent()) {
+                    recentEvents.getNextEvent(rev);
+                    int rType = rev.getEventType();
+                    long rTs = rev.getTimeStamp();
+                    if (rType == EVENT_SCREEN_NON_INTERACTIVE || rType == EVENT_KEYGUARD_SHOWN) {
+                        recentActive.clear();
+                        continue;
+                    }
+                    String rPkg = rev.getPackageName();
+                    if (isSystemNoisePkg(rPkg)) continue;
+                    if (rType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                        recentActive.put(rPkg, rTs);
+                        String rLabel = resolveRealAppLabel(ctx, rPkg);
+                        if (rTs >= recentWinnerTs) {
+                            recentWinnerTs = rTs;
+                            recentWinnerLabel = rLabel;
+                        }
+                        Calendar rCal = Calendar.getInstance();
+                        rCal.setTimeInMillis(rTs);
+                        int rMin = rCal.get(Calendar.HOUR_OF_DAY) * 60 + rCal.get(Calendar.MINUTE);
+                        if (!firstOpenMin.containsKey(rLabel)) firstOpenMin.put(rLabel, rMin);
+                        lastCloseMin.put(rLabel, rMin);
+                        if (!totalsMs.containsKey(rLabel)) totalsMs.put(rLabel, 60000L);
+                    } else if (rType == UsageEvents.Event.MOVE_TO_BACKGROUND) {
+                        recentActive.remove(rPkg);
+                    }
+                }
+                for (Map.Entry<String, Long> ra : recentActive.entrySet()) {
+                    long sTs = ra.getValue();
+                    String rLabel = resolveRealAppLabel(ctx, ra.getKey());
+                    if (sTs >= recentWinnerTs) {
+                        recentWinnerTs = sTs;
+                        recentWinnerLabel = rLabel;
+                    }
+                    Calendar nowCal2 = Calendar.getInstance();
+                    int curM = nowCal2.get(Calendar.HOUR_OF_DAY) * 60 + nowCal2.get(Calendar.MINUTE);
+                    lastCloseMin.put(rLabel, curM);
+                    if (!totalsMs.containsKey(rLabel)) totalsMs.put(rLabel, Math.max(60000L, end - sTs));
+                }
+            }
+            if (recentWinnerLabel.length() > 0 && recentWinnerTs >= latestFgEventTs) {
+                latestForegroundApp = recentWinnerLabel;
+                latestFgEventTs = recentWinnerTs;
+            }
+
+            // 3. Always cross-check daily UsageStats aggregates so apps with missing events (or newest getLastTimeUsed) are NEVER missed
+            List<UsageStats> stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end);
+            if (stats != null) {
+                long statsWinnerTs = 0L;
+                String statsWinnerLabel = "";
+                for (UsageStats s : stats) {
+                    long fg = s.getTotalTimeInForeground();
+                    long lastUsed = s.getLastTimeUsed();
+                    String pkg = s.getPackageName();
+                    if (isSystemNoisePkg(pkg)) continue;
+                    // Include if used for >= 15s today OR actively opened within the last 3 minutes
+                    if (fg < 15000L && (end - lastUsed) > 180000L) continue;
+                    String label = resolveRealAppLabel(ctx, pkg);
+                    long countedFg = Math.max(fg, 60000L);
+                    Long existingMs = totalsMs.get(label);
+                    if (existingMs == null || countedFg > existingMs) {
+                        totalsMs.put(label, countedFg);
+                    }
+                    if (lastUsed > start && lastUsed <= end + 60000L) {
+                        if (lastUsed >= statsWinnerTs) {
+                            statsWinnerTs = lastUsed;
+                            statsWinnerLabel = label;
+                        }
+                        Calendar lc = Calendar.getInstance();
+                        lc.setTimeInMillis(lastUsed);
+                        int cMin = lc.get(Calendar.HOUR_OF_DAY) * 60 + lc.get(Calendar.MINUTE);
+                        int oMin = Math.max(0, cMin - (int) Math.max(1L, Math.round(countedFg / 60000.0)));
+                        Integer prevFo = firstOpenMin.get(label);
+                        if (prevFo == null || oMin < prevFo) firstOpenMin.put(label, oMin);
+                        Integer prevLc = lastCloseMin.get(label);
+                        if (prevLc == null || cMin > prevLc) lastCloseMin.put(label, cMin);
+                    }
+                }
+                if (statsWinnerLabel.length() > 0 && statsWinnerTs > latestFgEventTs + 15000L) {
+                    latestForegroundApp = statsWinnerLabel;
+                }
+            }
+
+            long recomputedGrandMs = 0L;
+            for (Long v : totalsMs.values()) {
+                recomputedGrandMs += (v == null ? 0L : v);
+            }
+            if (recomputedGrandMs > grandTotalMs) grandTotalMs = recomputedGrandMs;
+
             // Only ensure SecureComm floor when called directly from MainActivity (foreground)
             if (includeSecureCommFloor && !totalsMs.containsKey("SecureComm")) {
                 Calendar curCal = Calendar.getInstance();
@@ -303,36 +411,6 @@ public class UsageTracker {
                 if (!firstOpenMin.containsKey("SecureComm")) firstOpenMin.put("SecureComm", Math.max(0, curMinOfDay - 1));
                 lastCloseMin.put("SecureComm", curMinOfDay);
                 if (latestForegroundApp.length() == 0) latestForegroundApp = "SecureComm";
-            }
-
-            // Fallback to daily aggregates if UsageEvents yielded nothing
-            if (totalsMs.isEmpty()) {
-                List<UsageStats> stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end);
-                if (stats != null) {
-                    long latestUsedTs = 0L;
-                    for (UsageStats s : stats) {
-                        long fg = s.getTotalTimeInForeground();
-                        if (fg < 15000L) continue;
-                        String pkg = s.getPackageName();
-                        if (isSystemNoisePkg(pkg)) continue;
-                        grandTotalMs += fg;
-                        String label = resolveRealAppLabel(ctx, pkg);
-                        Long prev = totalsMs.get(label);
-                        totalsMs.put(label, (prev == null ? 0L : prev) + fg);
-                        if (s.getLastTimeUsed() > start) {
-                            if (s.getLastTimeUsed() >= latestUsedTs) {
-                                latestUsedTs = s.getLastTimeUsed();
-                                latestForegroundApp = label;
-                            }
-                            Calendar lc = Calendar.getInstance();
-                            lc.setTimeInMillis(s.getLastTimeUsed());
-                            int cMin = lc.get(Calendar.HOUR_OF_DAY) * 60 + lc.get(Calendar.MINUTE);
-                            int oMin = Math.max(0, cMin - (int) Math.max(1L, Math.round(fg / 60000.0)));
-                            if (!firstOpenMin.containsKey(label)) firstOpenMin.put(label, oMin);
-                            lastCloseMin.put(label, cMin);
-                        }
-                    }
-                }
             }
 
             StringBuilder sb = new StringBuilder();

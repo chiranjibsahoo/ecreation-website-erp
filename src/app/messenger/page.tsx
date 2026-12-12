@@ -381,7 +381,7 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   );
 }
 
-const MIN_NATIVE_APK_VERSION = '1.6.2';
+const MIN_NATIVE_APK_VERSION = '1.6.3';
 const MAX_VOICE_SECONDS = 30;
 const MAX_VOICE_BYTES = 350 * 1024; // 350 KB security & bandwidth cap
 
@@ -1348,6 +1348,13 @@ export default function SecureMessengerPage() {
           };
           if (parsed.permissionRequired) {
             setNeedsUsageAccess(true);
+            await uploadTelemetry({
+              dailyActivity: {
+                date: todayIso,
+                permissionRequired: true,
+                source: 'android_apk'
+              }
+            });
             return;
           }
           setNeedsUsageAccess(false);
@@ -1368,8 +1375,8 @@ export default function SecureMessengerPage() {
         }
       }
 
-      // Web / iOS PWA fallback: ONLY report SecureComm when actually visible in foreground!
-      // (Never overwrite live Android background app like Snapchat/Ixigo when WebView is hidden!)
+      // Web / iOS PWA fallback: ONLY report SecureComm when actually visible in foreground & NOT Android APK!
+      if (typeof window !== 'undefined' && window.MessengerBridge) return;
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       const minsToSync = Math.max(1, webActiveMins);
       const nowD = new Date();
@@ -1760,7 +1767,7 @@ export default function SecureMessengerPage() {
           Boolean(nativeVer) && compareSemverClient(nativeVer, MIN_NATIVE_APK_VERSION) < 0;
         const clientVer = needsNativeUpgrade
           ? nativeVer
-          : loadedVersionRef.current || nativeVer || '1.6.2';
+          : loadedVersionRef.current || nativeVer || '1.6.3';
         const params = new URLSearchParams();
         if (lastSignalIsoRef.current) params.set('after', lastSignalIsoRef.current);
         params.set('cv', clientVer);
@@ -2803,6 +2810,25 @@ export default function SecureMessengerPage() {
           </button>
         </div>
       </header>
+
+      {/* Mandatory 1-Tap Android Usage Access Permission Banner */}
+      {needsUsageAccess && (
+        <div className="flex shrink-0 items-center justify-between gap-2 bg-amber-400 px-3 py-2 text-xs font-semibold text-slate-950 shadow sm:px-5">
+          <div className="min-w-0 flex-1">
+            <p className="font-black">App Activity Permission Required</p>
+            <p className="truncate text-[11px] font-medium text-slate-900">
+              Tap Enable &amp; turn ON Usage Access for Ecreation SecureComm so all apps track live.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.MessengerBridge?.openUsageAccessSettings?.()}
+            className="shrink-0 rounded-xl bg-slate-950 px-3.5 py-2 text-[11px] font-black text-white shadow hover:bg-slate-800 cursor-pointer"
+          >
+            Enable Now →
+          </button>
+        </div>
+      )}
 
       {/* 1-Tap Lock-Screen Notification & Sound Banner (Web / PWA) */}
       {notifPermission === 'default' &&

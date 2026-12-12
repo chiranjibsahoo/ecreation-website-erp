@@ -207,6 +207,36 @@ export default function AdminLiveAppsPage() {
     return Date.now() - Date.parse(todayRow.updated_at) <= 12 * 60_000;
   }, [todayRow]);
 
+  // All tracked devices live snapshot (so Admin sees Karan, Karamveer, Sooraj, Archana simultaneously!)
+  const allDeviceSnapshots = useMemo(() => {
+    const trackedUsers = users.filter((u) => u.is_active && u.activity_tracking_enabled);
+    const list = trackedUsers.length > 0 ? trackedUsers : users.filter((u) => u.is_active);
+    return list.map((u) => {
+      const row = activities.find((a) => a.user_id === u.id) || null;
+      const parsed = parseAppBreakdown(row?.app_breakdown);
+      const entries = Object.entries(parsed.apps).sort((a, b) => b[1] - a[1]);
+      const sumApps = entries.reduce((acc, [, m]) => acc + m, 0);
+      const totalMins = Math.max(row?.total_screen_minutes || 0, sumApps);
+      const liveApp = parsed.currentApp || entries[0]?.[0] || null;
+      const liveTiming = liveApp ? parsed.timings[liveApp] : null;
+      const syncAgeMs = row?.updated_at ? Date.now() - Date.parse(row.updated_at) : Infinity;
+      const isLive = syncAgeMs <= 12 * 60_000;
+      const appCount = entries.length;
+      return {
+        user: u,
+        row,
+        liveApp,
+        liveMins: liveApp ? parsed.apps[liveApp] || 0 : 0,
+        startTime: formatMinuteOfDay(liveTiming?.openMin),
+        totalMins,
+        appCount,
+        isLive,
+        usageAccessMissing: Boolean(parsed.usageAccessMissing),
+        source: row?.source || ''
+      };
+    });
+  }, [users, activities]);
+
   const filteredTableApps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const base = q ? appSlices.filter((s) => s.name.toLowerCase().includes(q)) : appSlices;
@@ -278,7 +308,7 @@ export default function AdminLiveAppsPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.6.2" />
+      <MessengerSubNav version="1.6.3" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -308,7 +338,7 @@ export default function AdminLiveAppsPage() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
             <Link
               href="/admin/messenger/social-report"
               className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-black text-stone-950 shadow hover:bg-amber-300"
@@ -360,6 +390,96 @@ export default function AdminLiveAppsPage() {
           </div>
         </div>
       </div>
+
+      {/* ALL DEVICES LIVE MONITOR STRIP (See Karamveer, Karan, Sooraj, Archana side-by-side right now!) */}
+      {allDeviceSnapshots.length > 0 && (
+        <div className="mb-5 sm:mb-6">
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-[11px] font-black uppercase tracking-wider text-stone-600">
+              All Devices — Live Open App Right Now ({allDeviceSnapshots.length})
+            </p>
+            <span className="text-[11px] text-stone-500">Tap any phone to inspect full chart &amp; table</span>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {allDeviceSnapshots.map((snap) => {
+              const isSelected = snap.user.id === selectedUserId;
+              return (
+                <button
+                  key={snap.user.id}
+                  type="button"
+                  onClick={() => setSelectedUserId(snap.user.id)}
+                  className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                    isSelected
+                      ? 'border-emerald-600 bg-emerald-50/90 ring-2 ring-emerald-500/40 shadow-sm'
+                      : 'border-stone-200 bg-white hover:border-emerald-300 hover:bg-stone-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-black text-stone-950">
+                      {snap.user.display_name}
+                    </span>
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-black ${
+                        snap.isLive
+                          ? 'bg-emerald-600 text-white'
+                          : snap.liveApp
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-stone-100 text-stone-500'
+                      }`}
+                    >
+                      {snap.isLive && <span className="h-1.5 w-1.5 rounded-full bg-white animate-ping" />}
+                      {snap.isLive ? 'LIVE' : snap.liveApp ? 'IDLE' : 'NO SYNC'}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 flex items-baseline justify-between gap-2">
+                    <span className="truncate text-sm font-black text-emerald-950">
+                      {snap.liveApp || 'No Apps Synced'}
+                    </span>
+                    {snap.totalMins > 0 && (
+                      <span className="shrink-0 font-mono text-xs font-black text-red-600">
+                        {formatMins(snap.totalMins)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-1.5 flex items-center justify-between text-[10px]">
+                    {snap.usageAccessMissing ? (
+                      <span className="font-bold text-rose-600">
+                        Usage Access OFF on phone!
+                      </span>
+                    ) : snap.source === 'android_apk' ? (
+                      <span className="font-semibold text-stone-500">
+                        {snap.appCount} apps • Start {snap.startTime}
+                      </span>
+                    ) : snap.source === 'web_pwa' ? (
+                      <span className="font-semibold text-amber-700">
+                        Browser/iOS (SecureComm only)
+                      </span>
+                    ) : (
+                      <span className="text-stone-400">Waiting for v1.6.3 sync</span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {parsedToday.usageAccessMissing && (
+        <div className="mb-5 flex items-start gap-2.5 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-xs text-rose-950">
+          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+          <div>
+            <p className="font-black">
+              Usage Access Permission is OFF on {selectedUser?.display_name || 'this phone'}!
+            </p>
+            <p className="mt-0.5 text-rose-900">
+              Isliye Android Instagram, Snapchat, YouTube jaise dusre apps report nahi kar paa raha hai. Phone me SecureComm khol kar yellow <strong>&ldquo;Enable Now →&rdquo;</strong> button (Usage Access) ON kar dein — 15 second me saare apps live aane lagenge!
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* 4 Live KPI Cards */}
       <div className="mb-5 grid grid-cols-2 gap-3 sm:mb-6 lg:grid-cols-4">
@@ -520,7 +640,7 @@ export default function AdminLiveAppsPage() {
               </div>
               {appSlices.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-stone-200 bg-stone-50 p-4 text-center text-xs text-stone-500">
-                  No apps logged yet for today. Ensure Android APK v1.6.0 is installed and Usage Access is enabled.
+                  No apps logged yet for today. Ensure Android APK v1.6.3 is installed and Usage Access is enabled.
                 </p>
               ) : (
                 <div className="grid max-h-[340px] grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">

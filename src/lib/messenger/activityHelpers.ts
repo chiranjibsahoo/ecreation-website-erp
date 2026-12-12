@@ -15,6 +15,8 @@ export interface ParsedDailyUsage {
   currentApp: string | null;
   /** Per-app Open Time & Close Time (minute of day 0..1439) */
   timings: Record<string, AppTimingInfo>;
+  /** True when Android device reported Usage Access permission is currently OFF */
+  usageAccessMissing?: boolean;
 }
 
 export interface WindowUsageResult {
@@ -51,9 +53,10 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
   let hasHourlyData = false;
   let currentApp: string | null = null;
   let currentAppTs = -1;
+  const usageAccessMissing = Boolean(raw && typeof raw === 'object' && Number(raw['__perm_missing']) === 1);
 
   if (!raw || typeof raw !== 'object') {
-    return { apps, hourly, hasHourlyData, currentApp, timings };
+    return { apps, hourly, hasHourlyData, currentApp, timings, usageAccessMissing: false };
   }
 
   for (const [key, val] of Object.entries(raw)) {
@@ -128,7 +131,7 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
     }
   }
 
-  return { apps, hourly, hasHourlyData, currentApp, timings };
+  return { apps, hourly, hasHourlyData, currentApp, timings, usageAccessMissing };
 }
 
 /**
