@@ -6,6 +6,8 @@ import {
   Activity,
   Award,
   BarChart3,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Layers,
   PieChart as PieChartIcon,
@@ -47,10 +49,26 @@ const SLICE_PALETTE = [
   '#8B5CF6', // violet - Meesho / Games
   '#F59E0B', // amber - Snapchat
   '#06B6D4', // cyan - Telegram / Chrome
-  '#F97316', // orange
+  '#F97316', // orange - Ixigo / Swiggy
   '#14B8A6', // teal
-  '#6366F1'  // indigo
+  '#6366F1', // indigo
+  '#84CC16', // lime
+  '#D946EF', // fuchsia
+  '#0284C7', // sky-600
+  '#E11D48', // rose-600
+  '#0D9488', // teal-600
+  '#7C3AED', // violet-600
+  '#CA8A04', // yellow-600
+  '#EA580C', // orange-600
+  '#2563EB', // blue-600
+  '#16A34A', // green-600
+  '#9333EA', // purple-600
+  '#DB2777', // pink-600
+  '#0891B2', // cyan-600
+  '#4F46E5'  // indigo-600
 ];
+
+const TABLE_PAGE_SIZE = 10;
 
 function getAppHexColor(name: string, fallbackIdx: number): string {
   const n = name.toLowerCase();
@@ -79,6 +97,7 @@ export default function AdminLiveAppsPage() {
   const [activities, setActivities] = useState<DailyActivityRow[]>([]);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [tablePage, setTablePage] = useState(1);
   const [hoveredApp, setHoveredApp] = useState<string | null>(null);
   const [liveAutoRefresh, setLiveAutoRefresh] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -146,10 +165,13 @@ export default function AdminLiveAppsPage() {
     const sumApps = entries.reduce((acc, [, m]) => acc + m, 0);
     const total = Math.max(1, todayRow?.total_screen_minutes || sumApps);
     return entries.map(([name, mins], idx) => ({
+      rank: idx + 1,
       name,
       mins,
       pct: Math.max(1, Math.round((mins / total) * 100)),
       color: getAppHexColor(name, idx),
+      openMin: parsedToday.timings[name]?.openMin ?? null,
+      closeMin: parsedToday.timings[name]?.closeMin ?? null,
       openTime: formatMinuteOfDay(parsedToday.timings[name]?.openMin),
       closeTime: formatMinuteOfDay(parsedToday.timings[name]?.closeMin)
     }));
@@ -187,9 +209,47 @@ export default function AdminLiveAppsPage() {
 
   const filteredTableApps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return appSlices;
-    return appSlices.filter((s) => s.name.toLowerCase().includes(q));
-  }, [appSlices, searchQuery]);
+    const base = q ? appSlices.filter((s) => s.name.toLowerCase().includes(q)) : appSlices;
+    // Pin the currently LIVE OPEN app to Row #1 so Admin immediately sees what user is busy on!
+    if (liveOpenApp && isRecentlySynced) {
+      const liveIdx = base.findIndex((s) => s.name === liveOpenApp);
+      if (liveIdx > 0) {
+        return [base[liveIdx], ...base.slice(0, liveIdx), ...base.slice(liveIdx + 1)];
+      }
+    }
+    return base;
+  }, [appSlices, searchQuery, liveOpenApp, isRecentlySynced]);
+
+  useEffect(() => {
+    setTablePage(1);
+  }, [selectedUserId, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTableApps.length / TABLE_PAGE_SIZE));
+  const safePage = Math.min(tablePage, totalPages);
+  const paginatedTableApps = useMemo(() => {
+    const startIdx = (safePage - 1) * TABLE_PAGE_SIZE;
+    return filteredTableApps.slice(startIdx, startIdx + TABLE_PAGE_SIZE);
+  }, [filteredTableApps, safePage]);
+
+  const grandTotalSummary = useMemo(() => {
+    const totalMins = filteredTableApps.reduce((acc, s) => acc + s.mins, 0);
+    let earliestOpen: number | null = null;
+    let latestClose: number | null = null;
+    for (const s of filteredTableApps) {
+      if (s.openMin !== null && (earliestOpen === null || s.openMin < earliestOpen)) {
+        earliestOpen = s.openMin;
+      }
+      if (s.closeMin !== null && (latestClose === null || s.closeMin > latestClose)) {
+        latestClose = s.closeMin;
+      }
+    }
+    return {
+      count: filteredTableApps.length,
+      totalMins,
+      earliestStart: formatMinuteOfDay(earliestOpen),
+      latestEnd: formatMinuteOfDay(latestClose)
+    };
+  }, [filteredTableApps]);
 
   // Build SVG Donut Chart arcs (stroke-dasharray on r=64 circle, circumference = 2 * PI * 64 ≈ 402.12)
   const donutSegments = useMemo(() => {
@@ -218,7 +278,7 @@ export default function AdminLiveAppsPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.5.4" />
+      <MessengerSubNav version="1.5.5" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -343,16 +403,20 @@ export default function AdminLiveAppsPage() {
           <p className="mt-0.5 text-[11px] text-stone-500">Distinct apps logged today</p>
         </div>
 
-        <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-2xs">
-          <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-stone-500">
-            <span>Most Used Today</span>
-            <Award className="h-4 w-4 text-pink-600" />
+        <div className="relative overflow-hidden rounded-2xl border border-pink-400/60 bg-gradient-to-br from-rose-600 via-pink-600 to-amber-500 p-4 text-white shadow-md ring-2 ring-pink-300/50">
+          <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-pink-100">
+            <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2 py-0.5 text-[9px] font-black text-white">
+              #1 Most Used Today
+            </span>
+            <Award className="h-4 w-4 text-amber-200" />
           </div>
-          <p className="mt-1.5 truncate text-lg font-black text-stone-950 sm:text-xl">
+          <p className="mt-2 truncate text-xl font-black text-white drop-shadow-2xs sm:text-2xl">
             {appSlices[0]?.name || '—'}
           </p>
-          <p className="mt-0.5 text-[11px] font-semibold text-pink-700">
-            {appSlices[0] ? `${formatMins(appSlices[0].mins)} (${appSlices[0].pct}% share)` : 'No data yet'}
+          <p className="mt-0.5 text-[11px] font-bold text-amber-100">
+            {appSlices[0]
+              ? `${formatMins(appSlices[0].mins)} (${appSlices[0].pct}% of screen time)`
+              : 'No data yet'}
           </p>
         </div>
       </div>
@@ -444,36 +508,65 @@ export default function AdminLiveAppsPage() {
             </div>
 
             <div className="mt-4">
-              <p className="mb-2 text-[11px] font-black uppercase tracking-wider text-stone-500">
-                All Apps Opened Today ({appSlices.length})
-              </p>
+              <div className="mb-2 flex items-center justify-between">
+                <p className="text-[11px] font-black uppercase tracking-wider text-stone-500">
+                  All Apps Opened Today ({appSlices.length})
+                </p>
+                <span className="text-[10px] font-semibold text-stone-400">Ranked by usage</span>
+              </div>
               {appSlices.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-stone-200 bg-stone-50 p-4 text-center text-xs text-stone-500">
-                  No apps logged yet for today. Ensure Android APK v1.5.4 is installed and Usage Access is enabled.
+                  No apps logged yet for today. Ensure Android APK v1.5.5 is installed and Usage Access is enabled.
                 </p>
               ) : (
-                <div className="flex flex-wrap gap-1.5">
-                  {appSlices.map((slice) => (
-                    <button
-                      key={slice.name}
-                      type="button"
-                      onMouseEnter={() => setHoveredApp(slice.name)}
-                      onMouseLeave={() => setHoveredApp(null)}
-                      onClick={() => setHoveredApp((prev) => (prev === slice.name ? null : slice.name))}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition cursor-pointer ${
-                        hoveredApp === slice.name
-                          ? 'border-stone-900 bg-stone-950 text-white shadow'
-                          : 'border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100'
-                      }`}
-                    >
-                      <span
-                        className="h-2.5 w-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: slice.color }}
-                      />
-                      <span>{slice.name}</span>
-                      <span className="font-mono text-[11px] opacity-80">{formatMins(slice.mins)}</span>
-                    </button>
-                  ))}
+                <div className="grid max-h-[340px] grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                  {appSlices.map((slice) => {
+                    const isLiveChip = liveOpenApp === slice.name && isRecentlySynced;
+                    const isHovered = hoveredApp === slice.name;
+                    return (
+                      <button
+                        key={slice.name}
+                        type="button"
+                        onMouseEnter={() => setHoveredApp(slice.name)}
+                        onMouseLeave={() => setHoveredApp(null)}
+                        onClick={() => setHoveredApp((prev) => (prev === slice.name ? null : slice.name))}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
+                          isHovered
+                            ? 'border-stone-900 bg-stone-950 text-white shadow'
+                            : isLiveChip
+                            ? 'border-emerald-500 bg-emerald-50 text-emerald-950 ring-1 ring-emerald-400/60'
+                            : 'border-stone-200 bg-stone-50/80 text-stone-800 hover:bg-stone-100'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-black ${
+                              isHovered
+                                ? 'bg-white/20 text-white'
+                                : isLiveChip
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-stone-200/80 text-stone-600'
+                            }`}
+                          >
+                            {slice.rank}
+                          </span>
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: slice.color }}
+                          />
+                          <span className="truncate font-bold">{slice.name}</span>
+                          {isLiveChip && (
+                            <span className="shrink-0 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[8px] font-black uppercase text-white">
+                              LIVE
+                            </span>
+                          )}
+                        </div>
+                        <span className="shrink-0 font-mono text-[11px] font-black opacity-90">
+                          {formatMins(slice.mins)}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -508,82 +601,128 @@ export default function AdminLiveAppsPage() {
               No app usage chart data for today yet.
             </div>
           ) : (
-            <div className="grid grid-cols-1 items-center gap-5 sm:grid-cols-2">
-              {/* SVG Interactive Donut / Pie */}
-              <div className="relative mx-auto flex h-52 w-52 items-center justify-center">
-                <svg viewBox="0 0 180 180" className="h-full w-full -rotate-90">
-                  <circle
-                    cx="90"
-                    cy="90"
-                    r="64"
-                    fill="none"
-                    stroke="#F5F5F4"
-                    strokeWidth="26"
-                  />
-                  {donutSegments.map((seg) => {
-                    const isActive = hoveredApp === seg.name;
-                    return (
-                      <circle
-                        key={seg.name}
-                        cx="90"
-                        cy="90"
-                        r="64"
-                        fill="none"
-                        stroke={seg.color}
-                        strokeWidth={isActive ? 31 : 26}
-                        strokeDasharray={seg.dashArray}
-                        strokeDashoffset={seg.dashOffset}
-                        className="cursor-pointer transition-all duration-200"
-                        onMouseEnter={() => setHoveredApp(seg.name)}
-                        onMouseLeave={() => setHoveredApp(null)}
-                        onClick={() => setHoveredApp((prev) => (prev === seg.name ? null : seg.name))}
-                      />
-                    );
-                  })}
-                </svg>
-                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-                  <span className="max-w-[100px] truncate text-[10px] font-bold uppercase tracking-wider text-stone-500">
-                    {activeHoverSlice ? activeHoverSlice.name : 'Today Total'}
-                  </span>
-                  <span className="mt-0.5 text-xl font-black text-stone-950">
-                    {formatMins(activeHoverSlice ? activeHoverSlice.mins : totalTodayMins)}
-                  </span>
-                  <span className="text-[10px] font-bold text-emerald-700">
-                    {activeHoverSlice ? `${activeHoverSlice.pct}% of today` : `${appSlices.length} app(s)`}
-                  </span>
+            <div className="flex flex-col gap-5">
+              {/* Top: Centered Large Interactive Donut Chart */}
+              <div className="flex flex-col items-center justify-center gap-4 sm:flex-row sm:justify-around">
+                <div className="relative flex h-56 w-56 shrink-0 items-center justify-center">
+                  <svg viewBox="0 0 180 180" className="h-full w-full -rotate-90">
+                    <circle
+                      cx="90"
+                      cy="90"
+                      r="64"
+                      fill="none"
+                      stroke="#F5F5F4"
+                      strokeWidth="26"
+                    />
+                    {donutSegments.map((seg) => {
+                      const isActive = hoveredApp === seg.name;
+                      return (
+                        <circle
+                          key={seg.name}
+                          cx="90"
+                          cy="90"
+                          r="64"
+                          fill="none"
+                          stroke={seg.color}
+                          strokeWidth={isActive ? 32 : 26}
+                          strokeDasharray={seg.dashArray}
+                          strokeDashoffset={seg.dashOffset}
+                          className="cursor-pointer transition-all duration-200"
+                          onMouseEnter={() => setHoveredApp(seg.name)}
+                          onMouseLeave={() => setHoveredApp(null)}
+                          onClick={() => setHoveredApp((prev) => (prev === seg.name ? null : seg.name))}
+                        />
+                      );
+                    })}
+                  </svg>
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+                    <span className="max-w-[110px] truncate text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                      {activeHoverSlice ? activeHoverSlice.name : 'Today Total'}
+                    </span>
+                    <span className="mt-0.5 text-xl font-black text-stone-950">
+                      {formatMins(activeHoverSlice ? activeHoverSlice.mins : totalTodayMins)}
+                    </span>
+                    <span className="text-[10px] font-bold text-emerald-700">
+                      {activeHoverSlice ? `${activeHoverSlice.pct}% of today` : `All ${appSlices.length} apps`}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Quick Top-3 Summary Callout beside Donut */}
+                <div className="w-full max-w-xs space-y-2">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-stone-400">
+                    Top 3 Apps Breakdown
+                  </p>
+                  {appSlices.slice(0, 3).map((top) => (
+                    <div
+                      key={top.name}
+                      onMouseEnter={() => setHoveredApp(top.name)}
+                      onMouseLeave={() => setHoveredApp(null)}
+                      className="rounded-xl border border-stone-100 bg-stone-50 px-3 py-2 cursor-pointer hover:border-stone-300"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="flex items-center gap-1.5 font-bold text-stone-900 truncate">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: top.color }}
+                          />
+                          #{top.rank} {top.name}
+                        </span>
+                        <span className="font-mono font-black text-stone-900">
+                          {formatMins(top.mins)} ({top.pct}%)
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${top.pct}%`, backgroundColor: top.color }}
+                        />
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
 
-              {/* Pie Chart Legend & Exact Breakdown */}
-              <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
-                {appSlices.map((slice) => {
-                  const isActive = hoveredApp === slice.name;
-                  return (
-                    <div
-                      key={slice.name}
-                      onMouseEnter={() => setHoveredApp(slice.name)}
-                      onMouseLeave={() => setHoveredApp(null)}
-                      onClick={() => setHoveredApp((prev) => (prev === slice.name ? null : slice.name))}
-                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition ${
-                        isActive
-                          ? 'border-stone-900 bg-stone-950 text-white'
-                          : 'border-stone-100 bg-stone-50/80 text-stone-800 hover:bg-stone-100'
-                      }`}
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          className="h-3 w-3 shrink-0 rounded-full"
-                          style={{ backgroundColor: slice.color }}
-                        />
-                        <span className="truncate font-bold">{slice.name}</span>
+              {/* Bottom: Full All-Apps Legend Grid (Shows ALL 22+ Apps Clearly — Nothing Cut Off!) */}
+              <div className="border-t border-stone-100 pt-3">
+                <p className="mb-2 text-[10px] font-black uppercase tracking-wider text-stone-400">
+                  Complete Breakdown — All {appSlices.length} Apps Shown
+                </p>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {appSlices.map((slice) => {
+                    const isActive = hoveredApp === slice.name;
+                    const isLiveSlice = liveOpenApp === slice.name && isRecentlySynced;
+                    return (
+                      <div
+                        key={slice.name}
+                        onMouseEnter={() => setHoveredApp(slice.name)}
+                        onMouseLeave={() => setHoveredApp(null)}
+                        onClick={() => setHoveredApp((prev) => (prev === slice.name ? null : slice.name))}
+                        className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] transition ${
+                          isActive
+                            ? 'border-stone-900 bg-stone-950 text-white'
+                            : isLiveSlice
+                            ? 'border-emerald-400 bg-emerald-50 text-emerald-950'
+                            : 'border-stone-100 bg-stone-50/80 text-stone-800 hover:bg-stone-100'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: slice.color }}
+                          />
+                          <span className="truncate font-bold">
+                            {slice.rank}. {slice.name}
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-mono font-black">
+                          {formatMins(slice.mins)}{' '}
+                          <span className="text-[10px] opacity-70">({slice.pct}%)</span>
+                        </span>
                       </div>
-                      <span className="shrink-0 font-mono font-black">
-                        {formatMins(slice.mins)}{' '}
-                        <span className="text-[10px] opacity-70">({slice.pct}%)</span>
-                      </span>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
@@ -613,11 +752,11 @@ export default function AdminLiveAppsPage() {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] border-collapse text-left text-xs">
-            <thead>
-              <tr className="border-b border-stone-200 bg-stone-50 text-[10px] font-black uppercase tracking-wider text-stone-500">
-                <th className="w-12 px-4 py-3 text-center">#</th>
+        <div className="max-h-[540px] overflow-auto">
+          <table className="w-full min-w-[780px] border-collapse text-left text-xs">
+            <thead className="sticky top-0 z-10">
+              <tr className="border-b border-stone-200 bg-stone-100 text-[10px] font-black uppercase tracking-wider text-stone-600 shadow-2xs">
+                <th className="w-14 px-4 py-3 text-center">#</th>
                 <th className="px-3 py-3">App Name</th>
                 <th className="px-3 py-3">Start Time</th>
                 <th className="px-3 py-3">End Time</th>
@@ -627,43 +766,62 @@ export default function AdminLiveAppsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100">
-              {filteredTableApps.length === 0 ? (
+              {paginatedTableApps.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-stone-500">
                     No apps found for today.
                   </td>
                 </tr>
               ) : (
-                filteredTableApps.map((app, idx) => {
+                paginatedTableApps.map((app, idx) => {
                   const isLiveApp = liveOpenApp === app.name;
+                  const isCurrentlyBusy = isLiveApp && isRecentlySynced;
+                  const serialNo = (safePage - 1) * TABLE_PAGE_SIZE + idx + 1;
                   return (
                     <tr
                       key={app.name}
                       className={
-                        isLiveApp && isRecentlySynced
-                          ? 'bg-emerald-50/70 hover:bg-emerald-50'
-                          : 'hover:bg-emerald-50/40'
+                        isCurrentlyBusy
+                          ? 'border-l-4 border-l-emerald-600 bg-gradient-to-r from-emerald-100/90 via-emerald-50/80 to-teal-50/60 hover:from-emerald-100'
+                          : 'hover:bg-stone-50'
                       }
                     >
-                      <td className="px-4 py-3 text-center font-mono font-bold text-stone-400">
-                        {idx + 1}
+                      <td className="px-4 py-3 text-center font-mono font-bold text-stone-500">
+                        {isCurrentlyBusy ? (
+                          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-[10px] font-black text-white shadow-xs">
+                            ★
+                          </span>
+                        ) : (
+                          serialNo
+                        )}
                       </td>
                       <td className="px-3 py-3">
                         <div className="flex items-center gap-2">
                           <span
-                            className="h-3 w-3 shrink-0 rounded-full"
+                            className="h-3 w-3 shrink-0 rounded-full ring-2 ring-white shadow-2xs"
                             style={{ backgroundColor: app.color }}
                           />
-                          <span className="font-black text-stone-950">{app.name}</span>
+                          <span
+                            className={`font-black ${
+                              isCurrentlyBusy ? 'text-emerald-950 text-[13px]' : 'text-stone-950'
+                            }`}
+                          >
+                            {app.name}
+                          </span>
+                          {isCurrentlyBusy && (
+                            <span className="rounded-md bg-emerald-600/15 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-emerald-800 ring-1 ring-emerald-500/40">
+                              Busy Here Now
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono font-bold text-emerald-800">
                         {app.openTime}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono font-bold text-stone-700">
-                        {isLiveApp && isRecentlySynced ? (
-                          <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-ping" />
+                        {isCurrentlyBusy ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600/15 px-2 py-0.5 font-black text-emerald-800">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-ping" />
                             Running Live
                           </span>
                         ) : (
@@ -675,22 +833,22 @@ export default function AdminLiveAppsPage() {
                       </td>
                       <td className="px-3 py-3">
                         <div className="flex items-center gap-2">
-                          <div className="h-2 flex-1 overflow-hidden rounded-full bg-stone-100">
+                          <div className="h-2 flex-1 overflow-hidden rounded-full bg-stone-200/80">
                             <div
                               className="h-full rounded-full"
                               style={{ width: `${app.pct}%`, backgroundColor: app.color }}
                             />
                           </div>
-                          <span className="w-9 text-right font-mono text-[11px] font-bold text-stone-600">
+                          <span className="w-9 text-right font-mono text-[11px] font-bold text-stone-700">
                             {app.pct}%
                           </span>
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {isLiveApp && isRecentlySynced ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10px] font-black text-white">
-                            <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-                            LIVE OPEN
+                        {isCurrentlyBusy ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-[10px] font-black text-white shadow-sm ring-2 ring-emerald-300">
+                            <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                            LIVE OPEN • BUSY
                           </span>
                         ) : isLiveApp ? (
                           <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
@@ -707,8 +865,87 @@ export default function AdminLiveAppsPage() {
                 })
               )}
             </tbody>
+
+            {/* Frozen Sticky Grand Total Footer (Always Visible Across All Pages!) */}
+            {filteredTableApps.length > 0 && (
+              <tfoot className="sticky bottom-0 z-10">
+                <tr className="border-t-2 border-stone-900 bg-stone-950 text-white shadow-[0_-4px_12px_rgba(0,0,0,0.12)]">
+                  <td className="px-4 py-3 text-center font-mono text-[10px] font-black text-amber-300">
+                    Σ
+                  </td>
+                  <td className="px-3 py-3">
+                    <span className="text-xs font-black uppercase tracking-wider text-white">
+                      Grand Total
+                    </span>
+                    <span className="ml-2 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                      All {grandTotalSummary.count} Apps
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-3 font-mono text-xs font-bold text-emerald-300">
+                    {grandTotalSummary.earliestStart}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-3 font-mono text-xs font-bold text-amber-200">
+                    {isRecentlySynced ? 'Live Now' : grandTotalSummary.latestEnd}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-3 font-mono text-sm font-black text-amber-300">
+                    {formatMins(grandTotalSummary.totalMins)}
+                  </td>
+                  <td className="px-3 py-3">
+                    <div className="flex items-center gap-2">
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/15">
+                        <div className="h-full w-full rounded-full bg-gradient-to-r from-emerald-400 to-amber-400" />
+                      </div>
+                      <span className="w-9 text-right font-mono text-[11px] font-black text-white">
+                        100%
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 text-right text-[10px] font-bold text-stone-300">
+                    Frozen Total
+                  </td>
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
+
+        {/* Centered Pagination Bar (10 Apps Per Page) */}
+        {filteredTableApps.length > TABLE_PAGE_SIZE && (
+          <div className="flex flex-col items-center justify-center gap-2 border-t border-stone-200 bg-stone-50/80 px-4 py-3 sm:flex-row sm:gap-4">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setTablePage((p) => Math.max(1, p - 1))}
+              className="inline-flex items-center gap-1 rounded-xl border border-stone-300 bg-white px-3.5 py-1.5 text-xs font-bold text-stone-800 shadow-2xs transition hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              Previous
+            </button>
+
+            <div className="flex items-center gap-2 text-xs font-bold text-stone-700">
+              <span>
+                Page <strong className="text-stone-950">{safePage}</strong> of{' '}
+                <strong className="text-stone-950">{totalPages}</strong>
+              </span>
+              <span className="text-stone-300">•</span>
+              <span className="text-[11px] font-medium text-stone-500">
+                Showing {(safePage - 1) * TABLE_PAGE_SIZE + 1}–
+                {Math.min(safePage * TABLE_PAGE_SIZE, filteredTableApps.length)} of{' '}
+                {filteredTableApps.length} apps
+              </span>
+            </div>
+
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setTablePage((p) => Math.min(totalPages, p + 1))}
+              className="inline-flex items-center gap-1 rounded-xl border border-stone-300 bg-white px-3.5 py-1.5 text-xs font-bold text-stone-800 shadow-2xs transition hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+            >
+              Next
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
