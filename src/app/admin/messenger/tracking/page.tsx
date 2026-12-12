@@ -353,7 +353,12 @@ export default function AdminMessengerTrackingPage() {
   }, [selectedUserId, ringingAlert, dateFilter, loadTelemetry]);
 
   useEffect(() => {
-    loadTelemetry();
+    const now = new Date();
+    const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')}`;
+    setDateFilter(todayLocal);
+    loadTelemetry('', todayLocal);
   }, [loadTelemetry]);
 
   // Low-bandwidth live auto-refresh every 30s when enabled & tab is visible
