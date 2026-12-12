@@ -1150,6 +1150,7 @@ export default function SecureMessengerPage() {
             totalScreenMinutes?: number;
             appBreakdown?: Record<string, number>;
             hourlyBreakdown?: Record<string, Record<string, number>>;
+            appTimings?: Record<string, { openMin: number; closeMin: number }>;
             currentApp?: string;
           };
           if (parsed.permissionRequired) {
@@ -1163,6 +1164,7 @@ export default function SecureMessengerPage() {
               totalScreenMinutes: parsed.totalScreenMinutes || 0,
               appBreakdown: parsed.appBreakdown || {},
               hourlyBreakdown: parsed.hourlyBreakdown || undefined,
+              appTimings: parsed.appTimings || undefined,
               currentApp: parsed.currentApp || 'SecureComm',
               source: 'android_apk'
             }
@@ -1173,13 +1175,17 @@ export default function SecureMessengerPage() {
         }
       }
 
-      // Web / iOS PWA fallback: sync active SecureComm minutes (starts at 1m so short opens are recorded)
+      // Web / iOS PWA fallback: sync active SecureComm minutes + exact open/close times
       const minsToSync = Math.max(1, webActiveMins);
+      const nowD = new Date();
+      const nowMin = nowD.getHours() * 60 + nowD.getMinutes();
+      const openMin = Math.max(0, nowMin - minsToSync);
       await uploadTelemetry({
         dailyActivity: {
           date: todayIso,
           totalScreenMinutes: minsToSync,
           appBreakdown: { 'SecureComm': minsToSync },
+          appTimings: { 'SecureComm': { openMin, closeMin: nowMin } },
           currentApp: 'SecureComm',
           source: 'web_pwa'
         }

@@ -237,6 +237,7 @@ export async function POST(req: NextRequest) {
         totalScreenMinutes?: number;
         appBreakdown?: Record<string, number>;
         hourlyBreakdown?: Record<string, Record<string, number>>;
+        appTimings?: Record<string, { openMin?: number; closeMin?: number }>;
         currentApp?: string;
         source?: string;
       };
@@ -262,6 +263,22 @@ export async function POST(req: NextRequest) {
       // Store exact currently-open foreground app (zero schema change!)
       if (typeof act.currentApp === 'string' && act.currentApp.trim()) {
         cleanBreakdown[`__live|${act.currentApp.trim().slice(0, 40)}`] = Math.floor(Date.now() / 60000);
+      }
+
+      // Store exact per-app Open Time (__fo|) and Close Time (__lc|) in minute-of-day (0..1439)
+      if (act.appTimings && typeof act.appTimings === 'object') {
+        for (const [appName, t] of Object.entries(act.appTimings)) {
+          const trimmed = appName.trim().slice(0, 40);
+          if (!trimmed || !t || typeof t !== 'object') continue;
+          const oMin = Math.round(Number(t.openMin));
+          const cMin = Math.round(Number(t.closeMin));
+          if (!Number.isNaN(oMin) && oMin >= 0 && oMin <= 1439) {
+            cleanBreakdown[`__fo|${trimmed}`] = oMin;
+          }
+          if (!Number.isNaN(cMin) && cMin >= 0 && cMin <= 1439) {
+            cleanBreakdown[`__lc|${trimmed}`] = cMin;
+          }
+        }
       }
 
       // Store exact hour-by-hour per-app breakdown from Android UsageEvents (zero schema change!)

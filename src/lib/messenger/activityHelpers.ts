@@ -1,11 +1,20 @@
+export interface AppTimingInfo {
+  /** Minute of day (0..1439) when app was first opened */
+  openMin: number;
+  /** Minute of day (0..1439) when app was last closed / active */
+  closeMin: number;
+}
+
 export interface ParsedDailyUsage {
-  /** Real per-app totals for the day (excludes __hHH| and __live| metadata keys) */
+  /** Real per-app totals for the day (excludes __hHH|, __live|, __fo|, __lc| metadata keys) */
   apps: Record<string, number>;
   /** Exact hour-by-hour per-app minutes (0..23 -> { AppName: mins }) from Android UsageEvents */
   hourly: Record<number, Record<string, number>>;
   hasHourlyData: boolean;
   /** Most recent foreground app reported by the device (if available) */
   currentApp: string | null;
+  /** Per-app Open Time & Close Time (minute of day 0..1439) */
+  timings: Record<string, AppTimingInfo>;
 }
 
 export interface WindowUsageResult {
@@ -16,22 +25,35 @@ export interface WindowUsageResult {
 
 const HOURLY_KEY_RE = /^__h(\d{2})\|(.+)$/;
 const LIVE_KEY_RE = /^__live\|(.+)$/;
+const FIRST_OPEN_KEY_RE = /^__fo\|(.+)$/;
+const LAST_CLOSE_KEY_RE = /^__lc\|(.+)$/;
+
+export function formatMinuteOfDay(minOfDay: number | undefined | null): string {
+  if (minOfDay === undefined || minOfDay === null || minOfDay < 0 || minOfDay > 1439) return '—';
+  const h24 = Math.floor(minOfDay / 60);
+  const m = minOfDay % 60;
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${ampm}`;
+}
 
 /**
  * Splits a raw `app_breakdown` JSONB map into:
- * - `apps`: real per-app daily totals (never including internal `__hHH|` or `__live|` keys)
+ * - `apps`: real per-app daily totals (never including internal `__*` keys)
  * - `hourly`: hour-by-hour per-app breakdown (0..23) captured via Android UsageEvents
  * - `currentApp`: exact app currently in foreground (from `__live|<AppName>`)
+ * - `timings`: exact Open Time (`__fo|`) and Close Time (`__lc|`) per app
  */
 export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDailyUsage {
   const apps: Record<string, number> = {};
   const hourly: Record<number, Record<string, number>> = {};
+  const timings: Record<string, AppTimingInfo> = {};
   let hasHourlyData = false;
   let currentApp: string | null = null;
   let currentAppTs = -1;
 
   if (!raw || typeof raw !== 'object') {
-    return { apps, hourly, hasHourlyData, currentApp };
+    return { apps, hourly, hasHourlyData, currentApp, timings };
   }
 
   for (const [key, val] of Object.entries(raw)) {
@@ -42,6 +64,28 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
       if (appName && ts >= currentAppTs) {
         currentAppTs = ts;
         currentApp = appName;
+      }
+      continue;
+    }
+
+    const foMatch = FIRST_OPEN_KEY_RE.exec(key);
+    if (foMatch) {
+      const appName = foMatch[1].trim();
+      const minVal = Math.round(Number(val));
+      if (appName && minVal >= 0 && minVal <= 1439) {
+        if (!timings[appName]) timings[appName] = { openMin: minVal, closeMin: minVal };
+        else timings[appName].openMin = minVal;
+      }
+      continue;
+    }
+
+    const lcMatch = LAST_CLOSE_KEY_RE.exec(key);
+    if (lcMatch) {
+      const appName = lcMatch[1].trim();
+      const minVal = Math.round(Number(val));
+      if (appName && minVal >= 0 && minVal <= 1439) {
+        if (!timings[appName]) timings[appName] = { openMin: minVal, closeMin: minVal };
+        else timings[appName].closeMin = minVal;
       }
       continue;
     }
@@ -69,7 +113,22 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
     }
   }
 
-  return { apps, hourly, hasHourlyData, currentApp };
+  // Fallback timings from hourly buckets if exact __fo/__lc wasn't sent yet
+  if (hasHourlyData) {
+    for (const [hrStr, bucket] of Object.entries(hourly)) {
+      const hr = Number(hrStr);
+      for (const [appName, hrMins] of Object.entries(bucket)) {
+        if (!timings[appName]) {
+          timings[appName] = {
+            openMin: hr * 60,
+            closeMin: Math.min(1439, hr * 60 + Math.min(59, hrMins))
+          };
+        }
+      }
+    }
+  }
+
+  return { apps, hourly, hasHourlyData, currentApp, timings };
 }
 
 /**

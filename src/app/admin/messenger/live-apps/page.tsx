@@ -16,7 +16,7 @@ import {
   Smartphone
 } from 'lucide-react';
 import { MessengerSubNav } from '@/components/admin/MessengerSubNav';
-import { parseAppBreakdown } from '@/lib/messenger/activityHelpers';
+import { formatMinuteOfDay, parseAppBreakdown } from '@/lib/messenger/activityHelpers';
 
 interface TrackedUser {
   id: string;
@@ -149,9 +149,11 @@ export default function AdminLiveAppsPage() {
       name,
       mins,
       pct: Math.max(1, Math.round((mins / total) * 100)),
-      color: getAppHexColor(name, idx)
+      color: getAppHexColor(name, idx),
+      openTime: formatMinuteOfDay(parsedToday.timings[name]?.openMin),
+      closeTime: formatMinuteOfDay(parsedToday.timings[name]?.closeMin)
     }));
-  }, [parsedToday.apps, todayRow]);
+  }, [parsedToday.apps, parsedToday.timings, todayRow]);
 
   const totalTodayMins = useMemo(() => {
     const sumApps = appSlices.reduce((acc, s) => acc + s.mins, 0);
@@ -579,20 +581,22 @@ export default function AdminLiveAppsPage() {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[600px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[760px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-stone-200 bg-stone-50 text-[10px] font-black uppercase tracking-wider text-stone-500">
                 <th className="w-12 px-4 py-3 text-center">#</th>
                 <th className="px-3 py-3">App Name</th>
-                <th className="px-3 py-3">Time Spent Today</th>
-                <th className="w-48 px-3 py-3">Usage Share</th>
+                <th className="px-3 py-3">Open Time</th>
+                <th className="px-3 py-3">Close Time</th>
+                <th className="px-3 py-3">Total Time Used</th>
+                <th className="w-44 px-3 py-3">Usage Share</th>
                 <th className="px-4 py-3 text-right">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100">
               {filteredTableApps.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-stone-500">
+                  <td colSpan={7} className="px-4 py-8 text-center text-stone-500">
                     No apps found for today.
                   </td>
                 </tr>
@@ -613,7 +617,17 @@ export default function AdminLiveAppsPage() {
                           <span className="font-black text-stone-950">{app.name}</span>
                         </div>
                       </td>
-                      <td className="px-3 py-3 font-mono font-black text-stone-900">
+                      <td className="whitespace-nowrap px-3 py-3 font-mono font-bold text-emerald-800">
+                        {app.openTime}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 font-mono font-bold text-stone-700">
+                        {isLiveApp && isRecentlySynced ? (
+                          <span className="text-emerald-700">Still Open</span>
+                        ) : (
+                          app.closeTime
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 font-mono font-black text-stone-950">
                         {formatMins(app.mins)}
                       </td>
                       <td className="px-3 py-3">

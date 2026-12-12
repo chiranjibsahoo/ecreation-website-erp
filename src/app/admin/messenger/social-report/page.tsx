@@ -18,7 +18,7 @@ import {
   X
 } from 'lucide-react';
 import { MessengerSubNav } from '@/components/admin/MessengerSubNav';
-import { parseAppBreakdown } from '@/lib/messenger/activityHelpers';
+import { formatMinuteOfDay, parseAppBreakdown } from '@/lib/messenger/activityHelpers';
 
 type ReportRange = 'weekly' | 'monthly' | 'total';
 
@@ -86,7 +86,7 @@ export default function AdminSocialActivityReportPage() {
     row: DailyActivityRow;
     userName: string;
     loginId: string;
-    apps: { name: string; mins: number; pct: number; color: string }[];
+    apps: { name: string; mins: number; pct: number; color: string; openTime: string; closeTime: string }[];
   } | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -184,16 +184,17 @@ export default function AdminSocialActivityReportPage() {
 
   const openDayDetails = (row: DailyActivityRow) => {
     const u = userMap.get(row.user_id);
-    const entries = Object.entries(parseAppBreakdown(row.app_breakdown).apps).sort(
-      (a, b) => b[1] - a[1]
-    );
+    const parsed = parseAppBreakdown(row.app_breakdown);
+    const entries = Object.entries(parsed.apps).sort((a, b) => b[1] - a[1]);
     const sum = entries.reduce((acc, [, m]) => acc + m, 0);
     const total = Math.max(1, row.total_screen_minutes || sum);
     const apps = entries.map(([name, mins], idx) => ({
       name,
       mins,
       pct: Math.max(1, Math.round((mins / total) * 100)),
-      color: getAppHexColor(name, idx)
+      color: getAppHexColor(name, idx),
+      openTime: formatMinuteOfDay(parsed.timings[name]?.openMin),
+      closeTime: formatMinuteOfDay(parsed.timings[name]?.closeMin)
     }));
     setSelectedDayModal({
       row,
@@ -530,7 +531,7 @@ export default function AdminSocialActivityReportPage() {
           onClick={() => setSelectedDayModal(null)}
         >
           <div
-            className="w-full max-w-lg overflow-hidden rounded-3xl border border-violet-200 bg-white shadow-2xl"
+            className="w-full max-w-2xl overflow-hidden rounded-3xl border border-violet-200 bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3 bg-gradient-to-r from-stone-950 via-violet-950 to-[#075E54] px-5 py-4 text-white">
@@ -559,30 +560,42 @@ export default function AdminSocialActivityReportPage() {
                   No per-app breakdown recorded for this date.
                 </p>
               ) : (
-                <div className="max-h-80 space-y-3 overflow-y-auto pr-1">
-                  {selectedDayModal.apps.map((app) => (
-                    <div key={app.name} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="flex items-center gap-2 font-bold text-stone-900">
-                          <span
-                            className="h-2.5 w-2.5 rounded-full"
-                            style={{ backgroundColor: app.color }}
-                          />
-                          {app.name}
-                        </span>
-                        <span className="font-mono font-black text-stone-800">
-                          {formatMins(app.mins)}{' '}
-                          <span className="font-normal text-stone-400">({app.pct}%)</span>
-                        </span>
-                      </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-stone-100">
-                        <div
-                          className="h-full rounded-full"
-                          style={{ width: `${app.pct}%`, backgroundColor: app.color }}
-                        />
-                      </div>
-                    </div>
-                  ))}
+                <div className="max-h-80 overflow-auto rounded-xl border border-stone-200">
+                  <table className="w-full min-w-[480px] border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-stone-200 bg-stone-50 text-[10px] font-black uppercase tracking-wider text-stone-500">
+                        <th className="px-3.5 py-2.5">App Name</th>
+                        <th className="px-3 py-2.5">Open Time</th>
+                        <th className="px-3 py-2.5">Close Time</th>
+                        <th className="px-3.5 py-2.5 text-right">Total Used</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100">
+                      {selectedDayModal.apps.map((app) => (
+                        <tr key={app.name} className="hover:bg-violet-50/40">
+                          <td className="px-3.5 py-2.5">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: app.color }}
+                              />
+                              <span className="font-bold text-stone-900">{app.name}</span>
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 font-mono font-semibold text-emerald-800">
+                            {app.openTime}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 font-mono font-semibold text-stone-700">
+                            {app.closeTime}
+                          </td>
+                          <td className="whitespace-nowrap px-3.5 py-2.5 text-right font-mono font-black text-stone-950">
+                            {formatMins(app.mins)}{' '}
+                            <span className="font-normal text-stone-400">({app.pct}%)</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
 

@@ -47,7 +47,7 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.5.2";
+    private static final String APP_VERSION = "1.5.3";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final int FILE_CHOOSER_CODE = 2001;
     private static final int PERMISSION_REQUEST_CODE = 2002;
@@ -472,9 +472,12 @@ public class MainActivity extends Activity {
 
             Map<String, Long> totalsMs = new HashMap<String, Long>();
             Map<Integer, Map<String, Long>> hourlyMs = new HashMap<Integer, Map<String, Long>>();
+            Map<String, Integer> firstOpenMin = new HashMap<String, Integer>();
+            Map<String, Integer> lastCloseMin = new HashMap<String, Integer>();
+            String latestForegroundApp = "SecureComm";
             long grandTotalMs = 0L;
 
-            // 1. Prefer exact UsageEvents (gives exact hour-by-hour per-app sessions!)
+            // 1. Prefer exact UsageEvents (gives exact hour-by-hour per-app sessions + open/close times!)
             UsageEvents events = usm.queryEvents(start, end);
             if (events != null) {
                 UsageEvents.Event ev = new UsageEvents.Event();
@@ -487,6 +490,14 @@ public class MainActivity extends Activity {
                     int type = ev.getEventType();
                     if (type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
                         activeStart.put(pkg, ev.getTimeStamp());
+                        String fgLabel = resolveRealAppLabel(pkg);
+                        latestForegroundApp = fgLabel;
+                        tmpCal.setTimeInMillis(ev.getTimeStamp());
+                        int oMin = tmpCal.get(Calendar.HOUR_OF_DAY) * 60 + tmpCal.get(Calendar.MINUTE);
+                        Integer prevFo = firstOpenMin.get(fgLabel);
+                        if (prevFo == null || oMin < prevFo) {
+                            firstOpenMin.put(fgLabel, oMin);
+                        }
                     } else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND) {
                         Long sTs = activeStart.remove(pkg);
                         if (sTs != null && ev.getTimeStamp() > sTs) {
@@ -496,6 +507,13 @@ public class MainActivity extends Activity {
                                 grandTotalMs += dur;
                                 Long prev = totalsMs.get(label);
                                 totalsMs.put(label, (prev == null ? 0L : prev) + dur);
+
+                                tmpCal.setTimeInMillis(ev.getTimeStamp());
+                                int cMin = tmpCal.get(Calendar.HOUR_OF_DAY) * 60 + tmpCal.get(Calendar.MINUTE);
+                                Integer prevLc = lastCloseMin.get(label);
+                                if (prevLc == null || cMin > prevLc) {
+                                    lastCloseMin.put(label, cMin);
+                                }
 
                                 tmpCal.setTimeInMillis(sTs);
                                 int hr = tmpCal.get(Calendar.HOUR_OF_DAY);
@@ -511,6 +529,8 @@ public class MainActivity extends Activity {
                     }
                 }
                 // Count currently-open foreground app(s) (e.g. SecureComm right now!) so they are never missed
+                Calendar nowCal = Calendar.getInstance();
+                int nowMinOfDay = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE);
                 for (Map.Entry<String, Long> activeEntry : activeStart.entrySet()) {
                     long sTs = activeEntry.getValue();
                     if (end > sTs) {
@@ -520,6 +540,7 @@ public class MainActivity extends Activity {
                             grandTotalMs += dur;
                             Long prev = totalsMs.get(label);
                             totalsMs.put(label, (prev == null ? 0L : prev) + dur);
+                            lastCloseMin.put(label, nowMinOfDay);
 
                             tmpCal.setTimeInMillis(sTs);
                             int hr = tmpCal.get(Calendar.HOUR_OF_DAY);
@@ -536,9 +557,13 @@ public class MainActivity extends Activity {
             }
 
             // Always ensure SecureComm is counted for at least 1 min when opened
+            Calendar curCal = Calendar.getInstance();
+            int curMinOfDay = curCal.get(Calendar.HOUR_OF_DAY) * 60 + curCal.get(Calendar.MINUTE);
             if (!totalsMs.containsKey("SecureComm")) {
                 totalsMs.put("SecureComm", 60000L);
                 grandTotalMs += 60000L;
+                if (!firstOpenMin.containsKey("SecureComm")) firstOpenMin.put("SecureComm", Math.max(0, curMinOfDay - 1));
+                lastCloseMin.put("SecureComm", curMinOfDay);
             }
 
             // 2. Fallback to daily aggregates if UsageEvents yielded nothing
@@ -554,6 +579,14 @@ public class MainActivity extends Activity {
                         String label = resolveRealAppLabel(pkg);
                         Long prev = totalsMs.get(label);
                         totalsMs.put(label, (prev == null ? 0L : prev) + fg);
+                        if (s.getLastTimeUsed() > start) {
+                            Calendar lc = Calendar.getInstance();
+                            lc.setTimeInMillis(s.getLastTimeUsed());
+                            int cMin = lc.get(Calendar.HOUR_OF_DAY) * 60 + lc.get(Calendar.MINUTE);
+                            int oMin = Math.max(0, cMin - (int) Math.max(1L, Math.round(fg / 60000.0)));
+                            if (!firstOpenMin.containsKey(label)) firstOpenMin.put(label, oMin);
+                            lastCloseMin.put(label, cMin);
+                        }
                     }
                 }
             }
@@ -561,6 +594,7 @@ public class MainActivity extends Activity {
             StringBuilder sb = new StringBuilder();
             sb.append("{\"permissionRequired\":false,\"totalScreenMinutes\":");
             sb.append(Math.max(1, Math.round(grandTotalMs / 60000.0)));
+            sb.append(",\"currentApp\":\"").append(latestForegroundApp.replace("\"", "")).append("\"");
             sb.append(",\"appBreakdown\":{");
             boolean first = true;
             for (Map.Entry<String, Long> entry : totalsMs.entrySet()) {
@@ -570,6 +604,19 @@ public class MainActivity extends Activity {
                 if (!first) sb.append(",");
                 first = false;
                 sb.append("\"").append(entry.getKey().replace("\"", "")).append("\":").append(mins);
+            }
+            sb.append("},\"appTimings\":{");
+            boolean firstTiming = true;
+            for (Map.Entry<String, Long> entry : totalsMs.entrySet()) {
+                String k = entry.getKey();
+                Integer fo = firstOpenMin.get(k);
+                Integer lc = lastCloseMin.get(k);
+                if (fo == null && lc == null) continue;
+                int oVal = fo != null ? fo : lc;
+                int cVal = lc != null ? lc : fo;
+                if (!firstTiming) sb.append(",");
+                firstTiming = false;
+                sb.append("\"").append(k.replace("\"", "")).append("\":{\"openMin\":").append(oVal).append(",\"closeMin\":").append(cVal).append("}");
             }
             sb.append("},\"hourlyBreakdown\":{");
             boolean firstHr = true;
