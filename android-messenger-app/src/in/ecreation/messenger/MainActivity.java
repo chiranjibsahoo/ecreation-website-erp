@@ -16,6 +16,8 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -48,8 +50,9 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.5.5";
+    private static final String APP_VERSION = "1.5.6";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
+    private static final String MSG_CHANNEL_ID = "ecreation_msg_alerts_v2";
     private static final int FILE_CHOOSER_CODE = 2001;
     private static final int PERMISSION_REQUEST_CODE = 2002;
 
@@ -121,6 +124,27 @@ public class MainActivity extends Activity {
             NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) {
                 manager.createNotificationChannel(channel);
+
+                NotificationChannel msgCh = new NotificationChannel(
+                        MSG_CHANNEL_ID,
+                        "SecureComm Message Alerts",
+                        NotificationManager.IMPORTANCE_HIGH
+                );
+                msgCh.setDescription("Instant heads-up message banners with sound even when screen is locked or app is closed");
+                msgCh.enableVibration(true);
+                msgCh.setVibrationPattern(new long[] { 0, 220, 120, 220 });
+                msgCh.enableLights(true);
+                msgCh.setShowBadge(true);
+                msgCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                Uri defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                if (defaultSound != null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build();
+                    msgCh.setSound(defaultSound, attrs);
+                }
+                manager.createNotificationChannel(msgCh);
             }
         }
     }
@@ -258,7 +282,7 @@ public class MainActivity extends Activity {
             PendingIntent pending = PendingIntent.getActivity(this, 101, openIntent, flags);
 
             Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? new Notification.Builder(this, CALL_CHANNEL_ID)
+                    ? new Notification.Builder(this, MSG_CHANNEL_ID)
                     : new Notification.Builder(this);
 
             Notification notif = builder
@@ -267,11 +291,15 @@ public class MainActivity extends Activity {
                     .setContentText(body != null && body.length() > 0 ? body : "New encrypted message received")
                     .setContentIntent(pending)
                     .setAutoCancel(true)
+                    .setCategory(Notification.CATEGORY_MESSAGE)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setPriority(Notification.PRIORITY_HIGH)
+                    .setDefaults(Notification.DEFAULT_ALL)
                     .build();
 
             NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) {
-                manager.notify(2026, notif);
+                manager.notify((int) (System.currentTimeMillis() % 100000), notif);
             }
         } catch (Exception ignored) {
         }

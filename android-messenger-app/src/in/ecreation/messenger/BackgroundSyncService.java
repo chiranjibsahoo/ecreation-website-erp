@@ -14,6 +14,7 @@ import android.content.pm.ServiceInfo;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.media.AudioAttributes;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.net.Uri;
@@ -45,12 +46,13 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.5.5";
+    private static final String APP_VERSION = "1.5.6";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
+    private static final String MSG_CHANNEL_ID = "ecreation_msg_alerts_v2";
     private static final int FOREGROUND_NOTIF_ID = 1001;
-    private static final long ACTIVE_CHECK_INTERVAL_MS = 15000L;  // Check live open app every 15s when screen ON
-    private static final long IDLE_CHECK_INTERVAL_MS = 120000L;   // Check every 2m when screen OFF
+    private static final long ACTIVE_CHECK_INTERVAL_MS = 15000L;  // Check messages & live app every 15s when screen ON
+    private static final long IDLE_CHECK_INTERVAL_MS = 30000L;    // Check messages every 30s when screen LOCKED/OFF
     private static final long GPS_MOVE_MIN_INTERVAL_MS = 120000L; // Upload GPS at most every 2m when moving
     private static final long STATIONARY_HEARTBEAT_MS = 600000L;  // Upload every 10m when stationary/locked
     private static final float MOVE_THRESHOLD_METERS = 30f;       // Upload GPS if moved >= 30m
@@ -70,6 +72,9 @@ public class BackgroundSyncService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        SharedPreferences prefs = getSharedPreferences("ecreation_sync", MODE_PRIVATE);
+        lastNotifiedMsgId = prefs.getString("last_notified_msg_id", "");
+        lastNotifiedAlertId = prefs.getString("last_notified_alert_id", "");
         createChannels();
         startForegroundSafe();
         registerLocationUpdates();
@@ -126,11 +131,34 @@ public class BackgroundSyncService extends Service {
 
             NotificationChannel alert = new NotificationChannel(
                     ALERT_CHANNEL_ID,
-                    "Incoming Calls & Secure Messages",
+                    "Incoming Calls & GPS Alerts",
                     NotificationManager.IMPORTANCE_HIGH
             );
             alert.enableVibration(true);
+            alert.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(alert);
+
+            // Dedicated high-priority heads-up message channel (banner from top + sound + lock-screen!)
+            NotificationChannel msgCh = new NotificationChannel(
+                    MSG_CHANNEL_ID,
+                    "SecureComm Message Alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            msgCh.setDescription("Instant heads-up message banners with sound even when screen is locked or app is closed");
+            msgCh.enableVibration(true);
+            msgCh.setVibrationPattern(new long[] { 0, 220, 120, 220 });
+            msgCh.enableLights(true);
+            msgCh.setShowBadge(true);
+            msgCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            Uri defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            if (defaultSound != null) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                msgCh.setSound(defaultSound, attrs);
+            }
+            nm.createNotificationChannel(msgCh);
         }
     }
 
@@ -283,15 +311,12 @@ public class BackgroundSyncService extends Service {
                 try {
                     String cookie = svc.getSessionCookie();
                     if (cookie != null && cookie.contains("ecreation_messenger_session")) {
-                        // Instant live app switch upload (every 15s check when screen ON) + Smart Adaptive GPS
+                        // 1. Always check for new messages & Admin GPS alerts (15s when awake, 30s when locked)
+                        svc.pollSignalsAndMessages(cookie);
+                        // 2. Instant live app switch upload + Smart Adaptive GPS
                         svc.pushLiveGpsSmart(cookie, false);
-                        // Poll signals/alerts every ~4 mins to save Vercel/Supabase calls
-                        long sleepMs = svc.isScreenInteractive() ? ACTIVE_CHECK_INTERVAL_MS : IDLE_CHECK_INTERVAL_MS;
-                        int signalMod = svc.isScreenInteractive() ? 16 : 2;
-                        if (svc.loopCycleCount % signalMod == 0) {
-                            svc.pollSignalsAndMessages(cookie);
-                        }
                         svc.loopCycleCount++;
+                        long sleepMs = svc.isScreenInteractive() ? ACTIVE_CHECK_INTERVAL_MS : IDLE_CHECK_INTERVAL_MS;
                         try {
                             Thread.sleep(sleepMs);
                         } catch (InterruptedException e) {
@@ -445,27 +470,34 @@ public class BackgroundSyncService extends Service {
                 String alertId = extractJsonField(body, "gps-alert-");
                 if (alertId != null && !alertId.equals(lastNotifiedAlertId)) {
                     lastNotifiedAlertId = alertId;
+                    getSharedPreferences("ecreation_sync", MODE_PRIVATE)
+                            .edit().putString("last_notified_alert_id", alertId).apply();
                     triggerUrgentGpsAlertRing();
                     pushLiveGpsSmart(cookie, true);
                 }
             }
 
-            // 2. Check for brand-new unread message while app is closed
+            // 2. Check for brand-new unread message while app is closed or phone is locked
             int luIdx = body.indexOf("\"latestUnread\":{");
             if (luIdx >= 0) {
-                String sub = body.substring(luIdx, Math.min(body.length(), luIdx + 320));
+                String sub = body.substring(luIdx, Math.min(body.length(), luIdx + 360));
                 String msgId = extractSimpleString(sub, "\"id\":\"");
                 String sender = extractSimpleString(sub, "\"sender_name\":\"");
+                String msgType = extractSimpleString(sub, "\"message_type\":\"");
                 if (msgId != null && msgId.length() > 3 && !msgId.equals(lastNotifiedMsgId)) {
-                    boolean wasSeeded = lastNotifiedMsgId.length() > 0;
                     lastNotifiedMsgId = msgId;
-                    if (wasSeeded) {
-                        showHeadsUpNotification(
-                                "New message from " + (sender != null ? sender : "Member"),
-                                "Tap to open SecureComm and read",
-                                2026
-                        );
-                    }
+                    getSharedPreferences("ecreation_sync", MODE_PRIVATE)
+                            .edit().putString("last_notified_msg_id", msgId).apply();
+                    String previewLine = "image".equals(msgType)
+                            ? "Sent you a photo — Tap to open SecureComm"
+                            : "document".equals(msgType)
+                            ? "Sent you a document — Tap to open SecureComm"
+                            : "New encrypted message — Tap to open & reply";
+                    showMessageHeadsUpNotification(
+                            (sender != null && sender.length() > 0 ? sender : "SecureComm") + " sent a message",
+                            previewLine,
+                            (int) (System.currentTimeMillis() % 100000)
+                    );
                 }
             }
         } catch (Exception ignored) {
@@ -526,6 +558,51 @@ public class BackgroundSyncService extends Service {
                 if (ringtone.isPlaying()) ringtone.stop();
             } catch (Exception ignored) {
             }
+        }
+    }
+
+    private void showMessageHeadsUpNotification(String title, String body, int notifId) {
+        try {
+            // 1. Crisp 1-time vibration + notification chime (works even when app closed & screen locked!)
+            Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (v != null) {
+                long[] pat = new long[] { 0, 220, 120, 220 };
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v.vibrate(VibrationEffect.createWaveform(pat, -1));
+                } else {
+                    v.vibrate(pat, -1);
+                }
+            }
+
+            Intent openIntent = new Intent(this, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int pFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getActivity(this, notifId, openIntent, pFlags);
+
+            Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(this, MSG_CHANNEL_ID)
+                    : new Notification.Builder(this);
+
+            b.setSmallIcon(android.R.drawable.ic_dialog_email)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setCategory(Notification.CATEGORY_MESSAGE)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setPriority(Notification.PRIORITY_HIGH)
+                    .setDefaults(Notification.DEFAULT_ALL);
+
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O && soundUri != null) {
+                b.setSound(soundUri);
+            }
+
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(notifId, b.build());
+        } catch (Exception ignored) {
         }
     }
 
