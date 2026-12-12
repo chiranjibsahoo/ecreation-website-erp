@@ -653,8 +653,18 @@ export async function touchMessengerUserPresence(userId: string): Promise<void> 
   writeLocalDb(db);
 }
 
-// ==================== MESSAGES ====================
+// ==================== MESSAGES (30-DAY AUTO-DISAPPEARING RETENTION) ====================
+const MESSAGE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 1 month (30 days)
+let lastMessagePurgeMs = 0;
+
+function getMessageRetentionCutoffIso(): string {
+  return new Date(Date.now() - MESSAGE_RETENTION_MS).toISOString();
+}
+
 export async function listRoomMessages(roomId: string, afterIso?: string): Promise<MessengerMessageRecord[]> {
+  const retentionCutoff = getMessageRetentionCutoffIso();
+  const effectiveAfter = afterIso && afterIso > retentionCutoff ? afterIso : undefined;
+
   if (isSupabaseConfigured()) {
     try {
       const supabase = createAdminSupabaseClient();
@@ -662,9 +672,10 @@ export async function listRoomMessages(roomId: string, afterIso?: string): Promi
         .from('messenger_messages')
         .select('*')
         .eq('room_id', roomId)
+        .gte('created_at', retentionCutoff)
         .order('created_at', { ascending: true })
         .limit(120);
-      if (afterIso) q = q.gt('created_at', afterIso);
+      if (effectiveAfter) q = q.gt('created_at', effectiveAfter);
       const { data, error } = await q;
       if (!error && Array.isArray(data)) {
         return data as MessengerMessageRecord[];
@@ -675,7 +686,12 @@ export async function listRoomMessages(roomId: string, afterIso?: string): Promi
   }
   const db = readLocalDb();
   return db.messages
-    .filter((m) => m.room_id === roomId && (!afterIso || m.created_at > afterIso))
+    .filter(
+      (m) =>
+        m.room_id === roomId &&
+        m.created_at >= retentionCutoff &&
+        (!effectiveAfter || m.created_at > effectiveAfter)
+    )
     .slice(-120);
 }
 
@@ -685,6 +701,7 @@ export async function addMessengerMessage(msg: MessengerMessageRecord): Promise<
     delivered_to: Array.isArray(msg.delivered_to) ? msg.delivered_to : [],
     read_by: Array.isArray(msg.read_by) ? msg.read_by : []
   };
+  const retentionCutoff = getMessageRetentionCutoffIso();
 
   if (isSupabaseConfigured()) {
     try {
@@ -697,11 +714,18 @@ export async function addMessengerMessage(msg: MessengerMessageRecord): Promise<
         delete legacy.read_by;
         await supabase.from('messenger_messages').insert([legacy]);
       }
+      // Periodically auto-purge messages older than 30 days (throttled to once every 6 hours)
+      const nowMs = Date.now();
+      if (nowMs - lastMessagePurgeMs > 6 * 3600_000) {
+        lastMessagePurgeMs = nowMs;
+        supabase.from('messenger_messages').delete().lt('created_at', retentionCutoff).then(() => {});
+      }
     } catch (err) {
       console.error('[Supabase insert messenger_messages]', err);
     }
   }
   const db = readLocalDb();
+  db.messages = db.messages.filter((m) => m.created_at >= retentionCutoff);
   if (!db.messages.some((m) => m.id === normalized.id)) {
     db.messages.push(normalized);
     if (db.messages.length > 500) db.messages = db.messages.slice(-500);

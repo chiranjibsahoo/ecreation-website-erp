@@ -153,6 +153,12 @@ const OUTBOX_STORAGE_KEY = 'ecreation_msg_outbox_v1';
 const GPS_QUEUE_STORAGE_KEY = 'ecreation_gps_queue_v1';
 const DEVICE_FP_STORAGE_KEY = 'ecreation_device_fp_v1';
 const CACHE_STORAGE_PREFIX = 'ecreation_msg_cache_';
+const MESSAGE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // Auto-disappear after 30 days (1 month)
+
+function filterWithin30Days(list: ChatMessage[]): ChatMessage[] {
+  const cutoffIso = new Date(Date.now() - MESSAGE_RETENTION_MS).toISOString();
+  return list.filter((m) => !m.created_at || m.created_at >= cutoffIso);
+}
 
 function collectClientDeviceInfo(): { deviceId: string; deviceModel: string; deviceOs: string } {
   // 1. Prefer Native Android APK Hardware ID & Model
@@ -851,28 +857,62 @@ export default function SecureMessengerPage() {
     }
   };
 
-  const selectChatRoom = useCallback((roomId: string) => {
-    if (roomId === activeRoomRef.current) {
-      setMobileShowChat(true);
-      return;
+  // Hydrate previously saved chats immediately from localStorage (0ms instant open + 30-day auto-expiry!)
+  const hydrateRoomFromLocalCache = useCallback((roomId: string): ChatMessage[] => {
+    const existingMem = roomCacheRef.current.get(roomId);
+    if (existingMem && existingMem.length > 0) {
+      const valid = filterWithin30Days(existingMem);
+      if (valid.length !== existingMem.length) roomCacheRef.current.set(roomId, valid);
+      return valid;
     }
-    fetchAbortRef.current?.abort();
-    activeRoomRef.current = roomId;
-    setSelectedRoomId(roomId);
-    // Clear unread badge immediately on open
-    setUnreadCounts((prev) => {
-      if (!prev[roomId]) return prev;
-      const next = { ...prev };
-      delete next[roomId];
-      return next;
-    });
-    // Render instantly from in-memory cache (zero network re-download of already-loaded messages & images!)
-    const cachedInMemory = roomCacheRef.current.get(roomId);
-    setMessages(cachedInMemory ? [...cachedInMemory] : []);
-    setMobileShowChat(true);
+    try {
+      const raw = localStorage.getItem(`${CACHE_STORAGE_PREFIX}${roomId}`);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as ChatMessage[];
+      if (!Array.isArray(parsed) || parsed.length === 0) return [];
+      const valid = filterWithin30Days(parsed).filter((m) => m.room_id === roomId);
+      if (valid.length > 0) {
+        roomCacheRef.current.set(roomId, valid);
+        const latest = valid[valid.length - 1];
+        if (latest?.created_at && !lastSyncedIsoRef.current.get(roomId)) {
+          lastSyncedIsoRef.current.set(roomId, latest.created_at);
+        }
+        // Clean out expired (>30d) items from localStorage
+        if (valid.length !== parsed.length) {
+          localStorage.setItem(`${CACHE_STORAGE_PREFIX}${roomId}`, JSON.stringify(valid));
+        }
+      }
+      return valid;
+    } catch {
+      return [];
+    }
   }, []);
 
-  // Incremental delta-only message sync (saves ~98% Vercel & Supabase bandwidth — never re-fetches old images!)
+  const selectChatRoom = useCallback(
+    (roomId: string) => {
+      if (roomId === activeRoomRef.current) {
+        setMobileShowChat(true);
+        return;
+      }
+      fetchAbortRef.current?.abort();
+      activeRoomRef.current = roomId;
+      setSelectedRoomId(roomId);
+      // Clear unread badge immediately on open
+      setUnreadCounts((prev) => {
+        if (!prev[roomId]) return prev;
+        const next = { ...prev };
+        delete next[roomId];
+        return next;
+      });
+      // Render instantly from in-memory OR localStorage cache (zero reload of previous chats!)
+      const instantMsgs = hydrateRoomFromLocalCache(roomId);
+      setMessages([...instantMsgs]);
+      setMobileShowChat(true);
+    },
+    [hydrateRoomFromLocalCache]
+  );
+
+  // Incremental delta-only message sync (instant local-first open + only fetches brand-new messages!)
   const loadMessages = useCallback(async () => {
     const targetRoom = activeRoomRef.current;
     if (!meRef.current || !targetRoom) return;
@@ -880,20 +920,19 @@ export default function SecureMessengerPage() {
 
     const queuedForRoom = readOutbox().filter((m) => m.room_id === targetRoom);
 
-    if (!navigator.onLine) {
-      const mem = roomCacheRef.current.get(targetRoom);
-      if (mem && mem.length > 0) return;
-      try {
-        const cachedRaw = localStorage.getItem(`${CACHE_STORAGE_PREFIX}${targetRoom}`);
-        const cached = cachedRaw ? (JSON.parse(cachedRaw) as ChatMessage[]) : [];
-        const hydrated = await hydrateMessages([...cached, ...queuedForRoom], e2eeKey);
+    // Always hydrate from localStorage first if in-memory cache is empty (instant display on app open!)
+    if (!roomCacheRef.current.has(targetRoom)) {
+      const cached = hydrateRoomFromLocalCache(targetRoom);
+      if (cached.length > 0) {
+        const hydratedCached = await hydrateMessages([...cached, ...queuedForRoom], e2eeKey);
         if (activeRoomRef.current !== targetRoom) return;
-        const clean = hydrated.filter((m) => m.room_id === targetRoom);
+        const clean = filterWithin30Days(hydratedCached.filter((m) => m.room_id === targetRoom));
         roomCacheRef.current.set(targetRoom, clean);
         setMessages(clean);
-      } catch {
-        // ignore
       }
+    }
+
+    if (!navigator.onLine) {
       return;
     }
 
@@ -968,8 +1007,8 @@ export default function SecureMessengerPage() {
         }
       }
 
-      const merged = Array.from(mergedMap.values()).sort((a, b) =>
-        a.created_at.localeCompare(b.created_at)
+      const merged = filterWithin30Days(
+        Array.from(mergedMap.values()).sort((a, b) => a.created_at.localeCompare(b.created_at))
       );
 
       // Update delta cursor from server-confirmed messages only
@@ -984,19 +1023,26 @@ export default function SecureMessengerPage() {
       roomCacheRef.current.set(targetRoom, merged);
       setMessages(merged);
 
-      // Persist lightweight text cache (skip large base64 images in localStorage to avoid quota errors)
+      // Persist 30-day local chat history so reopening the app displays previous chats instantly (0ms)
       try {
         const lightCache = merged
-          .filter((m) => !m.pendingOffline && (!m.file_data || m.file_data.length < 150_000))
-          .slice(-40);
+          .filter((m) => !m.pendingOffline && (!m.file_data || m.file_data.length < 180_000))
+          .slice(-120);
         localStorage.setItem(`${CACHE_STORAGE_PREFIX}${targetRoom}`, JSON.stringify(lightCache));
       } catch {
-        // quota
+        try {
+          const fallbackCache = merged
+            .filter((m) => !m.pendingOffline && !m.file_data)
+            .slice(-80);
+          localStorage.setItem(`${CACHE_STORAGE_PREFIX}${targetRoom}`, JSON.stringify(fallbackCache));
+        } catch {
+          // quota
+        }
       }
     } catch {
       // aborted or offline — keep existing messages intact on screen!
     }
-  }, [e2eeKey, hydrateMessages, readOutbox]);
+  }, [e2eeKey, hydrateMessages, hydrateRoomFromLocalCache, readOutbox]);
 
   const myUserId = me?.id || '';
 
