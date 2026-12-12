@@ -1341,14 +1341,16 @@ export default function SecureMessengerPage() {
     if (gpsEnabled) captureGpsOnce(true);
     if (activityEnabled) syncDailyActivityOnce();
 
-    // Immediately capture fresh GPS whenever the user reopens/focuses the app or regains network
+    // Immediately capture fresh GPS & Social Activity whenever the user reopens/focuses the app (e.g. after granting Usage Access)
     const handleResumeGps = () => {
-      if (gpsEnabled && document.visibilityState === 'visible') {
-        captureGpsOnce(true);
+      if (document.visibilityState === 'visible') {
+        if (gpsEnabled) captureGpsOnce(true);
+        if (activityEnabled) syncDailyActivityOnce();
       }
     };
     const handleOnlineGps = () => {
       if (gpsEnabled) captureGpsOnce(true);
+      if (activityEnabled) syncDailyActivityOnce();
     };
     document.addEventListener('visibilitychange', handleResumeGps);
     window.addEventListener('focus', handleResumeGps);
