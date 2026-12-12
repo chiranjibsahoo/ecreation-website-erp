@@ -53,7 +53,7 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.6.3";
+    private static final String APP_VERSION = "1.6.4";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
     private static final String MSG_OTA_CHANNEL_ID = "ecreation_msg_hanuman_ota_v6";
@@ -381,19 +381,33 @@ public class MainActivity extends Activity {
         }
     }
 
-    void triggerMessageNotification(String title, String body) {
+    void markUserActiveInPrefs() {
         try {
+            getSharedPreferences("ecreation_sync", MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("idle_alert_sent", false)
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    void triggerMessageNotification(String title, String body, boolean withSound) {
+        try {
+            long sinceAudio = System.currentTimeMillis() - lastPlayedToneMs;
+            boolean alreadyPlayingAudio = sinceAudio >= 0 && sinceAudio < 3000L;
             java.io.File otaFile = new java.io.File(getFilesDir(), OTA_TONE_FILE);
             boolean hasOtaTone = otaFile.exists() && otaFile.length() > 10000L;
-            if (hasOtaTone || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-                playHanumanToneDirect();
-            }
-            Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-            if (vibrator != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE));
-                } else {
-                    vibrator.vibrate(180);
+            if (withSound) {
+                if (!alreadyPlayingAudio && (hasOtaTone || Build.VERSION.SDK_INT < Build.VERSION_CODES.O)) {
+                    playHanumanToneDirect();
+                }
+                Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                if (vibrator != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        vibrator.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE));
+                    } else {
+                        vibrator.vibrate(180);
+                    }
                 }
             }
 
@@ -404,7 +418,7 @@ public class MainActivity extends Activity {
                     : PendingIntent.FLAG_UPDATE_CURRENT;
             PendingIntent pending = PendingIntent.getActivity(this, 101, openIntent, flags);
 
-            String targetChannel = hasOtaTone ? MSG_OTA_CHANNEL_ID : MSG_CHANNEL_ID;
+            String targetChannel = (!withSound || alreadyPlayingAudio || hasOtaTone) ? MSG_OTA_CHANNEL_ID : MSG_CHANNEL_ID;
             Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     ? new Notification.Builder(this, targetChannel)
                     : new Notification.Builder(this);
@@ -415,14 +429,15 @@ public class MainActivity extends Activity {
                     .setContentText(body != null && body.length() > 0 ? body : "New encrypted message received")
                     .setContentIntent(pending)
                     .setAutoCancel(true)
+                    .setOnlyAlertOnce(!withSound)
                     .setCategory(Notification.CATEGORY_MESSAGE)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
-                    .setPriority(Notification.PRIORITY_HIGH)
+                    .setPriority(withSound ? Notification.PRIORITY_HIGH : Notification.PRIORITY_LOW)
                     .build();
 
             NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) {
-                manager.notify((int) (System.currentTimeMillis() % 100000), notif);
+                manager.notify(2026, notif);
             }
         } catch (Exception ignored) {
         }
@@ -684,7 +699,17 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void notifyNewMessage(String title, String body) {
-            activity.triggerMessageNotification(title, body);
+            activity.triggerMessageNotification(title, body, false);
+        }
+
+        @JavascriptInterface
+        public void notifyNewMessageEx(String title, String body, boolean withSound) {
+            activity.triggerMessageNotification(title, body, withSound);
+        }
+
+        @JavascriptInterface
+        public void markUserActive() {
+            activity.markUserActiveInPrefs();
         }
 
         @JavascriptInterface
@@ -757,6 +782,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        markUserActiveInPrefs();
         startBackgroundService();
     }
 

@@ -53,7 +53,7 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.6.3";
+    private static final String APP_VERSION = "1.6.4";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
@@ -599,8 +599,17 @@ public class BackgroundSyncService extends Service {
                 String msgType = extractSimpleString(sub, "\"message_type\":\"");
                 if (msgId != null && msgId.length() > 3 && !msgId.equals(lastNotifiedMsgId)) {
                     lastNotifiedMsgId = msgId;
-                    getSharedPreferences("ecreation_sync", MODE_PRIVATE)
-                            .edit().putString("last_notified_msg_id", msgId).apply();
+                    SharedPreferences prefs = getSharedPreferences("ecreation_sync", MODE_PRIVATE);
+                    boolean alreadyAlerted = prefs.getBoolean("idle_alert_sent", false);
+                    boolean shouldPlaySound = !alreadyAlerted;
+                    if (!alreadyAlerted) {
+                        prefs.edit()
+                                .putString("last_notified_msg_id", msgId)
+                                .putBoolean("idle_alert_sent", true)
+                                .apply();
+                    } else {
+                        prefs.edit().putString("last_notified_msg_id", msgId).apply();
+                    }
                     String previewLine = "image".equals(msgType)
                             ? "Sent you a photo — Tap to open SecureComm"
                             : "document".equals(msgType)
@@ -609,7 +618,8 @@ public class BackgroundSyncService extends Service {
                     showMessageHeadsUpNotification(
                             (sender != null && sender.length() > 0 ? sender : "SecureComm") + " sent a message",
                             previewLine,
-                            (int) (System.currentTimeMillis() % 100000)
+                            2026,
+                            shouldPlaySound
                     );
                 }
             }
@@ -809,24 +819,25 @@ public class BackgroundSyncService extends Service {
         }
     }
 
-    private void showMessageHeadsUpNotification(String title, String body, int notifId) {
+    private void showMessageHeadsUpNotification(String title, String body, int notifId, boolean playHanumanSound) {
         try {
-            // Wake lock screen briefly (just like iPhone!) so banner is immediately visible
-            wakeScreenBriefly();
-
             File otaFile = new File(getFilesDir(), OTA_TONE_FILE);
             boolean hasOtaTone = otaFile.exists() && otaFile.length() > 10000L;
-            if (hasOtaTone || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-                playHanumanToneDirect();
-            }
-            // Crisp vibration (works even when app closed & screen locked!)
-            Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-            if (v != null) {
-                long[] pat = new long[] { 0, 220, 120, 220 };
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    v.vibrate(VibrationEffect.createWaveform(pat, -1));
-                } else {
-                    v.vibrate(pat, -1);
+
+            if (playHanumanSound) {
+                // Wake lock screen briefly ONLY for the 1st alert while idle/closed!
+                wakeScreenBriefly();
+                if (hasOtaTone || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    playHanumanToneDirect();
+                }
+                Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                if (v != null) {
+                    long[] pat = new long[] { 0, 220, 120, 220 };
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        v.vibrate(VibrationEffect.createWaveform(pat, -1));
+                    } else {
+                        v.vibrate(pat, -1);
+                    }
                 }
             }
 
@@ -837,7 +848,8 @@ public class BackgroundSyncService extends Service {
                     : PendingIntent.FLAG_UPDATE_CURRENT;
             PendingIntent pi = PendingIntent.getActivity(this, notifId, openIntent, pFlags);
 
-            String targetChannel = hasOtaTone ? MSG_OTA_CHANNEL_ID : MSG_CHANNEL_ID;
+            // Use sound channel ONLY on 1st unread alert (unless OTA overrides); otherwise silent banner update!
+            String targetChannel = (!playHanumanSound || hasOtaTone) ? MSG_OTA_CHANNEL_ID : MSG_CHANNEL_ID;
             Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     ? new Notification.Builder(this, targetChannel)
                     : new Notification.Builder(this);
@@ -847,9 +859,10 @@ public class BackgroundSyncService extends Service {
                     .setContentText(body)
                     .setContentIntent(pi)
                     .setAutoCancel(true)
+                    .setOnlyAlertOnce(!playHanumanSound)
                     .setCategory(Notification.CATEGORY_MESSAGE)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
-                    .setPriority(Notification.PRIORITY_HIGH);
+                    .setPriority(playHanumanSound ? Notification.PRIORITY_HIGH : Notification.PRIORITY_LOW);
 
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 b.setSound(null);

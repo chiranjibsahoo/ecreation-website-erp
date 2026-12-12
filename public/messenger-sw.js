@@ -1,5 +1,5 @@
-// Ecreation SecureComm Service Worker v1.6.3 — Background & Lock-Screen Web Push Notifications + Auto-OTA Cache
-const PWA_CACHE = 'ecreation-securecomm-pwa-v1.6.3';
+// Ecreation SecureComm Service Worker v1.6.4 — 1st-Message Idle Alert + Lock-Screen Push + Auto-OTA Cache
+const PWA_CACHE = 'ecreation-securecomm-pwa-v1.6.4';
 const PRECACHE_ASSETS = [
   '/messenger-manifest.webmanifest',
   '/icons/messenger-192.png',
@@ -67,7 +67,7 @@ self.addEventListener('push', (event) => {
         icon: '/icons/messenger-192.png',
         badge: '/icons/messenger-192.png',
         tag: payload.tag || 'ecreation-msg',
-        renotify: true,
+        renotify: isGpsAlert,
         silent: false,
         requireInteraction: isGpsAlert,
         vibrate: isGpsAlert ? [500, 150, 500, 150, 500, 150, 500] : [250, 100, 250],

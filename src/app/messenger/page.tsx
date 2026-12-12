@@ -139,6 +139,8 @@ declare global {
     MessengerBridge?: {
       notifyIncomingCall: (caller: string, mode: string) => void;
       notifyNewMessage?: (title: string, body: string) => void;
+      notifyNewMessageEx?: (title: string, body: string, withSound: boolean) => void;
+      markUserActive?: () => void;
       playHanumanTone?: () => void;
       getAppVersion: () => string;
       clearCacheAndReload: () => void;
@@ -381,7 +383,8 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   );
 }
 
-const MIN_NATIVE_APK_VERSION = '1.6.3';
+const MIN_NATIVE_APK_VERSION = '1.6.4';
+const IDLE_ALERT_MS = 90_000; // Consider open tab idle after 90s of no touch/typing
 const MAX_VOICE_SECONDS = 30;
 const MAX_VOICE_BYTES = 350 * 1024; // 350 KB security & bandwidth cap
 
@@ -509,13 +512,32 @@ export default function SecureMessengerPage() {
   const prevTotalUnreadRef = useRef<number>(-1);
   const lastNotifiedMsgIdRef = useRef<string>('');
   const lastBgPollMsRef = useRef<number>(0);
+  const lastUserActivityAtRef = useRef<number>(0);
+  const hasIdleAlertedRef = useRef<boolean>(false);
+  const lastMarkActiveBridgeMsRef = useRef<number>(0);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
   }, [soundEnabled]);
 
-  // Unlock Web Audio on first tap/keypress (required by iPhone Safari & Android Chrome)
+  // Track user activity & idle state cleanly (resets 1st-message Hanuman Chalisa alert gate when user interacts)
+  const markUserInteracted = useCallback(() => {
+    const now = Date.now();
+    lastUserActivityAtRef.current = now;
+    hasIdleAlertedRef.current = false;
+    if (now - lastMarkActiveBridgeMsRef.current > 10_000) {
+      lastMarkActiveBridgeMsRef.current = now;
+      try {
+        window.MessengerBridge?.markUserActive?.();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  // Unlock Web Audio on first tap/keypress + track active vs idle sessions
   useEffect(() => {
+    lastUserActivityAtRef.current = Date.now();
     try {
       const saved = localStorage.getItem('ecreation_msg_sound_on');
       if (saved === '0') {
@@ -526,7 +548,10 @@ export default function SecureMessengerPage() {
       // ignore
     }
 
-    const unlockAudio = () => {
+    const onUserActivity = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        markUserInteracted();
+      }
       try {
         if (!hanumanAudioRef.current && typeof Audio !== 'undefined') {
           const pre = new Audio('/sounds/hanuman-tone.wav?v=4');
@@ -549,17 +574,27 @@ export default function SecureMessengerPage() {
       }
     };
 
-    window.addEventListener('pointerdown', unlockAudio, { passive: true });
-    window.addEventListener('keydown', unlockAudio, { passive: true });
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible') {
+        markUserInteracted();
+      }
+    };
+
+    window.addEventListener('pointerdown', onUserActivity, { passive: true });
+    window.addEventListener('keydown', onUserActivity, { passive: true });
+    window.addEventListener('touchstart', onUserActivity, { passive: true });
+    document.addEventListener('visibilitychange', onVisChange);
     return () => {
-      window.removeEventListener('pointerdown', unlockAudio);
-      window.removeEventListener('keydown', unlockAudio);
+      window.removeEventListener('pointerdown', onUserActivity);
+      window.removeEventListener('keydown', onUserActivity);
+      window.removeEventListener('touchstart', onUserActivity);
+      document.removeEventListener('visibilitychange', onVisChange);
       if (voiceTimerRef.current) clearInterval(voiceTimerRef.current);
       if (voiceStreamRef.current) {
         voiceStreamRef.current.getTracks().forEach((t) => t.stop());
       }
     };
-  }, []);
+  }, [markUserInteracted]);
 
   // Devotional Hanuman Chalisa-inspired notification chime when a new message arrives
   const playMessageChime = useCallback(() => {
@@ -626,6 +661,25 @@ export default function SecureMessengerPage() {
       // ignore if browser blocks autoplay before gesture
     }
   }, []);
+
+  // Play Hanuman Chalisa wake-up tone ONLY ONCE on the 1st message when app is closed/backgrounded OR user is idle >= 90s!
+  // Never plays on active chats or subsequent messages during the same idle period.
+  const maybePlayIdleWakeChime = useCallback((): boolean => {
+    if (!soundEnabledRef.current) return false;
+    const isAppHidden = typeof document !== 'undefined' && document.visibilityState !== 'visible';
+    const isUserIdle =
+      lastUserActivityAtRef.current > 0 && Date.now() - lastUserActivityAtRef.current >= IDLE_ALERT_MS;
+
+    if (!isAppHidden && !isUserIdle) {
+      return false; // User is actively chatting in the app right now -> silent!
+    }
+    if (hasIdleAlertedRef.current) {
+      return false; // Already played 1st alert for this idle/closed period -> silent!
+    }
+    hasIdleAlertedRef.current = true;
+    playMessageChime();
+    return true;
+  }, [playMessageChime]);
 
   useEffect(() => {
     meRef.current = me;
@@ -1107,7 +1161,7 @@ export default function SecureMessengerPage() {
       const receipts = (data.receipts || []) as ReceiptItem[];
       const receiptMap = new Map(receipts.map((r) => [r.id, r]));
 
-      // Play pleasant chime if a genuinely new incoming message arrived after initial load
+      // Only play 1st-message Hanuman Chalisa wake alert if user has been idle (>= 90s)
       if (lastIso && deltaMsgs.length > 0 && meRef.current) {
         const hasNewIncoming = deltaMsgs.some(
           (m) =>
@@ -1115,7 +1169,7 @@ export default function SecureMessengerPage() {
             !(roomCacheRef.current.get(targetRoom) || []).some((old) => old.id === m.id)
         );
         if (hasNewIncoming) {
-          playMessageChime();
+          maybePlayIdleWakeChime();
         }
       }
 
@@ -1767,7 +1821,7 @@ export default function SecureMessengerPage() {
           Boolean(nativeVer) && compareSemverClient(nativeVer, MIN_NATIVE_APK_VERSION) < 0;
         const clientVer = needsNativeUpgrade
           ? nativeVer
-          : loadedVersionRef.current || nativeVer || '1.6.3';
+          : loadedVersionRef.current || nativeVer || '1.6.4';
         const params = new URLSearchParams();
         if (lastSignalIsoRef.current) params.set('after', lastSignalIsoRef.current);
         params.set('cv', clientVer);
@@ -1808,14 +1862,19 @@ export default function SecureMessengerPage() {
                 ? 'Sent you a document — tap to open'
                 : 'Sent you a new message — tap to open';
 
-            // One-time Jai Jai Hanuman Gosai notification chime + vibration
-            playMessageChime();
+            // Play Hanuman Chalisa wake-up tone ONLY on 1st message while closed/backgrounded/idle >= 90s!
+            const playedIdleSound = maybePlayIdleWakeChime();
             showToast(notifTitle);
 
-            // Native Android APK heads-up notification: ONLY trigger on v1.6.1+ (which uses Hanuman Chalisa channel)
-            // OR when app is hidden — prevents old APKs (< v1.6.1) from blasting OS default beep over Hanuman tone!
-            const supportsHanumanNative = typeof window.MessengerBridge?.playHanumanTone === 'function';
-            if (supportsHanumanNative || isHidden) {
+            // Native Android APK notification: only make sound on that 1st idle/closed wake message
+            const hasExBridge = typeof window.MessengerBridge?.notifyNewMessageEx === 'function';
+            if (hasExBridge) {
+              try {
+                window.MessengerBridge?.notifyNewMessageEx?.(notifTitle, notifBody, playedIdleSound);
+              } catch {
+                // ignore
+              }
+            } else if (playedIdleSound && isHidden) {
               try {
                 window.MessengerBridge?.notifyNewMessage?.(notifTitle, notifBody);
               } catch {
@@ -2144,12 +2203,12 @@ export default function SecureMessengerPage() {
     }
   }, []);
 
-  // Auto-subscribe to background lock-screen push + listen for SW push sound trigger
+  // Auto-subscribe to background lock-screen push + listen for SW push sound trigger (only alerts 1st idle message!)
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
     const onSwMessage = (ev: MessageEvent) => {
       if (ev.data?.type === 'SECURECOMM_PUSH_RECEIVED') {
-        playMessageChime();
+        maybePlayIdleWakeChime();
       }
     };
     navigator.serviceWorker.addEventListener('message', onSwMessage);
@@ -2161,7 +2220,7 @@ export default function SecureMessengerPage() {
     return () => {
       navigator.serviceWorker.removeEventListener('message', onSwMessage);
     };
-  }, [myUserId, subscribeWebPush, playMessageChime]);
+  }, [myUserId, subscribeWebPush, maybePlayIdleWakeChime]);
 
   const enableNotifications = async () => {
     if (typeof Notification === 'undefined') {
@@ -2451,6 +2510,7 @@ export default function SecureMessengerPage() {
   const handleSendText = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft.trim() || sending) return;
+    markUserInteracted();
     const text = draft;
     setDraft('');
     await sendPayload({ text, messageType: 'text' });

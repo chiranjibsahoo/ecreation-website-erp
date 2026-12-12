@@ -308,7 +308,7 @@ export default function AdminLiveAppsPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.6.3" />
+      <MessengerSubNav version="1.6.4" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -640,7 +640,7 @@ export default function AdminLiveAppsPage() {
               </div>
               {appSlices.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-stone-200 bg-stone-50 p-4 text-center text-xs text-stone-500">
-                  No apps logged yet for today. Ensure Android APK v1.6.3 is installed and Usage Access is enabled.
+                  No apps logged yet for today. Ensure Android APK v1.6.4 is installed and Usage Access is enabled.
                 </p>
               ) : (
                 <div className="grid max-h-[340px] grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
