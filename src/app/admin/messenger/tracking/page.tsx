@@ -273,8 +273,12 @@ export default function AdminMessengerTrackingPage() {
   const [dateFilter, setDateFilter] = useState('');
   const [gpsLogs, setGpsLogs] = useState<GpsLog[]>([]);
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
-  const [pinPopupOpen, setPinPopupOpen] = useState(false);
-  const [addressMap, setAddressMap] = useState<Record<string, { placeName: string; fullAddress: string }>>({});
+  const [mapLayer, setMapLayer] = useState<'m' | 'h'>('m');
+  const [mapZoom, setMapZoom] = useState<16 | 18 | 19>(18);
+  const [mapNonce, setMapNonce] = useState(0);
+  const [addressMap, setAddressMap] = useState<
+    Record<string, { placeName: string; fullAddress: string; nearbyPlaces?: string[] }>
+  >({});
   const [dailyActivities, setDailyActivities] = useState<DailyActivity[]>([]);
   const [selectedAppPopup, setSelectedAppPopup] = useState<{
     appName: string;
@@ -410,19 +414,21 @@ export default function AdminMessengerTrackingPage() {
 
   // Fetch exact reverse-geocoded street address for active pin + top stops (cached, low-bandwidth)
   useEffect(() => {
-    const coordsToResolve: { key: string; lat: number; lng: number }[] = [];
+    const coordsToResolve: { key: string; lat: number; lng: number; withNearby: boolean }[] = [];
     const seen = new Set<string>();
 
-    const enqueue = (lat: number, lng: number) => {
+    const enqueue = (lat: number, lng: number, withNearby = false) => {
       const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
-      if (seen.has(key) || addressMap[key]) return;
+      if (seen.has(key)) return;
+      const existing = addressMap[key];
+      if (existing && (!withNearby || existing.nearbyPlaces !== undefined)) return;
       seen.add(key);
-      coordsToResolve.push({ key, lat, lng });
+      coordsToResolve.push({ key, lat, lng, withNearby });
     };
 
-    if (activePin) enqueue(activePin.lat, activePin.lng);
+    if (activePin) enqueue(activePin.lat, activePin.lng, true);
     for (const s of stopTimeline.slice(0, 6)) {
-      enqueue(s.lat, s.lng);
+      enqueue(s.lat, s.lng, false);
     }
 
     if (coordsToResolve.length === 0) return;
@@ -433,16 +439,23 @@ export default function AdminMessengerTrackingPage() {
         if (cancelled) break;
         try {
           const res = await fetch(
-            `/api/messenger/geocode?lat=${encodeURIComponent(item.lat)}&lng=${encodeURIComponent(item.lng)}`
+            `/api/messenger/geocode?lat=${encodeURIComponent(item.lat)}&lng=${encodeURIComponent(
+              item.lng
+            )}${item.withNearby ? '&nearby=1' : ''}`
           );
           if (!res.ok) continue;
-          const data = (await res.json()) as { placeName?: string; fullAddress?: string };
+          const data = (await res.json()) as {
+            placeName?: string;
+            fullAddress?: string;
+            nearbyPlaces?: string[];
+          };
           if (!cancelled && data.fullAddress) {
             setAddressMap((prev) => ({
               ...prev,
               [item.key]: {
                 placeName: data.placeName || data.fullAddress || '',
-                fullAddress: data.fullAddress || ''
+                fullAddress: data.fullAddress || '',
+                nearbyPlaces: data.nearbyPlaces ?? prev[item.key]?.nearbyPlaces
               }
             }));
           }
@@ -460,11 +473,10 @@ export default function AdminMessengerTrackingPage() {
   const activeAddressKey = activePin ? `${activePin.lat.toFixed(4)},${activePin.lng.toFixed(4)}` : '';
   const activeAddress = activeAddressKey ? addressMap[activeAddressKey] : undefined;
 
-  // Omit OSM's built-in &marker= so only our single interactive live green pin is shown
-  const osmEmbedUrl = activePin
-    ? `https://www.openstreetmap.org/export/embed.html?bbox=${activePin.lng - 0.008}%2C${
-        activePin.lat - 0.008
-      }%2C${activePin.lng + 0.008}%2C${activePin.lat + 0.008}&layer=mapnik`
+  // Coordinate-locked Google Maps Embed: pin stays fixed on the exact building/coordinate on zoom & pan,
+  // and clearly displays surrounding buildings, coaching centers, shops, roads & landmarks.
+  const googleMapEmbedUrl = activePin
+    ? `https://maps.google.com/maps?q=${activePin.lat},${activePin.lng}&z=${mapZoom}&t=${mapLayer}&output=embed`
     : '';
 
   // Build Google Maps multi-stop route URL (up to 8 stops)
@@ -692,105 +704,82 @@ export default function AdminMessengerTrackingPage() {
 
           {activePin && latestGps ? (
             <>
-              {/* Interactive Live Map with Hover / Click Pin Popup Overlay */}
-              <div className="relative overflow-hidden rounded-xl border border-stone-200 shadow-2xs">
-                <iframe
-                  key={`${activePin.lat},${activePin.lng}`}
-                  title="Live Device GPS Map"
-                  src={osmEmbedUrl}
-                  className="h-64 w-full border-0 sm:h-72"
-                  loading="lazy"
-                />
-
-                {/* Interactive Pin Marker Overlay (Hover or Click to see Exact Name, Address & Stay Duration) */}
-                <div
-                  className="pointer-events-none absolute inset-0 flex items-center justify-center"
-                  aria-label="Interactive Location Pin"
-                >
-                  <div
-                    className="pointer-events-auto relative flex flex-col items-center"
-                    onMouseEnter={() => setPinPopupOpen(true)}
-                    onMouseLeave={() => setPinPopupOpen(false)}
-                  >
-                    {/* Floating Tooltip Card on Hover / Click */}
-                    {pinPopupOpen && (
-                      <div className="absolute bottom-11 z-30 w-64 max-w-[82vw] rounded-2xl border border-emerald-400/40 bg-stone-950/95 p-3 text-left text-white shadow-2xl backdrop-blur-md">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-xs font-black text-amber-300">
-                            {selectedUser?.display_name || 'Authorized Device'}
-                          </span>
-                          <span className="shrink-0 rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] font-black text-stone-950">
-                            {activePin.isCurrent
-                              ? `Staying ${formatMins(activePin.durationMins || 0)}`
-                              : `Stayed ${formatMins(activePin.durationMins || 0)}`}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[11px] font-bold text-emerald-200">
-                          {activeAddress?.placeName || activePin.label}
-                        </p>
-                        <p className="mt-0.5 line-clamp-3 text-[10px] leading-snug text-stone-300">
-                          {activeAddress?.fullAddress ||
-                            `${activePin.lat.toFixed(5)}, ${activePin.lng.toFixed(5)}`}
-                        </p>
-                        <div className="mt-2 flex flex-wrap items-center justify-between gap-1 border-t border-white/10 pt-1.5 text-[10px] text-stone-300">
-                          <span>
-                            {activePin.arrivedAt
-                              ? `${new Date(activePin.arrivedAt).toLocaleTimeString([], {
-                                  hour: '2-digit',
-                                  minute: '2-digit'
-                                })} → ${new Date(
-                                  activePin.departedAt || activePin.arrivedAt
-                                ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                              : new Date(latestGps.recorded_at).toLocaleTimeString([], {
-                                  hour: '2-digit',
-                                  minute: '2-digit'
-                                })}
-                          </span>
-                          {(activePin.batteryPct ?? latestGps.battery_pct) >= 0 && (
-                            <span className="font-bold text-emerald-300">
-                              🔋 {activePin.batteryPct ?? latestGps.battery_pct}%
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Clickable / Hoverable Pin Button */}
-                    <button
-                      type="button"
-                      onClick={() => setPinPopupOpen((v) => !v)}
-                      title="Click or hover for exact address & stay duration"
-                      className="group relative flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-[#075E54] text-white shadow-xl transition hover:scale-110 hover:bg-emerald-600 cursor-pointer"
-                    >
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-40" />
-                      <MapPin className="relative h-5 w-5 text-amber-300" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Hint Pill at Top-Left of Map */}
-                <div className="absolute left-2.5 top-2.5 z-20 flex flex-wrap items-center gap-1.5">
+              {/* Map Layer, Zoom & Re-center Controls */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-2 text-[11px]">
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => setPinPopupOpen((v) => !v)}
-                    className="rounded-full bg-stone-950/80 px-2.5 py-1 text-[10px] font-bold text-white backdrop-blur hover:bg-stone-950 cursor-pointer"
+                    onClick={() => setMapLayer('m')}
+                    className={`rounded-lg px-2.5 py-1 font-bold transition cursor-pointer ${
+                      mapLayer === 'm'
+                        ? 'bg-[#075E54] text-white shadow-2xs'
+                        : 'bg-white text-stone-700 hover:bg-stone-100'
+                    }`}
                   >
-                    {pinPopupOpen ? 'Hide Pin Details' : 'Tap / Hover Pin for Exact Address'}
+                    Street + Places
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMapLayer('h')}
+                    className={`rounded-lg px-2.5 py-1 font-bold transition cursor-pointer ${
+                      mapLayer === 'h'
+                        ? 'bg-[#075E54] text-white shadow-2xs'
+                        : 'bg-white text-stone-700 hover:bg-stone-100'
+                    }`}
+                  >
+                    Satellite + Labels
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {([16, 18, 19] as const).map((z) => (
+                    <button
+                      key={z}
+                      type="button"
+                      onClick={() => setMapZoom(z)}
+                      className={`rounded-lg px-2 py-1 font-bold transition cursor-pointer ${
+                        mapZoom === z
+                          ? 'bg-stone-900 text-amber-300'
+                          : 'bg-white text-stone-700 hover:bg-stone-100'
+                      }`}
+                    >
+                      {z === 16 ? 'Area' : z === 18 ? 'Building' : 'Close-Up'}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setMapNonce((n) => n + 1)}
+                    title="Re-center map on exact live pin"
+                    className="rounded-lg bg-white px-2.5 py-1 font-bold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-50 cursor-pointer"
+                  >
+                    Re-center
                   </button>
                   {selectedStopId && (
                     <button
                       type="button"
                       onClick={() => setSelectedStopId(null)}
-                      className="rounded-full bg-emerald-600 px-2.5 py-1 text-[10px] font-black text-white shadow hover:bg-emerald-700 cursor-pointer"
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1 font-black text-white hover:bg-emerald-700 cursor-pointer"
                     >
-                      Back to Live Pin
+                      Live Pin
                     </button>
                   )}
                 </div>
               </div>
 
-              {/* Below-Map Exact Location, Device Name & Stay Duration Summary Card */}
-              <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/85 p-3.5 text-xs">
+              {/* Coordinate-Locked Google Map (Pin stays locked on exact building during zoom & pan) */}
+              <div className="relative overflow-hidden rounded-xl border border-stone-200 bg-stone-100 shadow-2xs">
+                <iframe
+                  key={`${activePin.lat.toFixed(5)},${activePin.lng.toFixed(5)},${mapLayer},${mapZoom},${mapNonce}`}
+                  title="Live Device Coordinate-Locked Google Map"
+                  src={googleMapEmbedUrl}
+                  className="h-80 w-full border-0 sm:h-[400px]"
+                  loading="lazy"
+                  allowFullScreen
+                />
+              </div>
+
+              {/* Below-Map Exact Location, Device Name, Nearby Buildings & Stay Duration Summary Card */}
+              <div className="space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50/85 p-3.5 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="rounded-md bg-[#075E54] px-2 py-0.5 text-[10px] font-black text-white">
@@ -811,6 +800,22 @@ export default function AdminMessengerTrackingPage() {
                   <strong>Exact Address:</strong>{' '}
                   {activeAddress?.fullAddress || 'Resolving exact street address...'}
                 </p>
+
+                {activeAddress?.nearbyPlaces && activeAddress.nearbyPlaces.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900">
+                      Nearby Buildings:
+                    </span>
+                    {activeAddress.nearbyPlaces.map((place) => (
+                      <span
+                        key={place}
+                        className="rounded-full border border-emerald-300/80 bg-white px-2.5 py-0.5 text-[10px] font-bold text-stone-800"
+                      >
+                        {place}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-emerald-900">
@@ -872,7 +877,7 @@ export default function AdminMessengerTrackingPage() {
                         key={stop.id}
                         onClick={() => {
                           setSelectedStopId(stop.isCurrent ? null : stop.id);
-                          setPinPopupOpen(true);
+                          setMapNonce((n) => n + 1);
                         }}
                         className={`cursor-pointer rounded-xl border p-3 text-xs transition ${
                           isFocused

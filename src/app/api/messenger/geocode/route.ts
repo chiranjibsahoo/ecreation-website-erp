@@ -5,10 +5,38 @@ import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from '@/lib/auth/adminS
 interface GeoResult {
   placeName: string;
   fullAddress: string;
+  nearbyPlaces?: string[];
 }
 
 // In-memory geocode cache keyed by ~11m rounded lat,lng (saves bandwidth & respects Nominatim limits)
 const geoCache = new Map<string, GeoResult>();
+
+async function fetchNearbyLandmarks(lat: number, lng: number): Promise<string[]> {
+  try {
+    const query = `[out:json][timeout:4];(node(around:200,${lat.toFixed(6)},${lng.toFixed(6)})["name"]["amenity"];node(around:200,${lat.toFixed(6)},${lng.toFixed(6)})["name"]["shop"];node(around:200,${lat.toFixed(6)},${lng.toFixed(6)})["name"]["building"];way(around:200,${lat.toFixed(6)},${lng.toFixed(6)})["name"]["building"];);out tags 12;`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `data=${encodeURIComponent(query)}`,
+      signal: controller.signal,
+      cache: 'no-store'
+    });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { elements?: { tags?: { name?: string } }[] };
+    const names = new Set<string>();
+    for (const el of data.elements || []) {
+      const n = el.tags?.name?.trim();
+      if (n && n.length > 1) names.add(n);
+      if (names.size >= 6) break;
+    }
+    return Array.from(names);
+  } catch {
+    return [];
+  }
+}
 
 export async function GET(req: NextRequest) {
   const cookieStore = await cookies();
@@ -23,7 +51,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid coordinates' }, { status: 400 });
   }
 
-  const cacheKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+  const wantNearby = req.nextUrl.searchParams.get('nearby') === '1';
+  const cacheKey = `${lat.toFixed(4)},${lng.toFixed(4)}${wantNearby ? ':n' : ''}`;
   const cached = geoCache.get(cacheKey);
   if (cached) {
     return NextResponse.json(cached);
@@ -67,7 +96,8 @@ export async function GET(req: NextRequest) {
       (data.display_name ? data.display_name.split(',').slice(0, 2).join(', ') : `${lat.toFixed(4)}, ${lng.toFixed(4)}`);
     const fullAddress = data.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
 
-    const result: GeoResult = { placeName, fullAddress };
+    const nearbyPlaces = wantNearby ? await fetchNearbyLandmarks(lat, lng) : undefined;
+    const result: GeoResult = { placeName, fullAddress, ...(nearbyPlaces ? { nearbyPlaces } : {}) };
     if (geoCache.size > 400) geoCache.clear();
     geoCache.set(cacheKey, result);
 

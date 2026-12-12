@@ -958,19 +958,13 @@ export default function AdminMessengerGpsReportPage() {
                   Close Map
                 </button>
               </div>
-              <div className="relative h-60 w-full">
+              <div className="relative h-72 w-full">
                 <iframe
                   title="Stop Location Map Preview"
-                  src={`https://www.openstreetmap.org/export/embed.html?bbox=${previewStop.lng - 0.006}%2C${
-                    previewStop.lat - 0.006
-                  }%2C${previewStop.lng + 0.006}%2C${previewStop.lat + 0.006}&layer=mapnik`}
+                  src={`https://maps.google.com/maps?q=${previewStop.lat},${previewStop.lng}&z=18&t=m&output=embed`}
                   className="h-full w-full border-0"
+                  allowFullScreen
                 />
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-[#075E54] text-amber-300 shadow-lg">
-                    <MapPin className="h-4 w-4" />
-                  </div>
-                </div>
               </div>
             </div>
           )}
