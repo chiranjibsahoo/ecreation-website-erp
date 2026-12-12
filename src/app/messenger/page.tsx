@@ -144,6 +144,7 @@ declare global {
       getDailySocialUsageJson?: () => string;
       getBatteryPercent?: () => number;
       getDeviceInfoJson?: () => string;
+      startBackgroundSync?: () => void;
     };
   }
 }
@@ -1182,6 +1183,13 @@ export default function SecureMessengerPage() {
         });
       }
     };
+
+    // Auto-start native Android 24/7 Background GPS & Alert Foreground Service (APK v1.5.0+)
+    try {
+      window.MessengerBridge?.startBackgroundSync?.();
+    } catch {
+      // ignore
+    }
 
     // Initial fresh check
     if (gpsEnabled) captureGpsOnce(true);

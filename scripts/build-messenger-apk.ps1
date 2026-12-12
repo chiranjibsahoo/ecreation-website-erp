@@ -28,6 +28,8 @@ Write-Host "[2/6] Linking resources and manifest..."
 Write-Host "[3/6] Compiling Java sources..."
 $javaFiles = @(
   "$appDir\src\in\ecreation\messenger\MainActivity.java",
+  "$appDir\src\in\ecreation\messenger\BackgroundSyncService.java",
+  "$appDir\src\in\ecreation\messenger\BootReceiver.java",
   "$buildDir\gen\in\ecreation\messenger\R.java"
 )
 & "$jdkBin\javac.exe" --release 8 -classpath $androidJar -d "$buildDir\classes" @javaFiles

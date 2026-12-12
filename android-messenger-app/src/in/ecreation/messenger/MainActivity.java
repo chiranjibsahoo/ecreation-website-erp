@@ -47,7 +47,7 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.4.0";
+    private static final String APP_VERSION = "1.5.0";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final int FILE_CHOOSER_CODE = 2001;
     private static final int PERMISSION_REQUEST_CODE = 2002;
@@ -648,5 +648,31 @@ public class MainActivity extends Activity {
         public String getDeviceInfoJson() {
             return activity.getDeviceInfoJson();
         }
+
+        @JavascriptInterface
+        public void startBackgroundSync() {
+            activity.startBackgroundService();
+        }
+    }
+
+    void startBackgroundService() {
+        try {
+            String cookie = CookieManager.getInstance().getCookie("https://ecreation.vercel.app");
+            if (cookie == null || !cookie.contains("ecreation_messenger_session")) return;
+            Intent svc = new Intent(this, BackgroundSyncService.class);
+            svc.putExtra("cookie", cookie);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(svc);
+            } else {
+                startService(svc);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        startBackgroundService();
     }
 }

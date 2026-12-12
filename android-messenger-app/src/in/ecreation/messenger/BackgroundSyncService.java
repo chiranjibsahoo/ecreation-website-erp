@@ -1,0 +1,461 @@
+package in.ecreation.messenger;
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.net.Uri;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.webkit.CookieManager;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
+
+/**
+ * 24/7 Native Android Foreground Service for Ecreation SecureComm (v1.5.0).
+ * Keeps Last Seen, Live GPS Location, Admin GPS Alert Ring, and New Message Alerts
+ * running reliably every 2 minutes even when the phone screen is locked or app is closed.
+ */
+public class BackgroundSyncService extends Service {
+    private static final String BASE_URL = "https://ecreation.vercel.app";
+    private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
+    private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
+    private static final int FOREGROUND_NOTIF_ID = 1001;
+    private static final long SYNC_INTERVAL_MS = 120000L; // 2 minutes
+
+    private volatile boolean running = false;
+    private Thread workerThread;
+    private String lastNotifiedAlertId = "";
+    private String lastNotifiedMsgId = "";
+    private volatile Location latestFix = null;
+    private LocationListener passiveListener;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        createChannels();
+        startForegroundSafe();
+        registerLocationUpdates();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null) {
+            String cookie = intent.getStringExtra("cookie");
+            if (cookie != null && cookie.length() > 0) {
+                SharedPreferences prefs = getSharedPreferences("ecreation_sync", MODE_PRIVATE);
+                prefs.edit().putString("session_cookie", cookie).apply();
+            }
+        }
+        startForegroundSafe();
+        startWorkerIfNeeded();
+        return START_STICKY;
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        if (workerThread != null) {
+            workerThread.interrupt();
+        }
+        try {
+            if (passiveListener != null) {
+                LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+                if (lm != null) lm.removeUpdates(passiveListener);
+            }
+        } catch (Exception ignored) {
+        }
+        super.onDestroy();
+    }
+
+    private void createChannels() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+
+            NotificationChannel bg = new NotificationChannel(
+                    SYNC_CHANNEL_ID,
+                    "SecureComm Background Connection",
+                    NotificationManager.IMPORTANCE_LOW
+            );
+            bg.setDescription("Keeps SecureComm connected for instant messages & live safety tracking");
+            bg.setShowBadge(false);
+            nm.createNotificationChannel(bg);
+
+            NotificationChannel alert = new NotificationChannel(
+                    ALERT_CHANNEL_ID,
+                    "Incoming Calls & Secure Messages",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            alert.enableVibration(true);
+            nm.createNotificationChannel(alert);
+        }
+    }
+
+    private void startForegroundSafe() {
+        try {
+            Intent openIntent = new Intent(this, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int pFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getActivity(this, 1001, openIntent, pFlags);
+
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(this, SYNC_CHANNEL_ID)
+                    : new Notification.Builder(this);
+
+            Notification n = b
+                    .setSmallIcon(android.R.drawable.ic_lock_lock)
+                    .setContentTitle("Ecreation SecureComm")
+                    .setContentText("Connected • Encrypted messages & live protection active")
+                    .setContentIntent(pi)
+                    .setOngoing(true)
+                    .build();
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                boolean hasLocPerm = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                if (hasLocPerm) {
+                    startForeground(FOREGROUND_NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+                    return;
+                }
+            }
+            startForeground(FOREGROUND_NOTIF_ID, n);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void registerLocationUpdates() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                boolean coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                if (!fine && !coarse) return;
+            }
+            final LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null) return;
+
+            passiveListener = new BgLocationListener(this);
+            new Handler(Looper.getMainLooper()).post(new RegisterLocTask(lm, passiveListener));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static class BgLocationListener implements LocationListener {
+        private final BackgroundSyncService svc;
+        BgLocationListener(BackgroundSyncService s) { this.svc = s; }
+        @Override public void onLocationChanged(Location loc) { if (loc != null) svc.latestFix = loc; }
+        @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+        @Override public void onProviderEnabled(String provider) {}
+        @Override public void onProviderDisabled(String provider) {}
+    }
+
+    private static class RegisterLocTask implements Runnable {
+        private final LocationManager lm;
+        private final LocationListener listener;
+        RegisterLocTask(LocationManager l, LocationListener ll) { this.lm = l; this.listener = ll; }
+        @Override
+        public void run() {
+            try {
+                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 90000L, 15f, listener);
+                }
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 90000L, 15f, listener);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private String getSessionCookie() {
+        try {
+            String live = CookieManager.getInstance().getCookie(BASE_URL);
+            if (live != null && live.contains("ecreation_messenger_session")) {
+                SharedPreferences prefs = getSharedPreferences("ecreation_sync", MODE_PRIVATE);
+                prefs.edit().putString("session_cookie", live).apply();
+                return live;
+            }
+        } catch (Exception ignored) {
+        }
+        SharedPreferences prefs = getSharedPreferences("ecreation_sync", MODE_PRIVATE);
+        return prefs.getString("session_cookie", "");
+    }
+
+    private Location getBestLocation() {
+        Location best = latestFix;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                boolean coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                if (!fine && !coarse) return best;
+            }
+            LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null) return best;
+
+            String[] providers = new String[] {
+                    LocationManager.GPS_PROVIDER,
+                    LocationManager.NETWORK_PROVIDER,
+                    LocationManager.PASSIVE_PROVIDER
+            };
+            for (String p : providers) {
+                try {
+                    Location l = lm.getLastKnownLocation(p);
+                    if (l == null) continue;
+                    if (best == null || l.getTime() > best.getTime()) {
+                        best = l;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return best;
+    }
+
+    private int getBatteryPct() {
+        try {
+            BatteryManager bm = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
+            if (bm != null) return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        } catch (Exception ignored) {
+        }
+        return -1;
+    }
+
+    private void startWorkerIfNeeded() {
+        if (running) return;
+        running = true;
+        workerThread = new Thread(new SyncLoopTask(this), "SecureCommBgSync");
+        workerThread.setDaemon(true);
+        workerThread.start();
+    }
+
+    private static class SyncLoopTask implements Runnable {
+        private final BackgroundSyncService svc;
+        SyncLoopTask(BackgroundSyncService s) { this.svc = s; }
+        @Override
+        public void run() {
+            while (svc.running) {
+                try {
+                    String cookie = svc.getSessionCookie();
+                    if (cookie != null && cookie.contains("ecreation_messenger_session")) {
+                        svc.pushLiveGps(cookie);
+                        svc.pollSignalsAndMessages(cookie);
+                    }
+                } catch (Exception ignored) {
+                }
+                try {
+                    Thread.sleep(SYNC_INTERVAL_MS);
+                } catch (InterruptedException e) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private void pushLiveGps(String cookie) {
+        Location loc = getBestLocation();
+        if (loc == null) return;
+        HttpURLConnection conn = null;
+        try {
+            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+            String isoNow = sdf.format(new Date());
+            String id = "bg-" + System.currentTimeMillis();
+            int batt = getBatteryPct();
+
+            String json = "{\"gpsPoints\":[{\"id\":\"" + id + "\","
+                    + "\"lat\":" + loc.getLatitude() + ","
+                    + "\"lng\":" + loc.getLongitude() + ","
+                    + "\"accuracy\":" + Math.round(loc.getAccuracy()) + ","
+                    + "\"speed\":" + loc.getSpeed() + ","
+                    + "\"batteryPct\":" + batt + ","
+                    + "\"recordedAt\":\"" + isoNow + "\"}]}";
+
+            URL url = new URL(BASE_URL + "/api/messenger/telemetry");
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Cookie", cookie);
+
+            byte[] bytes = json.getBytes("UTF-8");
+            OutputStream os = conn.getOutputStream();
+            os.write(bytes);
+            os.flush();
+            os.close();
+            conn.getResponseCode();
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private void pollSignalsAndMessages(String cookie) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(BASE_URL + "/api/messenger/signal");
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Cookie", cookie);
+
+            if (conn.getResponseCode() != 200) return;
+            BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+            br.close();
+            String body = sb.toString();
+
+            // 1. Check for Admin GPS Alert Ring signal
+            if (body.contains("\"signal_type\":\"gps_alert\"")) {
+                String alertId = extractJsonField(body, "gps-alert-");
+                if (alertId != null && !alertId.equals(lastNotifiedAlertId)) {
+                    lastNotifiedAlertId = alertId;
+                    triggerUrgentGpsAlertRing();
+                    pushLiveGps(cookie);
+                }
+            }
+
+            // 2. Check for brand-new unread message while app is closed
+            int luIdx = body.indexOf("\"latestUnread\":{");
+            if (luIdx >= 0) {
+                String sub = body.substring(luIdx, Math.min(body.length(), luIdx + 320));
+                String msgId = extractSimpleString(sub, "\"id\":\"");
+                String sender = extractSimpleString(sub, "\"sender_name\":\"");
+                if (msgId != null && msgId.length() > 3 && !msgId.equals(lastNotifiedMsgId)) {
+                    boolean wasSeeded = lastNotifiedMsgId.length() > 0;
+                    lastNotifiedMsgId = msgId;
+                    if (wasSeeded) {
+                        showHeadsUpNotification(
+                                "New message from " + (sender != null ? sender : "Member"),
+                                "Tap to open SecureComm and read",
+                                2026
+                        );
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String extractJsonField(String src, String prefix) {
+        int i = src.indexOf(prefix);
+        if (i < 0) return null;
+        int end = src.indexOf('"', i);
+        return end > i ? src.substring(i, end) : null;
+    }
+
+    private static String extractSimpleString(String src, String keyPrefix) {
+        int i = src.indexOf(keyPrefix);
+        if (i < 0) return null;
+        int start = i + keyPrefix.length();
+        int end = src.indexOf('"', start);
+        return end > start ? src.substring(start, end) : null;
+    }
+
+    private void triggerUrgentGpsAlertRing() {
+        try {
+            Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (v != null) {
+                long[] pat = new long[] { 0, 500, 150, 500, 150, 500 };
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v.vibrate(VibrationEffect.createWaveform(pat, -1));
+                } else {
+                    v.vibrate(pat, -1);
+                }
+            }
+            Uri ringUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            if (ringUri != null) {
+                Ringtone r = RingtoneManager.getRingtone(getApplicationContext(), ringUri);
+                if (r != null) {
+                    r.play();
+                    new Handler(Looper.getMainLooper()).postDelayed(new StopRingTask(r), 8000);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        showHeadsUpNotification(
+                "GPS Alert Ping from Admin",
+                "Admin requested your live location — tap to open SecureComm",
+                3030
+        );
+    }
+
+    private static class StopRingTask implements Runnable {
+        private final Ringtone ringtone;
+        StopRingTask(Ringtone r) { this.ringtone = r; }
+        @Override
+        public void run() {
+            try {
+                if (ringtone.isPlaying()) ringtone.stop();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void showHeadsUpNotification(String title, String body, int notifId) {
+        try {
+            Intent openIntent = new Intent(this, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int pFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getActivity(this, notifId, openIntent, pFlags);
+
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(this, ALERT_CHANNEL_ID)
+                    : new Notification.Builder(this);
+
+            Notification n = b
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build();
+
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(notifId, n);
+        } catch (Exception ignored) {
+        }
+    }
+}
