@@ -2474,8 +2474,8 @@ export default function SecureMessengerPage() {
                     </span>
                     {needsApkUpdate && (
                       <a
-                        href={`/downloads/ecreation-messenger.apk?v=${encodeURIComponent(settings.app_version)}`}
-                        className="shrink-0 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-slate-950 shadow-xs hover:bg-amber-300"
+                        href={`https://github.com/chiranjibsahoo/ecreation-website-erp/raw/main/public/downloads/ecreation-messenger.apk?v=${encodeURIComponent(settings.app_version)}`}
+                        className="shrink-0 rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-black text-slate-950 shadow-xs hover:bg-amber-300"
                       >
                         Update v{settings.app_version}
                       </a>

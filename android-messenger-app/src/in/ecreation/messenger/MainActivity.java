@@ -27,6 +27,7 @@ import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.DownloadListener;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -103,6 +104,7 @@ public class MainActivity extends Activity {
         webView.addJavascriptInterface(new MessengerBridge(this), "MessengerBridge");
         webView.setWebViewClient(new MessengerWebViewClient(this));
         webView.setWebChromeClient(new MessengerWebChromeClient(this));
+        webView.setDownloadListener(new ApkDownloadListener(this));
 
         webView.loadUrl(APP_URL);
     }
@@ -285,8 +287,11 @@ public class MainActivity extends Activity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri uri = request.getUrl();
-            String host = uri.getHost() != null ? uri.getHost() : "";
-            if (host.contains("ecreation.vercel.app") || host.contains("ecreation.in")) {
+            String urlStr = uri != null ? uri.toString() : "";
+            String host = uri != null && uri.getHost() != null ? uri.getHost() : "";
+            // Always open APK installers & /downloads/ in external system browser/downloader
+            boolean isDownload = urlStr.toLowerCase().contains(".apk") || urlStr.contains("/downloads/");
+            if (!isDownload && (host.contains("ecreation.vercel.app") || host.contains("ecreation.in"))) {
                 return false;
             }
             try {
@@ -468,6 +473,24 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static class ApkDownloadListener implements DownloadListener {
+        private final MainActivity activity;
+
+        ApkDownloadListener(MainActivity a) {
+            this.activity = a;
+        }
+
+        @Override
+        public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(i);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     private static class ReloadTask implements Runnable {
         private final MainActivity activity;
 
@@ -536,6 +559,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void startBackgroundSync() {
             activity.startBackgroundService();
+        }
+
+        @JavascriptInterface
+        public void openExternalUrl(String url) {
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                activity.startActivity(i);
+            } catch (Exception ignored) {
+            }
         }
     }
 
