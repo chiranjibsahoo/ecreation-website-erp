@@ -386,7 +386,7 @@ export default function AdminLiveAppsPage() {
             <span>Today Screen Time</span>
             <Clock className="h-4 w-4 text-violet-600" />
           </div>
-          <p className="mt-1.5 text-xl font-black text-stone-950 sm:text-2xl">
+          <p className="mt-1.5 text-xl font-black text-red-600 sm:text-2xl">
             {formatMins(totalTodayMins)}
           </p>
           <p className="mt-0.5 text-[11px] text-stone-500">
@@ -413,9 +413,13 @@ export default function AdminLiveAppsPage() {
           <p className="mt-2 truncate text-xl font-black text-white drop-shadow-2xs sm:text-2xl">
             {appSlices[0]?.name || '—'}
           </p>
-          <p className="mt-0.5 text-[11px] font-bold text-amber-100">
+          <p className="mt-0.5 text-[11px] font-black text-white">
             {appSlices[0]
-              ? `${formatMins(appSlices[0].mins)} (${appSlices[0].pct}% of screen time)`
+              ? (
+                <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 font-mono text-red-600 shadow-2xs">
+                  {formatMins(appSlices[0].mins)} ({appSlices[0].pct}% of screen time)
+                </span>
+              )
               : 'No data yet'}
           </p>
         </div>
@@ -485,7 +489,7 @@ export default function AdminLiveAppsPage() {
                     <p className="text-[9px] font-bold uppercase tracking-wider text-stone-500">
                       Time Used
                     </p>
-                    <p className="mt-0.5 font-mono text-xs font-black text-stone-950">
+                    <p className="mt-0.5 font-mono text-xs font-black text-red-600">
                       {formatMins(liveAppSlice.mins)}
                     </p>
                   </div>
@@ -561,7 +565,11 @@ export default function AdminLiveAppsPage() {
                             </span>
                           )}
                         </div>
-                        <span className="shrink-0 font-mono text-[11px] font-black opacity-90">
+                        <span
+                          className={`shrink-0 font-mono text-[11px] font-black ${
+                            isHovered ? 'text-red-300' : 'text-red-600'
+                          }`}
+                        >
                           {formatMins(slice.mins)}
                         </span>
                       </button>
@@ -591,7 +599,7 @@ export default function AdminLiveAppsPage() {
                 Hover or tap any slice or app label to inspect exact time &amp; percentage share
               </p>
             </div>
-            <span className="rounded-full bg-violet-100 px-2.5 py-1 text-[10px] font-black text-violet-900">
+            <span className="rounded-full bg-red-100 px-2.5 py-1 text-[10px] font-black text-red-700">
               {formatMins(totalTodayMins)} Total
             </span>
           </div>
@@ -639,10 +647,10 @@ export default function AdminLiveAppsPage() {
                     <span className="max-w-[110px] truncate text-[10px] font-bold uppercase tracking-wider text-stone-500">
                       {activeHoverSlice ? activeHoverSlice.name : 'Today Total'}
                     </span>
-                    <span className="mt-0.5 text-xl font-black text-stone-950">
+                    <span className="mt-0.5 text-xl font-black text-red-600">
                       {formatMins(activeHoverSlice ? activeHoverSlice.mins : totalTodayMins)}
                     </span>
-                    <span className="text-[10px] font-bold text-emerald-700">
+                    <span className="text-[10px] font-black text-red-600">
                       {activeHoverSlice ? `${activeHoverSlice.pct}% of today` : `All ${appSlices.length} apps`}
                     </span>
                   </div>
@@ -668,7 +676,7 @@ export default function AdminLiveAppsPage() {
                           />
                           #{top.rank} {top.name}
                         </span>
-                        <span className="font-mono font-black text-stone-900">
+                        <span className="font-mono font-black text-red-600">
                           {formatMins(top.mins)} ({top.pct}%)
                         </span>
                       </div>
@@ -715,9 +723,13 @@ export default function AdminLiveAppsPage() {
                             {slice.rank}. {slice.name}
                           </span>
                         </div>
-                        <span className="shrink-0 font-mono font-black">
+                        <span
+                          className={`shrink-0 font-mono font-black ${
+                            isActive ? 'text-red-300' : 'text-red-600'
+                          }`}
+                        >
                           {formatMins(slice.mins)}{' '}
-                          <span className="text-[10px] opacity-70">({slice.pct}%)</span>
+                          <span className="text-[10px]">({slice.pct}%)</span>
                         </span>
                       </div>
                     );
@@ -828,7 +840,7 @@ export default function AdminLiveAppsPage() {
                           app.closeTime
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-3 font-mono font-black text-stone-950">
+                      <td className="whitespace-nowrap px-3 py-3 font-mono font-black text-red-600">
                         {formatMins(app.mins)}
                       </td>
                       <td className="px-3 py-3">
@@ -839,7 +851,7 @@ export default function AdminLiveAppsPage() {
                               style={{ width: `${app.pct}%`, backgroundColor: app.color }}
                             />
                           </div>
-                          <span className="w-9 text-right font-mono text-[11px] font-bold text-stone-700">
+                          <span className="w-9 text-right font-mono text-[11px] font-black text-red-600">
                             {app.pct}%
                           </span>
                         </div>
@@ -887,15 +899,15 @@ export default function AdminLiveAppsPage() {
                   <td className="whitespace-nowrap px-3 py-3 font-mono text-xs font-bold text-amber-200">
                     {isRecentlySynced ? 'Live Now' : grandTotalSummary.latestEnd}
                   </td>
-                  <td className="whitespace-nowrap px-3 py-3 font-mono text-sm font-black text-amber-300">
+                  <td className="whitespace-nowrap px-3 py-3 font-mono text-sm font-black text-red-400">
                     {formatMins(grandTotalSummary.totalMins)}
                   </td>
                   <td className="px-3 py-3">
                     <div className="flex items-center gap-2">
                       <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/15">
-                        <div className="h-full w-full rounded-full bg-gradient-to-r from-emerald-400 to-amber-400" />
+                        <div className="h-full w-full rounded-full bg-gradient-to-r from-red-500 to-rose-400" />
                       </div>
-                      <span className="w-9 text-right font-mono text-[11px] font-black text-white">
+                      <span className="w-9 text-right font-mono text-[11px] font-black text-red-400">
                         100%
                       </span>
                     </div>
