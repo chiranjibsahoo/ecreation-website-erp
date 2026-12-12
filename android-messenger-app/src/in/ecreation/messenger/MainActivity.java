@@ -47,7 +47,7 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.5.0";
+    private static final String APP_VERSION = "1.5.1";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final int FILE_CHOOSER_CODE = 2001;
     private static final int PERMISSION_REQUEST_CODE = 2002;

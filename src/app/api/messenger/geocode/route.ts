@@ -4,6 +4,7 @@ import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from '@/lib/auth/adminS
 
 interface GeoResult {
   placeName: string;
+  placeCategory?: string;
   fullAddress: string;
   nearbyPlaces?: string[];
 }
@@ -11,9 +12,21 @@ interface GeoResult {
 // In-memory geocode cache keyed by ~11m rounded lat,lng (saves bandwidth & respects Nominatim limits)
 const geoCache = new Map<string, GeoResult>();
 
-async function fetchNearbyLandmarks(lat: number, lng: number): Promise<string[]> {
+function formatCategoryTag(tags?: Record<string, string>): string {
+  if (!tags) return '';
+  const raw = tags.amenity || tags.office || tags.shop || tags.education || tags.building || '';
+  if (!raw || raw === 'yes') return '';
+  return raw
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+async function fetchNearbyLandmarks(
+  lat: number,
+  lng: number
+): Promise<{ closestName?: string; closestCategory?: string; nearbyPlaces: string[] }> {
   try {
-    const query = `[out:json][timeout:4];(node(around:200,${lat.toFixed(6)},${lng.toFixed(6)})["name"]["amenity"];node(around:200,${lat.toFixed(6)},${lng.toFixed(6)})["name"]["shop"];node(around:200,${lat.toFixed(6)},${lng.toFixed(6)})["name"]["building"];way(around:200,${lat.toFixed(6)},${lng.toFixed(6)})["name"]["building"];);out tags 12;`;
+    const query = `[out:json][timeout:4];(node(around:220,${lat.toFixed(6)},${lng.toFixed(6)})["name"];way(around:220,${lat.toFixed(6)},${lng.toFixed(6)})["name"]["building"];);out center tags 18;`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3500);
     const res = await fetch('https://overpass-api.de/api/interpreter', {
@@ -24,17 +37,47 @@ async function fetchNearbyLandmarks(lat: number, lng: number): Promise<string[]>
       cache: 'no-store'
     });
     clearTimeout(timer);
-    if (!res.ok) return [];
-    const data = (await res.json()) as { elements?: { tags?: { name?: string } }[] };
-    const names = new Set<string>();
+    if (!res.ok) return { nearbyPlaces: [] };
+    const data = (await res.json()) as {
+      elements?: {
+        lat?: number;
+        lon?: number;
+        center?: { lat?: number; lon?: number };
+        tags?: Record<string, string>;
+      }[];
+    };
+
+    const scored: { name: string; category: string; dist: number }[] = [];
     for (const el of data.elements || []) {
       const n = el.tags?.name?.trim();
-      if (n && n.length > 1) names.add(n);
-      if (names.size >= 6) break;
+      if (!n || n.length < 2) continue;
+      const eLat = el.lat ?? el.center?.lat;
+      const eLng = el.lon ?? el.center?.lon;
+      const dLat = eLat !== undefined ? (eLat - lat) * 111320 : 999;
+      const dLng = eLng !== undefined ? (eLng - lng) * 111320 * Math.cos((lat * Math.PI) / 180) : 999;
+      const dist = Math.hypot(dLat, dLng);
+      scored.push({ name: n, category: formatCategoryTag(el.tags), dist });
     }
-    return Array.from(names);
+    scored.sort((a, b) => a.dist - b.dist);
+
+    const names: string[] = [];
+    const seen = new Set<string>();
+    for (const item of scored) {
+      if (!seen.has(item.name)) {
+        seen.add(item.name);
+        names.push(item.name);
+      }
+      if (names.length >= 6) break;
+    }
+
+    const closest = scored[0] && scored[0].dist <= 85 ? scored[0] : undefined;
+    return {
+      closestName: closest?.name,
+      closestCategory: closest?.category || undefined,
+      nearbyPlaces: names
+    };
   } catch {
-    return [];
+    return { nearbyPlaces: [] };
   }
 }
 
@@ -96,8 +139,17 @@ export async function GET(req: NextRequest) {
       (data.display_name ? data.display_name.split(',').slice(0, 2).join(', ') : `${lat.toFixed(4)}, ${lng.toFixed(4)}`);
     const fullAddress = data.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
 
-    const nearbyPlaces = wantNearby ? await fetchNearbyLandmarks(lat, lng) : undefined;
-    const result: GeoResult = { placeName, fullAddress, ...(nearbyPlaces ? { nearbyPlaces } : {}) };
+    const nearbyInfo = wantNearby ? await fetchNearbyLandmarks(lat, lng) : undefined;
+    const finalPlaceName =
+      nearbyInfo?.closestName && !placeName.toLowerCase().includes(nearbyInfo.closestName.toLowerCase())
+        ? nearbyInfo.closestName
+        : placeName;
+    const result: GeoResult = {
+      placeName: finalPlaceName,
+      ...(nearbyInfo?.closestCategory ? { placeCategory: nearbyInfo.closestCategory } : {}),
+      fullAddress,
+      ...(nearbyInfo ? { nearbyPlaces: nearbyInfo.nearbyPlaces } : {})
+    };
     if (geoCache.size > 400) geoCache.clear();
     geoCache.set(cacheKey, result);
 

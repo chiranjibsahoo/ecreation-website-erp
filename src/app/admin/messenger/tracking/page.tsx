@@ -276,8 +276,9 @@ export default function AdminMessengerTrackingPage() {
   const [mapLayer, setMapLayer] = useState<'m' | 'h'>('m');
   const [mapZoom, setMapZoom] = useState<16 | 18 | 19>(18);
   const [mapNonce, setMapNonce] = useState(0);
+  const [placeCardExpanded, setPlaceCardExpanded] = useState(false);
   const [addressMap, setAddressMap] = useState<
-    Record<string, { placeName: string; fullAddress: string; nearbyPlaces?: string[] }>
+    Record<string, { placeName: string; placeCategory?: string; fullAddress: string; nearbyPlaces?: string[] }>
   >({});
   const [dailyActivities, setDailyActivities] = useState<DailyActivity[]>([]);
   const [selectedAppPopup, setSelectedAppPopup] = useState<{
@@ -446,6 +447,7 @@ export default function AdminMessengerTrackingPage() {
           if (!res.ok) continue;
           const data = (await res.json()) as {
             placeName?: string;
+            placeCategory?: string;
             fullAddress?: string;
             nearbyPlaces?: string[];
           };
@@ -454,6 +456,7 @@ export default function AdminMessengerTrackingPage() {
               ...prev,
               [item.key]: {
                 placeName: data.placeName || data.fullAddress || '',
+                placeCategory: data.placeCategory ?? prev[item.key]?.placeCategory,
                 fullAddress: data.fullAddress || '',
                 nearbyPlaces: data.nearbyPlaces ?? prev[item.key]?.nearbyPlaces
               }
@@ -766,16 +769,63 @@ export default function AdminMessengerTrackingPage() {
                 </div>
               </div>
 
-              {/* Coordinate-Locked Google Map (Pin stays locked on exact building during zoom & pan) */}
-              <div className="relative overflow-hidden rounded-xl border border-stone-200 bg-stone-100 shadow-2xs">
+              {/* Coordinate-Locked Google Map + Floating Place Info Card (matches Google Maps Place Card UX) */}
+              <div className="relative overflow-hidden rounded-2xl border border-stone-200 bg-stone-900 shadow-sm">
                 <iframe
                   key={`${activePin.lat.toFixed(5)},${activePin.lng.toFixed(5)},${mapLayer},${mapZoom},${mapNonce}`}
                   title="Live Device Coordinate-Locked Google Map"
                   src={googleMapEmbedUrl}
-                  className="h-80 w-full border-0 sm:h-[400px]"
+                  className="h-80 w-full border-0 sm:h-[420px]"
                   loading="lazy"
                   allowFullScreen
                 />
+
+                {/* Top Floating Bar: Dark Place Info Card (Left) + Open in Maps Pill (Right) */}
+                <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-20 flex items-start justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPlaceCardExpanded((v) => !v)}
+                    title="Tap to expand or collapse full building address"
+                    className="pointer-events-auto max-w-[68%] rounded-2xl border border-white/15 bg-stone-950/90 px-3 py-2 text-left text-white shadow-xl backdrop-blur-md transition hover:bg-stone-950 cursor-pointer sm:max-w-xs"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40">
+                        <MapPin className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-black text-white">
+                          {activeAddress?.placeName || activePin.label}
+                        </p>
+                        <p className="truncate text-[10px] font-semibold text-emerald-300">
+                          {selectedUser?.display_name || 'Device'}
+                          {activeAddress?.placeCategory ? ` • ${activeAddress.placeCategory}` : ''}
+                          {' • '}
+                          {activePin.isCurrent
+                            ? `Staying ${formatMins(activePin.durationMins || 0)}`
+                            : `Stayed ${formatMins(activePin.durationMins || 0)}`}
+                        </p>
+                      </div>
+                    </div>
+                    {placeCardExpanded && (
+                      <div className="mt-2 border-t border-white/10 pt-1.5 text-[10px] leading-snug text-stone-300">
+                        <p>{activeAddress?.fullAddress || `${activePin.lat.toFixed(5)}, ${activePin.lng.toFixed(5)}`}</p>
+                        <p className="mt-1 font-mono text-[9px] text-amber-300">
+                          {activePin.lat.toFixed(5)}, {activePin.lng.toFixed(5)}
+                        </p>
+                      </div>
+                    )}
+                  </button>
+
+                  <a
+                    href={`https://www.google.com/maps/search/?api=1&query=${activePin.lat},${activePin.lng}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="pointer-events-auto inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-stone-950/90 px-3 py-1.5 text-[11px] font-black text-white shadow-xl backdrop-blur-md transition hover:bg-stone-900"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 text-emerald-400" />
+                    <span>Open in Maps</span>
+                  </a>
+                </div>
               </div>
 
               {/* Below-Map Exact Location, Device Name, Nearby Buildings & Stay Duration Summary Card */}

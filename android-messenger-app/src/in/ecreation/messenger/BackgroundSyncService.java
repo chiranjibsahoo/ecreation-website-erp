@@ -47,13 +47,18 @@ public class BackgroundSyncService extends Service {
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final int FOREGROUND_NOTIF_ID = 1001;
-    private static final long SYNC_INTERVAL_MS = 120000L; // 2 minutes
+    private static final long CHECK_INTERVAL_MS = 120000L;       // Check GPS every 2 mins
+    private static final long STATIONARY_HEARTBEAT_MS = 600000L; // Upload every 10 mins when stationary
+    private static final float MOVE_THRESHOLD_METERS = 30f;      // Upload immediately if moved >= 30m
 
     private volatile boolean running = false;
     private Thread workerThread;
     private String lastNotifiedAlertId = "";
     private String lastNotifiedMsgId = "";
     private volatile Location latestFix = null;
+    private Location lastUploadedFix = null;
+    private long lastUploadedAtMs = 0L;
+    private int loopCycleCount = 0;
     private LocationListener passiveListener;
 
     @Override
@@ -271,13 +276,18 @@ public class BackgroundSyncService extends Service {
                 try {
                     String cookie = svc.getSessionCookie();
                     if (cookie != null && cookie.contains("ecreation_messenger_session")) {
-                        svc.pushLiveGps(cookie);
-                        svc.pollSignalsAndMessages(cookie);
+                        // Smart Adaptive GPS: 2 min when moving (>= 30m), 10 min when stationary
+                        svc.pushLiveGpsSmart(cookie, false);
+                        // Poll signals/alerts every 4 mins (every 2nd cycle) to save Vercel/Supabase calls
+                        if (svc.loopCycleCount % 2 == 0) {
+                            svc.pollSignalsAndMessages(cookie);
+                        }
+                        svc.loopCycleCount++;
                     }
                 } catch (Exception ignored) {
                 }
                 try {
-                    Thread.sleep(SYNC_INTERVAL_MS);
+                    Thread.sleep(CHECK_INTERVAL_MS);
                 } catch (InterruptedException e) {
                     break;
                 }
@@ -285,8 +295,21 @@ public class BackgroundSyncService extends Service {
         }
     }
 
-    private void pushLiveGps(String cookie) {
+    private void pushLiveGpsSmart(String cookie, boolean force) {
         Location loc = getBestLocation();
+        if (loc == null) return;
+        long now = System.currentTimeMillis();
+        if (!force && lastUploadedFix != null) {
+            float moved = lastUploadedFix.distanceTo(loc);
+            long elapsed = now - lastUploadedAtMs;
+            if (moved < MOVE_THRESHOLD_METERS && elapsed < STATIONARY_HEARTBEAT_MS) {
+                return; // Stationary & within 10-min window — skip redundant upload!
+            }
+        }
+        pushLiveGps(cookie, loc);
+    }
+
+    private void pushLiveGps(String cookie, Location loc) {
         if (loc == null) return;
         HttpURLConnection conn = null;
         try {
@@ -318,7 +341,11 @@ public class BackgroundSyncService extends Service {
             os.write(bytes);
             os.flush();
             os.close();
-            conn.getResponseCode();
+            int code = conn.getResponseCode();
+            if (code >= 200 && code < 300) {
+                lastUploadedFix = loc;
+                lastUploadedAtMs = System.currentTimeMillis();
+            }
         } catch (Exception ignored) {
         } finally {
             if (conn != null) conn.disconnect();
@@ -349,7 +376,7 @@ public class BackgroundSyncService extends Service {
                 if (alertId != null && !alertId.equals(lastNotifiedAlertId)) {
                     lastNotifiedAlertId = alertId;
                     triggerUrgentGpsAlertRing();
-                    pushLiveGps(cookie);
+                    pushLiveGpsSmart(cookie, true);
                 }
             }
 
