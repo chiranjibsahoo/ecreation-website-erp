@@ -127,11 +127,54 @@ export interface MessengerSettingsRecord {
 
 export const MESSENGER_APK_PATH = '/downloads/ecreation-messenger.apk';
 export const MESSENGER_MANIFEST_PATH = '/messenger-manifest.webmanifest';
+export const CURRENT_RELEASE_VERSION = '1.5.3';
+
+export function compareSemver(a: string, b: string): number {
+  const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+export function bumpPatchSemver(v: string): string {
+  const parts = String(v || CURRENT_RELEASE_VERSION)
+    .replace(/^v/i, '')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
+  while (parts.length < 3) parts.push(0);
+  parts[2] += 1;
+  return parts.slice(0, 3).join('.');
+}
+
+export function parseDeviceOsVersion(rawOs?: string | null): {
+  cleanOs: string;
+  installedVersion: string;
+} {
+  const raw = (rawOs || '').trim();
+  const match = /\s*\|\s*v([0-9]+\.[0-9]+\.[0-9]+)/i.exec(raw);
+  if (!match) {
+    return { cleanOs: raw, installedVersion: '' };
+  }
+  return {
+    cleanOs: raw.replace(match[0], '').trim(),
+    installedVersion: match[1]
+  };
+}
+
+export function attachDeviceVersion(rawOs: string, version: string): string {
+  const cleanVer = String(version || '').replace(/^v/i, '').trim();
+  const { cleanOs } = parseDeviceOsVersion(rawOs);
+  if (!cleanVer) return cleanOs;
+  return cleanOs ? `${cleanOs} | v${cleanVer}` : `v${cleanVer}`;
+}
 
 export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   id: 'default',
   app_name: 'Ecreation SecureComm',
-  app_version: '1.3.0',
+  app_version: CURRENT_RELEASE_VERSION,
   max_devices: 10,
   strict_group_isolation: true,
   e2ee_enabled: true,
@@ -142,8 +185,8 @@ export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   allow_group_merge: true,
   max_file_mb: 10,
   release_notes:
-    'v1.3.0 — Zero-Trust 1-to-1 Device Hardware Binding, Admin Device Approval Lock, Auto-Enable GPS/Social Tracking on Approval, and Live Stop/Dwell-Time Map View.',
-  updated_at: '2026-12-05T00:00:00.000Z'
+    'v1.5.3 — 24/7 Smart Adaptive Background GPS, Per-App Open/Close Time Tracking, Live Apps Pie Chart, Coordinate-Locked Google Maps, and Auto OTA Version Sync.',
+  updated_at: '2026-12-12T00:00:00.000Z'
 };
 
 interface LocalMessengerDb {
@@ -924,6 +967,7 @@ export async function pollMessengerSignals(
 
 // ==================== SETTINGS ====================
 export async function loadMessengerSettings(): Promise<MessengerSettingsRecord> {
+  let loaded: MessengerSettingsRecord | null = null;
   if (isSupabaseConfigured()) {
     try {
       const supabase = createAdminSupabaseClient();
@@ -933,13 +977,74 @@ export async function loadMessengerSettings(): Promise<MessengerSettingsRecord> 
         .eq('id', 'default')
         .single();
       if (!error && data) {
-        return { ...DEFAULT_MESSENGER_SETTINGS, ...(data as Partial<MessengerSettingsRecord>), id: 'default' };
+        loaded = { ...DEFAULT_MESSENGER_SETTINGS, ...(data as Partial<MessengerSettingsRecord>), id: 'default' };
       }
     } catch {
       // fallback
     }
   }
-  return readLocalDb().settings;
+  if (!loaded) loaded = readLocalDb().settings;
+
+  // Auto-upgrade stored app_version whenever a newer code/APK release is deployed (write directly to avoid recursion)
+  if (compareSemver(CURRENT_RELEASE_VERSION, loaded.app_version) > 0) {
+    loaded = {
+      ...loaded,
+      app_version: CURRENT_RELEASE_VERSION,
+      release_notes: DEFAULT_MESSENGER_SETTINGS.release_notes,
+      updated_at: new Date().toISOString()
+    };
+    if (isSupabaseConfigured()) {
+      try {
+        const supabase = createAdminSupabaseClient();
+        await supabase.from('messenger_settings').upsert([loaded], { onConflict: 'id' });
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      const db = readLocalDb();
+      db.settings = loaded;
+      writeLocalDb(db);
+    } catch {
+      // ignore
+    }
+  }
+  return loaded;
+}
+
+export async function updateDeviceReportedVersion(userId: string, version: string): Promise<void> {
+  const cleanVer = String(version || '').replace(/^v/i, '').trim();
+  if (!/^\d+\.\d+\.\d+$/.test(cleanVer)) return;
+
+  const users = await listMessengerUsers();
+  const target = users.find((u) => u.id === userId);
+  if (!target) return;
+
+  const parsed = parseDeviceOsVersion(target.bound_device_os);
+  if (parsed.installedVersion === cleanVer) return; // Already recorded — skip write
+
+  const nextOs = attachDeviceVersion(target.bound_device_os || target.device_type, cleanVer);
+  const nowIso = new Date().toISOString();
+
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = createAdminSupabaseClient();
+      await supabase
+        .from('messenger_users')
+        .update({ bound_device_os: nextOs, updated_at: nowIso })
+        .eq('id', userId);
+    } catch {
+      // ignore
+    }
+  }
+
+  const db = readLocalDb();
+  const idx = db.users.findIndex((u) => u.id === userId);
+  if (idx >= 0) {
+    db.users[idx].bound_device_os = nextOs;
+    db.users[idx].updated_at = nowIso;
+    writeLocalDb(db);
+  }
 }
 
 export async function saveMessengerSettings(

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   ExternalLink,
@@ -11,11 +12,37 @@ import {
   Laptop,
   Plus,
   RefreshCw,
+  Rocket,
   Save,
+  Send,
   ShieldCheck,
   Smartphone
 } from 'lucide-react';
 import { MessengerSubNav } from '@/components/admin/MessengerSubNav';
+
+interface DeviceVersionRow {
+  id: string;
+  display_name: string;
+  login_id: string;
+  device_type: string;
+  bound_device_model: string;
+  bound_device_os: string;
+  installed_version: string;
+  is_active: boolean;
+  is_online: boolean;
+  last_seen_at: string | null;
+}
+
+function isVersionUpToDate(installed: string, latest: string): boolean {
+  if (!installed) return false;
+  const pa = installed.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = latest.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) > (pb[i] || 0)) return true;
+    if ((pa[i] || 0) < (pb[i] || 0)) return false;
+  }
+  return true;
+}
 
 interface MessengerSettings {
   app_name: string;
@@ -52,6 +79,13 @@ export default function AdminMessengerSettingsPage() {
     manifestUrl: '/messenger-manifest.webmanifest',
     appUrl: '/messenger'
   });
+  const [devices, setDevices] = useState<DeviceVersionRow[]>([]);
+  const [latestRelease, setLatestRelease] = useState('1.5.3');
+  const [autoBumpOnSave, setAutoBumpOnSave] = useState(true);
+  const [autoPushOnSave, setAutoPushOnSave] = useState(true);
+  const [pushedIds, setPushedIds] = useState<Record<string, string>>({});
+  const [pushingTarget, setPushingTarget] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
   const [copiedPwaLink, setCopiedPwaLink] = useState(false);
@@ -64,15 +98,24 @@ export default function AdminMessengerSettingsPage() {
     setTimeout(() => setCopiedPwaLink(false), 2500);
   };
 
-  useEffect(() => {
-    (async () => {
+  const loadAdminData = async () => {
+    setRefreshing(true);
+    try {
       const res = await fetch('/api/messenger/admin', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (data.settings) setSettings((prev) => ({ ...prev, ...data.settings }));
         if (data.downloads) setDownloads(data.downloads);
+        if (Array.isArray(data.users)) setDevices(data.users);
+        if (data.latestReleaseVersion) setLatestRelease(data.latestReleaseVersion);
       }
-    })();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAdminData();
   }, []);
 
   const bumpPatchVersion = () => {
@@ -80,6 +123,35 @@ export default function AdminMessengerSettingsPage() {
     while (parts.length < 3) parts.push(0);
     parts[2] += 1;
     setSettings({ ...settings, app_version: parts.join('.') });
+  };
+
+  const handlePushOta = async (targetUserId?: string) => {
+    setPushingTarget(targetUserId || 'all');
+    try {
+      const res = await fetch('/api/messenger/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'push_ota_update',
+          ...(targetUserId ? { userIds: [targetUserId] } : {})
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const ids: string[] = Array.isArray(data.pushedUserIds) ? data.pushedUserIds : [];
+        setPushedIds((prev) => {
+          const next = { ...prev };
+          for (const id of ids) next[id] = nowStr;
+          return next;
+        });
+        setSavedNotice(
+          `OTA Update v${data.version} pushed to ${data.pushedCount} device(s)! Status will auto-switch to "Up to Date" as soon as each device opens/updates.`
+        );
+      }
+    } finally {
+      setPushingTarget(null);
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -90,21 +162,222 @@ export default function AdminMessengerSettingsPage() {
       const res = await fetch('/api/messenger/admin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'save_settings', settings })
+        body: JSON.stringify({
+          action: 'save_settings',
+          settings,
+          autoBump: autoBumpOnSave,
+          autoPush: autoPushOnSave
+        })
       });
       if (res.ok) {
+        const data = await res.json();
+        if (data.settings) {
+          setSettings((prev) => ({ ...prev, ...data.settings }));
+          setLatestRelease(data.settings.app_version);
+        }
+        const newVer = data.settings?.app_version || settings.app_version;
         setSavedNotice(
-          `Saved! Max Devices: ${settings.max_devices}. All connected Mobile APKs, PWAs & Desktops will auto-sync to v${settings.app_version}.`
+          `Saved & Released v${newVer}! ${
+            data.pushedDevices > 0
+              ? `Auto-pushed update notification to ${data.pushedDevices} active device(s).`
+              : 'All connected Mobile APKs & PWAs will auto-sync.'
+          }`
         );
+        loadAdminData();
       }
     } finally {
       setSaving(false);
     }
   };
 
+  const activeDevices = devices.filter((d) => d.is_active);
+  const upToDateCount = activeDevices.filter((d) =>
+    isVersionUpToDate(d.installed_version, latestRelease)
+  ).length;
+  const outdatedCount = activeDevices.length - upToDateCount;
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-      <MessengerSubNav version={settings.app_version} />
+      <MessengerSubNav version={latestRelease} />
+
+      {/* Always-Visible Latest Release Version & Fleet Sync Hero Banner */}
+      <div className="mb-6 rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-stone-950 via-[#0E2A24] to-[#075E54] p-4 text-white shadow-md sm:p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 px-3 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-300 ring-1 ring-amber-400/40">
+              <Rocket className="h-3 w-3" />
+              Latest Production Release
+            </div>
+            <div className="flex flex-wrap items-baseline gap-2.5">
+              <h2 className="text-2xl font-black tracking-tight text-white">
+                SecureComm v{latestRelease}
+              </h2>
+              <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200">
+                Auto-Sync Enabled
+              </span>
+            </div>
+            <p className="text-xs text-emerald-100/80">
+              Any settings change automatically increments the release version &amp; pushes an OTA update to connected devices.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="rounded-xl bg-white/10 px-3.5 py-2 text-center backdrop-blur">
+              <p className="text-[10px] font-bold uppercase text-emerald-200">Up to Date</p>
+              <p className="text-lg font-black text-emerald-300">
+                {upToDateCount} / {activeDevices.length}
+              </p>
+            </div>
+            <div className="rounded-xl bg-white/10 px-3.5 py-2 text-center backdrop-blur">
+              <p className="text-[10px] font-bold uppercase text-amber-200">Update Pending</p>
+              <p className="text-lg font-black text-amber-300">{outdatedCount}</p>
+            </div>
+            <button
+              type="button"
+              disabled={pushingTarget !== null || outdatedCount === 0}
+              onClick={() => handlePushOta()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-black text-stone-950 shadow hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+            >
+              <Send className="h-3.5 w-3.5" />
+              {pushingTarget === 'all' ? 'Pushing...' : 'Push Update to Outdated'}
+            </button>
+            <button
+              type="button"
+              onClick={loadAdminData}
+              title="Refresh device versions"
+              className="inline-flex items-center justify-center rounded-xl bg-white/15 p-2.5 text-white hover:bg-white/25 cursor-pointer"
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Device-Wise App Version & Push Status Table */}
+      <div className="mb-6 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 px-4 py-3.5 sm:px-5">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-black text-stone-950">
+              <Smartphone className="h-4 w-4 text-emerald-600" />
+              Device-Wise App Version &amp; OTA Push Status
+            </h2>
+            <p className="text-[11px] text-stone-500">
+              Live installed version reported by each phone/desktop — updates automatically once a device upgrades.
+            </p>
+          </div>
+          <span className="rounded-full bg-emerald-50 px-3 py-1 font-mono text-[11px] font-black text-emerald-900">
+            Target: v{latestRelease}
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-stone-200 bg-stone-50 text-[10px] font-black uppercase tracking-wider text-stone-500">
+                <th className="px-4 py-3">User / Device</th>
+                <th className="px-3 py-3">Platform / OS</th>
+                <th className="px-3 py-3">Installed Version</th>
+                <th className="px-3 py-3">Latest Release</th>
+                <th className="px-3 py-3">Push &amp; Update Status</th>
+                <th className="px-4 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-stone-100">
+              {activeDevices.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-stone-500">
+                    No active devices registered yet.
+                  </td>
+                </tr>
+              ) : (
+                activeDevices.map((dev) => {
+                  const upToDate = isVersionUpToDate(dev.installed_version, latestRelease);
+                  const pushedAt = pushedIds[dev.id];
+                  return (
+                    <tr key={dev.id} className="hover:bg-emerald-50/35">
+                      <td className="px-4 py-3">
+                        <p className="font-black text-stone-950">{dev.display_name}</p>
+                        <p className="text-[10px] text-stone-500">
+                          @{dev.login_id}
+                          {dev.last_seen_at && (
+                            <>
+                              {' '}• Seen{' '}
+                              {new Date(dev.last_seen_at).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit'
+                              })}
+                            </>
+                          )}
+                        </p>
+                      </td>
+                      <td className="px-3 py-3 text-stone-700">
+                        <p className="font-semibold">{dev.bound_device_os || dev.device_type}</p>
+                        {dev.bound_device_model && (
+                          <p className="truncate max-w-[180px] text-[10px] text-stone-400">
+                            {dev.bound_device_model}
+                          </p>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3">
+                        {dev.installed_version ? (
+                          <span
+                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 font-mono text-[11px] font-black ${
+                              upToDate
+                                ? 'bg-emerald-100 text-emerald-900'
+                                : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            v{dev.installed_version}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-0.5 text-[10px] font-bold text-stone-500">
+                            <Clock className="h-3 w-3" /> Not Synced Yet
+                          </span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 font-mono font-bold text-stone-700">
+                        v{latestRelease}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3">
+                        {upToDate ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-black text-emerald-900">
+                            <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                            Up to Date
+                          </span>
+                        ) : pushedAt ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold text-indigo-900">
+                            <Send className="h-3 w-3 text-indigo-600" />
+                            Pushed at {pushedAt} • Waiting
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
+                            Update Pending
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {upToDate ? (
+                          <span className="text-[11px] font-bold text-emerald-700">Synced ✓</span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={pushingTarget !== null}
+                            onClick={() => handlePushOta(dev.id)}
+                            className="inline-flex items-center gap-1 rounded-xl bg-stone-950 px-3 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-stone-800 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Send className="h-3 w-3" />
+                            {pushingTarget === dev.id ? 'Pushing...' : 'Push Update'}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Settings Form */}
@@ -154,10 +427,30 @@ export default function AdminMessengerSettingsPage() {
                   type="button"
                   onClick={bumpPatchVersion}
                   title="Increment patch version to trigger OTA auto-update"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
                 >
                   <RefreshCw className="h-3.5 w-3.5" /> +0.0.1
                 </button>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-stone-600">
+                <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoBumpOnSave}
+                    onChange={(e) => setAutoBumpOnSave(e.target.checked)}
+                    className="rounded accent-emerald-600"
+                  />
+                  Auto-bump version on save
+                </label>
+                <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoPushOnSave}
+                    onChange={(e) => setAutoPushOnSave(e.target.checked)}
+                    className="rounded accent-emerald-600"
+                  />
+                  Auto-push update to all devices
+                </label>
               </div>
             </div>
           </div>

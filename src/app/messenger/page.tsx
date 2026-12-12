@@ -1557,9 +1557,14 @@ export default function SecureMessengerPage() {
         lastBgPollMsRef.current = nowMs;
       }
       try {
-        const url = lastSignalIsoRef.current
-          ? `/api/messenger/signal?after=${encodeURIComponent(lastSignalIsoRef.current)}`
-          : '/api/messenger/signal';
+        const clientVer =
+          (typeof window !== 'undefined' && window.MessengerBridge?.getAppVersion?.()) ||
+          loadedVersionRef.current ||
+          '1.5.3';
+        const params = new URLSearchParams();
+        if (lastSignalIsoRef.current) params.set('after', lastSignalIsoRef.current);
+        params.set('cv', clientVer);
+        const url = `/api/messenger/signal?${params.toString()}`;
         const res = await fetch(url, { cache: 'no-store' });
         if (!res.ok) return;
         const data = await res.json();

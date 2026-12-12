@@ -4,14 +4,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from '@/lib/auth/adminSession';
 import { hashMessengerPassword } from '@/lib/messenger/messengerAuth';
 import {
+  CURRENT_RELEASE_VERSION,
   MESSENGER_APK_PATH,
   MESSENGER_MANIFEST_PATH,
+  bumpPatchSemver,
+  compareSemver,
   deleteMessengerGroup,
   deleteMessengerUser,
   getMessengerStorageHealth,
   listMessengerGroups,
   listMessengerUsers,
   loadMessengerSettings,
+  parseDeviceOsVersion,
   saveMessengerSettings,
   upsertMessengerGroup,
   upsertMessengerUser,
@@ -19,6 +23,7 @@ import {
   type MessengerGroupRecord,
   type MessengerUserRecord
 } from '@/lib/messenger/messengerStore';
+import { sendPushToUsers } from '@/lib/messenger/webPushServer';
 
 async function requireAdmin(): Promise<boolean> {
   const cookieStore = await cookies();
@@ -27,7 +32,8 @@ async function requireAdmin(): Promise<boolean> {
 }
 
 function sanitizeAdminUser(u: MessengerUserRecord) {
-  const onlineThresholdMs = 35_000;
+  const onlineThresholdMs = 90_000;
+  const parsedOs = parseDeviceOsVersion(u.bound_device_os);
   return {
     id: u.id,
     display_name: u.display_name,
@@ -40,7 +46,8 @@ function sanitizeAdminUser(u: MessengerUserRecord) {
     approval_status: u.approval_status || 'unlinked',
     bound_device_id: u.bound_device_id || '',
     bound_device_model: u.bound_device_model || '',
-    bound_device_os: u.bound_device_os || '',
+    bound_device_os: parsedOs.cleanOs || u.bound_device_os || '',
+    installed_version: parsedOs.installedVersion || '',
     pending_device_id: u.pending_device_id || '',
     pending_device_model: u.pending_device_model || '',
     pending_device_os: u.pending_device_os || '',
@@ -75,6 +82,10 @@ export async function GET() {
       users: sanitized,
       groups: enrichedGroups,
       settings,
+      latestReleaseVersion:
+        compareSemver(settings.app_version, CURRENT_RELEASE_VERSION) >= 0
+          ? settings.app_version
+          : CURRENT_RELEASE_VERSION,
       storageHealth,
       downloads: {
         apkUrl: MESSENGER_APK_PATH,
@@ -106,12 +117,22 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
 
-    // Action 1: Save App Settings, Device Capacity Limit & OTA Version
+    // Action 1: Save App Settings, Device Capacity Limit & Auto-Bump / Auto-Push OTA Version
     if (body.action === 'save_settings') {
       const s = body.settings || {};
+      const current = await loadMessengerSettings();
+      let nextVersion = String(s.app_version || current.app_version || CURRENT_RELEASE_VERSION).trim();
+      const autoBump = body.autoBump !== false;
+      const autoPush = body.autoPush !== false;
+
+      // Auto-increment patch version whenever settings change and Admin didn't manually bump
+      if (autoBump && nextVersion === current.app_version) {
+        nextVersion = bumpPatchSemver(current.app_version);
+      }
+
       const updated = await saveMessengerSettings({
         app_name: String(s.app_name || 'Ecreation SecureComm').trim(),
-        app_version: String(s.app_version || '1.1.0').trim(),
+        app_version: nextVersion,
         max_devices: Math.min(200, Math.max(3, Number(s.max_devices || 10))),
         strict_group_isolation: Boolean(s.strict_group_isolation ?? true),
         e2ee_enabled: Boolean(s.e2ee_enabled ?? true),
@@ -123,7 +144,54 @@ export async function POST(req: NextRequest) {
         max_file_mb: Math.min(25, Math.max(1, Number(s.max_file_mb || 10))),
         release_notes: String(s.release_notes || '').trim()
       });
-      return NextResponse.json({ success: true, settings: updated });
+
+      let pushedDevices = 0;
+      if (autoPush) {
+        const allUsers = await listMessengerUsers();
+        const activeIds = allUsers.filter((u) => u.is_active).map((u) => u.id);
+        if (activeIds.length > 0) {
+          await sendPushToUsers(activeIds, {
+            title: `SecureComm v${updated.app_version} Update Ready`,
+            body: updated.release_notes || 'New update released — open SecureComm to auto-sync.',
+            url: `/messenger?ota=${encodeURIComponent(updated.app_version)}`,
+            tag: `ecreation-ota-${updated.app_version}`
+          });
+          pushedDevices = activeIds.length;
+        }
+      }
+
+      return NextResponse.json({ success: true, settings: updated, pushedDevices });
+    }
+
+    // Action 1B: Manually Push OTA Update Notification to specific or all outdated devices
+    if (body.action === 'push_ota_update') {
+      const [settings, allUsers] = await Promise.all([loadMessengerSettings(), listMessengerUsers()]);
+      const requestedIds: string[] = Array.isArray(body.userIds) ? body.userIds : [];
+      const targets =
+        requestedIds.length > 0
+          ? allUsers.filter((u) => u.is_active && requestedIds.includes(u.id))
+          : allUsers.filter((u) => {
+              if (!u.is_active) return false;
+              const inst = parseDeviceOsVersion(u.bound_device_os).installedVersion;
+              return !inst || compareSemver(inst, settings.app_version) < 0;
+            });
+
+      const targetIds = targets.map((u) => u.id);
+      if (targetIds.length > 0) {
+        await sendPushToUsers(targetIds, {
+          title: `Update Available: SecureComm v${settings.app_version}`,
+          body: 'Tap to auto-update your SecureComm app to the latest version.',
+          url: `/messenger?ota=${encodeURIComponent(settings.app_version)}`,
+          tag: `ecreation-ota-${settings.app_version}`
+        });
+      }
+
+      return NextResponse.json({
+        success: true,
+        version: settings.app_version,
+        pushedUserIds: targetIds,
+        pushedCount: targetIds.length
+      });
     }
 
     // Action 2: Create or Update Private Access Group

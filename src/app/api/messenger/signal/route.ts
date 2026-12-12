@@ -10,6 +10,7 @@ import {
   pollMessengerSignals,
   pushMessengerSignal,
   touchMessengerUserPresence,
+  updateDeviceReportedVersion,
   usersShareGroup,
   type MessengerSignalRecord
 } from '@/lib/messenger/messengerStore';
@@ -35,7 +36,11 @@ export async function GET(req: NextRequest) {
       .map((gid) => `grp:${gid}`);
 
     const after = req.nextUrl.searchParams.get('after') || undefined;
+    const clientVersion = req.nextUrl.searchParams.get('cv') || '';
     await touchMessengerUserPresence(me.id);
+    if (clientVersion) {
+      updateDeviceReportedVersion(me.id, clientVersion).catch(() => {});
+    }
 
     // Poll ONLY direct signals to `me.id` OR group signals to groups `me` belongs to
     const signals = await pollMessengerSignals(me.id, myGroupTargets, after);
