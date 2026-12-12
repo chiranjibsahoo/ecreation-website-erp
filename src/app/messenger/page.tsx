@@ -539,9 +539,22 @@ export default function SecureMessengerPage() {
     };
   }, []);
 
-  // Pleasant WhatsApp-style 2-note musical chime when a new message arrives
+  // Devotional Hanuman Chalisa-inspired notification chime when a new message arrives
   const playMessageChime = useCallback(() => {
     if (!soundEnabledRef.current) return;
+    try {
+      const audio = new Audio('/sounds/hanuman-tone.wav');
+      audio.volume = 0.85;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise.catch(() => {
+          // Fallback to Web Audio if HTMLAudio is blocked
+        });
+        return;
+      }
+    } catch {
+      // fall through to Web Audio fallback
+    }
     try {
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         navigator.vibrate(110);

@@ -50,9 +50,9 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.5.7";
+    private static final String APP_VERSION = "1.5.8";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
-    private static final String MSG_CHANNEL_ID = "ecreation_msg_alerts_v2";
+    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v3";
     private static final int FILE_CHOOSER_CODE = 2001;
     private static final int PERMISSION_REQUEST_CODE = 2002;
 
@@ -127,23 +127,21 @@ public class MainActivity extends Activity {
 
                 NotificationChannel msgCh = new NotificationChannel(
                         MSG_CHANNEL_ID,
-                        "SecureComm Message Alerts",
+                        "SecureComm Devotional Message Alerts",
                         NotificationManager.IMPORTANCE_HIGH
                 );
-                msgCh.setDescription("Instant heads-up message banners with sound even when screen is locked or app is closed");
+                msgCh.setDescription("Instant heads-up message banners with Hanuman Chalisa devotional tone even when screen is locked or app is closed");
                 msgCh.enableVibration(true);
                 msgCh.setVibrationPattern(new long[] { 0, 220, 120, 220 });
                 msgCh.enableLights(true);
                 msgCh.setShowBadge(true);
                 msgCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-                Uri defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-                if (defaultSound != null) {
-                    AudioAttributes attrs = new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build();
-                    msgCh.setSound(defaultSound, attrs);
-                }
+                Uri customSound = Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.hanuman_tone);
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                msgCh.setSound(customSound, attrs);
                 manager.createNotificationChannel(msgCh);
             }
         }
@@ -294,7 +292,6 @@ public class MainActivity extends Activity {
                     .setCategory(Notification.CATEGORY_MESSAGE)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setPriority(Notification.PRIORITY_HIGH)
-                    .setDefaults(Notification.DEFAULT_ALL)
                     .build();
 
             NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);

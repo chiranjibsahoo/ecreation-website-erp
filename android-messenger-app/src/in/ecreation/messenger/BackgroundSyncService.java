@@ -48,10 +48,10 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.5.7";
+    private static final String APP_VERSION = "1.5.8";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
-    private static final String MSG_CHANNEL_ID = "ecreation_msg_alerts_v2";
+    private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v3";
     private static final int FOREGROUND_NOTIF_ID = 1001;
     private static final long ACTIVE_CHECK_INTERVAL_MS = 15000L;  // Check messages & live app every 15s when screen ON
     private static final long IDLE_CHECK_INTERVAL_MS = 30000L;    // Check messages every 30s when screen LOCKED/OFF
@@ -161,26 +161,24 @@ public class BackgroundSyncService extends Service {
             alert.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(alert);
 
-            // Dedicated high-priority heads-up message channel (banner from top + sound + lock-screen!)
+            // Dedicated high-priority devotional Hanuman Chalisa tone channel (top banner + custom tone + lock-screen!)
             NotificationChannel msgCh = new NotificationChannel(
                     MSG_CHANNEL_ID,
-                    "SecureComm Message Alerts",
+                    "SecureComm Devotional Message Alerts",
                     NotificationManager.IMPORTANCE_HIGH
             );
-            msgCh.setDescription("Instant heads-up message banners with sound even when screen is locked or app is closed");
+            msgCh.setDescription("Instant heads-up message banners with Hanuman Chalisa devotional tone even when screen is locked or app is closed");
             msgCh.enableVibration(true);
             msgCh.setVibrationPattern(new long[] { 0, 220, 120, 220 });
             msgCh.enableLights(true);
             msgCh.setShowBadge(true);
             msgCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-            Uri defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-            if (defaultSound != null) {
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build();
-                msgCh.setSound(defaultSound, attrs);
-            }
+            Uri customSound = Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.hanuman_tone);
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+            msgCh.setSound(customSound, attrs);
             nm.createNotificationChannel(msgCh);
         }
     }
@@ -621,7 +619,7 @@ public class BackgroundSyncService extends Service {
                     : PendingIntent.FLAG_UPDATE_CURRENT;
             PendingIntent pi = PendingIntent.getActivity(this, notifId, openIntent, pFlags);
 
-            Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            Uri soundUri = Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.hanuman_tone);
             Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     ? new Notification.Builder(this, MSG_CHANNEL_ID)
                     : new Notification.Builder(this);
@@ -633,8 +631,7 @@ public class BackgroundSyncService extends Service {
                     .setAutoCancel(true)
                     .setCategory(Notification.CATEGORY_MESSAGE)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
-                    .setPriority(Notification.PRIORITY_HIGH)
-                    .setDefaults(Notification.DEFAULT_ALL);
+                    .setPriority(Notification.PRIORITY_HIGH);
 
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O && soundUri != null) {
                 b.setSound(soundUri);
