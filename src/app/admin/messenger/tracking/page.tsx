@@ -21,6 +21,7 @@ import {
   X
 } from 'lucide-react';
 import { MessengerSubNav } from '@/components/admin/MessengerSubNav';
+import { LiveRouteTrailMap } from '@/components/admin/LiveRouteTrailMap';
 import { parseAppBreakdown } from '@/lib/messenger/activityHelpers';
 
 interface TrackedUser {
@@ -273,7 +274,7 @@ export default function AdminMessengerTrackingPage() {
   const [dateFilter, setDateFilter] = useState('');
   const [gpsLogs, setGpsLogs] = useState<GpsLog[]>([]);
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
-  const [mapLayer, setMapLayer] = useState<'m' | 'h'>('m');
+  const [mapLayer, setMapLayer] = useState<'route' | 'm' | 'h'>('route');
   const [mapZoom, setMapZoom] = useState<16 | 18 | 19>(18);
   const [mapNonce, setMapNonce] = useState(0);
   const [placeCardExpanded, setPlaceCardExpanded] = useState(false);
@@ -484,7 +485,7 @@ export default function AdminMessengerTrackingPage() {
   // Coordinate-locked Google Maps Embed: pin stays fixed on the exact building/coordinate on zoom & pan,
   // and clearly displays surrounding buildings, coaching centers, shops, roads & landmarks.
   const googleMapEmbedUrl = activePin
-    ? `https://maps.google.com/maps?q=${activePin.lat},${activePin.lng}&z=${mapZoom}&t=${mapLayer}&output=embed`
+    ? `https://maps.google.com/maps?q=${activePin.lat},${activePin.lng}&z=${mapZoom}&t=${mapLayer === 'h' ? 'h' : 'm'}&output=embed`
     : '';
 
   // Build Google Maps multi-stop route URL (up to 8 stops)
@@ -714,7 +715,19 @@ export default function AdminMessengerTrackingPage() {
             <>
               {/* Map Layer, Zoom & Re-center Controls */}
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-2 text-[11px]">
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setMapLayer('route')}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-black transition cursor-pointer ${
+                      mapLayer === 'route'
+                        ? 'bg-emerald-600 text-white shadow-2xs'
+                        : 'bg-white text-stone-700 hover:bg-stone-100'
+                    }`}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-white animate-ping" />
+                    Live Vehicle &amp; Route
+                  </button>
                   <button
                     type="button"
                     onClick={() => setMapLayer('m')}
@@ -739,99 +752,121 @@ export default function AdminMessengerTrackingPage() {
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1">
-                  {([16, 18, 19] as const).map((z) => (
-                    <button
-                      key={z}
-                      type="button"
-                      onClick={() => setMapZoom(z)}
-                      className={`rounded-lg px-2 py-1 font-bold transition cursor-pointer ${
-                        mapZoom === z
-                          ? 'bg-stone-900 text-amber-300'
-                          : 'bg-white text-stone-700 hover:bg-stone-100'
-                      }`}
-                    >
-                      {z === 16 ? 'Area' : z === 18 ? 'Building' : 'Close-Up'}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => setMapNonce((n) => n + 1)}
-                    title="Re-center map on exact live pin"
-                    className="rounded-lg bg-white px-2.5 py-1 font-bold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-50 cursor-pointer"
-                  >
-                    Re-center
-                  </button>
-                  {selectedStopId && (
+                {mapLayer !== 'route' && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {([16, 18, 19] as const).map((z) => (
+                      <button
+                        key={z}
+                        type="button"
+                        onClick={() => setMapZoom(z)}
+                        className={`rounded-lg px-2 py-1 font-bold transition cursor-pointer ${
+                          mapZoom === z
+                            ? 'bg-stone-900 text-amber-300'
+                            : 'bg-white text-stone-700 hover:bg-stone-100'
+                        }`}
+                      >
+                        {z === 16 ? 'Area' : z === 18 ? 'Building' : 'Close-Up'}
+                      </button>
+                    ))}
                     <button
                       type="button"
-                      onClick={() => setSelectedStopId(null)}
-                      className="rounded-lg bg-emerald-600 px-2.5 py-1 font-black text-white hover:bg-emerald-700 cursor-pointer"
+                      onClick={() => setMapNonce((n) => n + 1)}
+                      title="Re-center map on exact live pin"
+                      className="rounded-lg bg-white px-2.5 py-1 font-bold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-50 cursor-pointer"
                     >
-                      Live Pin
+                      Re-center
                     </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Coordinate-Locked Google Map + Floating Place Info Card (matches Google Maps Place Card UX) */}
-              <div className="relative overflow-hidden rounded-2xl border border-stone-200 bg-stone-900 shadow-sm">
-                <iframe
-                  key={`${activePin.lat.toFixed(5)},${activePin.lng.toFixed(5)},${mapLayer},${mapZoom},${mapNonce}`}
-                  title="Live Device Coordinate-Locked Google Map"
-                  src={googleMapEmbedUrl}
-                  className="h-80 w-full border-0 sm:h-[420px]"
-                  loading="lazy"
-                  allowFullScreen
-                />
-
-                {/* Top Floating Bar: Dark Place Info Card (Left) + Open in Maps Pill (Right) */}
-                <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-20 flex items-start justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPlaceCardExpanded((v) => !v)}
-                    title="Tap to expand or collapse full building address"
-                    className="pointer-events-auto max-w-[68%] rounded-2xl border border-white/15 bg-stone-950/90 px-3 py-2 text-left text-white shadow-xl backdrop-blur-md transition hover:bg-stone-950 cursor-pointer sm:max-w-xs"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40">
-                        <MapPin className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-black text-white">
-                          {activeAddress?.placeName || activePin.label}
-                        </p>
-                        <p className="truncate text-[10px] font-semibold text-emerald-300">
-                          {selectedUser?.display_name || 'Device'}
-                          {activeAddress?.placeCategory ? ` • ${activeAddress.placeCategory}` : ''}
-                          {' • '}
-                          {activePin.isCurrent
-                            ? `Staying ${formatMins(activePin.durationMins || 0)}`
-                            : `Stayed ${formatMins(activePin.durationMins || 0)}`}
-                        </p>
-                      </div>
-                    </div>
-                    {placeCardExpanded && (
-                      <div className="mt-2 border-t border-white/10 pt-1.5 text-[10px] leading-snug text-stone-300">
-                        <p>{activeAddress?.fullAddress || `${activePin.lat.toFixed(5)}, ${activePin.lng.toFixed(5)}`}</p>
-                        <p className="mt-1 font-mono text-[9px] text-amber-300">
-                          {activePin.lat.toFixed(5)}, {activePin.lng.toFixed(5)}
-                        </p>
-                      </div>
+                    {selectedStopId && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedStopId(null)}
+                        className="rounded-lg bg-emerald-600 px-2.5 py-1 font-black text-white hover:bg-emerald-700 cursor-pointer"
+                      >
+                        Live Pin
+                      </button>
                     )}
-                  </button>
-
-                  <a
-                    href={`https://www.google.com/maps/search/?api=1&query=${activePin.lat},${activePin.lng}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="pointer-events-auto inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-stone-950/90 px-3 py-1.5 text-[11px] font-black text-white shadow-xl backdrop-blur-md transition hover:bg-stone-900"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>Open in Maps</span>
-                  </a>
-                </div>
+                  </div>
+                )}
               </div>
+
+              {mapLayer === 'route' ? (
+                <LiveRouteTrailMap
+                  deviceName={selectedUser?.display_name || 'Device'}
+                  pointsDesc={gpsLogs}
+                  stops={stopTimeline.map((st) => {
+                    const key = `${st.lat.toFixed(4)},${st.lng.toFixed(4)}`;
+                    const addr = addressMap[key];
+                    return {
+                      id: st.id,
+                      lat: st.lat,
+                      lng: st.lng,
+                      label: addr?.placeName || `${st.lat.toFixed(4)}, ${st.lng.toFixed(4)}`,
+                      durationMins: st.durationMins,
+                      arrivedAt: st.arrivedAt,
+                      isCurrent: st.isCurrent
+                    };
+                  })}
+                />
+              ) : (
+                /* Coordinate-Locked Google Map + Floating Place Info Card (matches Google Maps Place Card UX) */
+                <div className="relative overflow-hidden rounded-2xl border border-stone-200 bg-stone-900 shadow-sm">
+                  <iframe
+                    key={`${activePin.lat.toFixed(5)},${activePin.lng.toFixed(5)},${mapLayer},${mapZoom},${mapNonce}`}
+                    title="Live Device Coordinate-Locked Google Map"
+                    src={googleMapEmbedUrl}
+                    className="h-80 w-full border-0 sm:h-[420px]"
+                    loading="lazy"
+                    allowFullScreen
+                  />
+
+                  {/* Top Floating Bar: Dark Place Info Card (Left) + Open in Maps Pill (Right) */}
+                  <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-20 flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPlaceCardExpanded((v) => !v)}
+                      title="Tap to expand or collapse full building address"
+                      className="pointer-events-auto max-w-[68%] rounded-2xl border border-white/15 bg-stone-950/90 px-3 py-2 text-left text-white shadow-xl backdrop-blur-md transition hover:bg-stone-950 cursor-pointer sm:max-w-xs"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40">
+                          <MapPin className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-black text-white">
+                            {activeAddress?.placeName || activePin.label}
+                          </p>
+                          <p className="truncate text-[10px] font-semibold text-emerald-300">
+                            {selectedUser?.display_name || 'Device'}
+                            {activeAddress?.placeCategory ? ` • ${activeAddress.placeCategory}` : ''}
+                            {' • '}
+                            {activePin.isCurrent
+                              ? `Staying ${formatMins(activePin.durationMins || 0)}`
+                              : `Stayed ${formatMins(activePin.durationMins || 0)}`}
+                          </p>
+                        </div>
+                      </div>
+                      {placeCardExpanded && (
+                        <div className="mt-2 border-t border-white/10 pt-1.5 text-[10px] leading-snug text-stone-300">
+                          <p>{activeAddress?.fullAddress || `${activePin.lat.toFixed(5)}, ${activePin.lng.toFixed(5)}`}</p>
+                          <p className="mt-1 font-mono text-[9px] text-amber-300">
+                            {activePin.lat.toFixed(5)}, {activePin.lng.toFixed(5)}
+                          </p>
+                        </div>
+                      )}
+                    </button>
+
+                    <a
+                      href={`https://www.google.com/maps/search/?api=1&query=${activePin.lat},${activePin.lng}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="pointer-events-auto inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-stone-950/90 px-3 py-1.5 text-[11px] font-black text-white shadow-xl backdrop-blur-md transition hover:bg-stone-900"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Open in Maps</span>
+                    </a>
+                  </div>
+                </div>
+              )}
 
               {/* Below-Map Exact Location, Device Name, Nearby Buildings & Stay Duration Summary Card */}
               <div className="space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50/85 p-3.5 text-xs">

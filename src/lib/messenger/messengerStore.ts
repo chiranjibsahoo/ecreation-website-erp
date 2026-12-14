@@ -1139,8 +1139,16 @@ export async function saveGpsLogsBatch(
 export async function listGpsLogs(
   userId: string,
   dateFilter?: string,
-  limit = 120
+  limit = 600
 ): Promise<MessengerGpsLogRecord[]> {
+  const IST_OFFSET_MS = 19800_000;
+  let startIso: string | undefined;
+  let endIso: string | undefined;
+  if (dateFilter && /^\d{4}-\d{2}-\d{2}$/.test(dateFilter)) {
+    startIso = new Date(Date.parse(`${dateFilter}T00:00:00.000Z`) - IST_OFFSET_MS).toISOString();
+    endIso = new Date(Date.parse(`${dateFilter}T23:59:59.999Z`) - IST_OFFSET_MS).toISOString();
+  }
+
   if (isSupabaseConfigured()) {
     try {
       const supabase = createAdminSupabaseClient();
@@ -1150,7 +1158,9 @@ export async function listGpsLogs(
         .eq('user_id', userId)
         .order('recorded_at', { ascending: false })
         .limit(limit);
-      if (dateFilter) {
+      if (startIso && endIso) {
+        q = q.gte('recorded_at', startIso).lte('recorded_at', endIso);
+      } else if (dateFilter) {
         q = q
           .gte('recorded_at', `${dateFilter}T00:00:00.000Z`)
           .lte('recorded_at', `${dateFilter}T23:59:59.999Z`);
@@ -1166,7 +1176,12 @@ export async function listGpsLogs(
 
   const db = readLocalDb();
   return db.gpsLogs
-    .filter((g) => g.user_id === userId && (!dateFilter || g.recorded_at.startsWith(dateFilter)))
+    .filter((g) => {
+      if (g.user_id !== userId) return false;
+      if (startIso && endIso) return g.recorded_at >= startIso && g.recorded_at <= endIso;
+      if (dateFilter) return g.recorded_at.startsWith(dateFilter);
+      return true;
+    })
     .sort((a, b) => b.recorded_at.localeCompare(a.recorded_at))
     .slice(0, limit);
 }
