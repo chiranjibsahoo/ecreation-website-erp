@@ -59,26 +59,38 @@ export async function GET(req: NextRequest) {
     }));
 
     // Multi-user GPS Activity & Stay Duration Report Mode (today | yesterday | weekly | all | custom date)
+    // Uses IST (UTC+05:30) day boundaries so morning 8 AM to evening trips always match exact Indian calendar dates!
     if (mode === 'gps_report') {
-      const now = new Date();
+      const IST_OFFSET_MS = 19800_000;
+      const istNow = new Date(Date.now() + IST_OFFSET_MS);
       let targetDate = dateFilter;
+      let startIso: string | undefined;
+      let endIso: string | undefined;
       let sinceIso: string | undefined;
 
       if (!targetDate) {
         if (range === 'today') {
-          targetDate = now.toISOString().slice(0, 10);
+          targetDate = istNow.toISOString().slice(0, 10);
         } else if (range === 'yesterday') {
-          targetDate = new Date(now.getTime() - 86400_000).toISOString().slice(0, 10);
+          targetDate = new Date(istNow.getTime() - 86400_000).toISOString().slice(0, 10);
         } else if (range === 'weekly') {
-          sinceIso = new Date(now.getTime() - 6 * 86400_000).toISOString();
+          const dStr = new Date(istNow.getTime() - 6 * 86400_000).toISOString().slice(0, 10);
+          sinceIso = new Date(Date.parse(`${dStr}T00:00:00.000Z`) - IST_OFFSET_MS).toISOString();
         }
+      }
+
+      if (targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+        startIso = new Date(Date.parse(`${targetDate}T00:00:00.000Z`) - IST_OFFSET_MS).toISOString();
+        endIso = new Date(Date.parse(`${targetDate}T23:59:59.999Z`) - IST_OFFSET_MS).toISOString();
       }
 
       const [allGpsLogs, rawActivities] = await Promise.all([
         listAllGpsLogs({
           dateFilter: targetDate,
+          startIso,
+          endIso,
           sinceIso,
-          limit: 1000
+          limit: 3000
         }),
         listAllDailyActivities(
           targetDate ? targetDate : sinceIso ? sinceIso.slice(0, 10) : undefined,

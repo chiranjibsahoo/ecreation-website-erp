@@ -53,7 +53,7 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.6.4";
+    private static final String APP_VERSION = "1.6.5";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
     private static final String MSG_OTA_CHANNEL_ID = "ecreation_msg_hanuman_ota_v6";
@@ -533,6 +533,27 @@ public class MainActivity extends Activity {
         }
     }
 
+    boolean hasBackgroundLocationAccess() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                return checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void openAppLocationSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception ignored) {
+        }
+    }
+
     int getBatteryPercent() {
         try {
             BatteryManager bm = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
@@ -730,6 +751,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openUsageAccessSettings() {
             activity.openUsageStatsSettings();
+        }
+
+        @JavascriptInterface
+        public boolean hasBackgroundLocationPermission() {
+            return activity.hasBackgroundLocationAccess();
+        }
+
+        @JavascriptInterface
+        public void openBackgroundLocationSettings() {
+            activity.openAppLocationSettings();
         }
 
         @JavascriptInterface

@@ -147,6 +147,8 @@ declare global {
       hasUsageStatsPermission?: () => boolean;
       openUsageAccessSettings?: () => void;
       getDailySocialUsageJson?: () => string;
+      hasBackgroundLocationPermission?: () => boolean;
+      openBackgroundLocationSettings?: () => void;
       getBatteryPercent?: () => number;
       getDeviceInfoJson?: () => string;
       startBackgroundSync?: () => void;
@@ -383,7 +385,7 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   );
 }
 
-const MIN_NATIVE_APK_VERSION = '1.6.4';
+const MIN_NATIVE_APK_VERSION = '1.6.5';
 const IDLE_ALERT_MS = 90_000; // Consider open tab idle after 90s of no touch/typing
 const MAX_VOICE_SECONDS = 30;
 const MAX_VOICE_BYTES = 350 * 1024; // 350 KB security & bandwidth cap
@@ -466,6 +468,7 @@ export default function SecureMessengerPage() {
   const [toastMsg, setToastMsg] = useState('');
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [needsUsageAccess, setNeedsUsageAccess] = useState(false);
+  const [needsBgLocation, setNeedsBgLocation] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [gpsAlert, setGpsAlert] = useState<{
     id: string;
@@ -1455,13 +1458,19 @@ export default function SecureMessengerPage() {
       // ignore
     }
 
-    // Initial fresh check
+    // Initial fresh check + background location permission state check
+    if (typeof window !== 'undefined' && window.MessengerBridge?.hasBackgroundLocationPermission) {
+      setNeedsBgLocation(gpsEnabled && !window.MessengerBridge.hasBackgroundLocationPermission());
+    }
     if (gpsEnabled) captureGpsOnce(true);
     if (activityEnabled) syncDailyActivityOnce();
 
-    // Immediately capture fresh GPS & Social Activity whenever the user reopens/focuses the app (e.g. after granting Usage Access)
+    // Immediately capture fresh GPS & Social Activity whenever the user reopens/focuses the app (e.g. after granting Usage Access or Allow All The Time GPS)
     const handleResumeGps = () => {
       if (document.visibilityState === 'visible') {
+        if (window.MessengerBridge?.hasBackgroundLocationPermission) {
+          setNeedsBgLocation(gpsEnabled && !window.MessengerBridge.hasBackgroundLocationPermission());
+        }
         if (gpsEnabled) captureGpsOnce(true);
         if (activityEnabled) syncDailyActivityOnce();
       }
@@ -1821,7 +1830,7 @@ export default function SecureMessengerPage() {
           Boolean(nativeVer) && compareSemverClient(nativeVer, MIN_NATIVE_APK_VERSION) < 0;
         const clientVer = needsNativeUpgrade
           ? nativeVer
-          : loadedVersionRef.current || nativeVer || '1.6.4';
+          : loadedVersionRef.current || nativeVer || '1.6.5';
         const params = new URLSearchParams();
         if (lastSignalIsoRef.current) params.set('after', lastSignalIsoRef.current);
         params.set('cv', clientVer);
@@ -2870,6 +2879,25 @@ export default function SecureMessengerPage() {
           </button>
         </div>
       </header>
+
+      {/* Mandatory 1-Tap 24/7 Background GPS Permission Banner ("Allow all the time") */}
+      {needsBgLocation && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-950 sm:px-5">
+          <div className="min-w-0 flex-1">
+            <p className="font-black">Background Route Tracking Disabled</p>
+            <p className="truncate text-[11px] font-medium text-rose-900">
+              Tap Fix → Permissions → Location → select <strong>&ldquo;Allow all the time&rdquo;</strong> for Devli-to-destination trip tracking.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.MessengerBridge?.openBackgroundLocationSettings?.()}
+            className="shrink-0 rounded-xl bg-rose-700 px-3.5 py-2 text-[11px] font-black text-white shadow hover:bg-rose-800 cursor-pointer"
+          >
+            Allow All Time →
+          </button>
+        </div>
+      )}
 
       {/* Mandatory 1-Tap Android Usage Access Permission Banner */}
       {needsUsageAccess && (

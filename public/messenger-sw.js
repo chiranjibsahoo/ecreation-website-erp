@@ -1,5 +1,5 @@
-// Ecreation SecureComm Service Worker v1.6.4 — 1st-Message Idle Alert + Lock-Screen Push + Auto-OTA Cache
-const PWA_CACHE = 'ecreation-securecomm-pwa-v1.6.4';
+// Ecreation SecureComm Service Worker v1.6.5 — 1st-Message Idle Alert + Lock-Screen Push + Auto-OTA Cache
+const PWA_CACHE = 'ecreation-securecomm-pwa-v1.6.5';
 const PRECACHE_ASSETS = [
   '/messenger-manifest.webmanifest',
   '/icons/messenger-192.png',

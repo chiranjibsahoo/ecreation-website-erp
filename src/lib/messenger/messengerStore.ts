@@ -127,7 +127,7 @@ export interface MessengerSettingsRecord {
 
 export const MESSENGER_APK_PATH = '/downloads/ecreation-messenger.apk';
 export const MESSENGER_MANIFEST_PATH = '/messenger-manifest.webmanifest';
-export const CURRENT_RELEASE_VERSION = '1.6.4';
+export const CURRENT_RELEASE_VERSION = '1.6.5';
 
 export function compareSemver(a: string, b: string): number {
   const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -1172,30 +1172,37 @@ export async function listGpsLogs(
 }
 
 export async function listAllGpsLogs(
-  opts?: { dateFilter?: string; sinceIso?: string; limit?: number }
+  opts?: { dateFilter?: string; startIso?: string; endIso?: string; sinceIso?: string; limit?: number }
 ): Promise<MessengerGpsLogRecord[]> {
-  const limit = opts?.limit ?? 800;
+  const limit = opts?.limit ?? 3000;
   const dateFilter = opts?.dateFilter;
+  const startIso = opts?.startIso ?? (dateFilter ? `${dateFilter}T00:00:00.000Z` : undefined);
+  const endIso = opts?.endIso ?? (dateFilter ? `${dateFilter}T23:59:59.999Z` : undefined);
   const sinceIso = opts?.sinceIso;
 
   if (isSupabaseConfigured()) {
     try {
       const supabase = createAdminSupabaseClient();
-      let q = supabase
-        .from('messenger_gps_logs')
-        .select('*')
-        .order('recorded_at', { ascending: false })
-        .limit(limit);
-      if (dateFilter) {
-        q = q
-          .gte('recorded_at', `${dateFilter}T00:00:00.000Z`)
-          .lte('recorded_at', `${dateFilter}T23:59:59.999Z`);
-      } else if (sinceIso) {
-        q = q.gte('recorded_at', sinceIso);
+      const collected: MessengerGpsLogRecord[] = [];
+      const pageSize = 1000;
+      for (let offset = 0; offset < limit; offset += pageSize) {
+        let q = supabase
+          .from('messenger_gps_logs')
+          .select('*')
+          .order('recorded_at', { ascending: false })
+          .range(offset, Math.min(limit - 1, offset + pageSize - 1));
+        if (startIso && endIso) {
+          q = q.gte('recorded_at', startIso).lte('recorded_at', endIso);
+        } else if (sinceIso) {
+          q = q.gte('recorded_at', sinceIso);
+        }
+        const { data, error } = await q;
+        if (error || !Array.isArray(data) || data.length === 0) break;
+        collected.push(...(data as MessengerGpsLogRecord[]));
+        if (data.length < pageSize) break;
       }
-      const { data, error } = await q;
-      if (!error && Array.isArray(data)) {
-        return data as MessengerGpsLogRecord[];
+      if (collected.length > 0 || isSupabaseConfigured()) {
+        return collected;
       }
     } catch {
       // fallback
@@ -1205,6 +1212,7 @@ export async function listAllGpsLogs(
   const db = readLocalDb();
   return db.gpsLogs
     .filter((g) => {
+      if (startIso && endIso) return g.recorded_at >= startIso && g.recorded_at <= endIso;
       if (dateFilter) return g.recorded_at.startsWith(dateFilter);
       if (sinceIso) return g.recorded_at >= sinceIso;
       return true;

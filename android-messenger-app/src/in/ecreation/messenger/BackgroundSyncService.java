@@ -53,18 +53,18 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.6.4";
+    private static final String APP_VERSION = "1.6.5";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
     private static final String MSG_OTA_CHANNEL_ID = "ecreation_msg_hanuman_ota_v6";
     private static final String OTA_TONE_FILE = "hanuman_tone_ota.wav";
     private static final int FOREGROUND_NOTIF_ID = 1001;
-    private static final long ACTIVE_CHECK_INTERVAL_MS = 15000L;  // Check messages & live app every 15s when screen ON
-    private static final long IDLE_CHECK_INTERVAL_MS = 30000L;    // Check messages every 30s when screen LOCKED/OFF
-    private static final long GPS_MOVE_MIN_INTERVAL_MS = 120000L; // Upload GPS at most every 2m when moving
+    private static final long ACTIVE_CHECK_INTERVAL_MS = 15000L;  // Check live app & messages every 15s when awake
+    private static final long IDLE_CHECK_INTERVAL_MS = 30000L;    // Check messages every 30s when locked
+    private static final long GPS_MOVE_MIN_INTERVAL_MS = 60000L;  // Upload moving road trip waypoint every 60s
     private static final long STATIONARY_HEARTBEAT_MS = 600000L;  // Upload every 10m when stationary/locked
-    private static final float MOVE_THRESHOLD_METERS = 30f;       // Upload GPS if moved >= 30m
+    private static final float MOVE_THRESHOLD_METERS = 35f;       // Moving if >= 35m from last uploaded GPS fix
 
     private volatile boolean running = false;
     private Thread workerThread;
@@ -289,10 +289,10 @@ public class BackgroundSyncService extends Service {
         public void run() {
             try {
                 if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 90000L, 15f, listener);
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 45000L, 15f, listener);
                 }
                 if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 90000L, 15f, listener);
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 45000L, 25f, listener);
                 }
             } catch (Exception ignored) {
             }

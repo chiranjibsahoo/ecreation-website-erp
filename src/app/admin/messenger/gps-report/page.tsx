@@ -72,9 +72,37 @@ interface GapInterval {
   endAt: string;
   durationMins: number;
   distanceKm: number;
+  avgSpeedKmh: number;
+  maxSpeedKmh: number;
+  waypointsCount: number;
+  isLiveTransit: boolean;
+  travelMode: string;
 }
 
 type TimelineItem = StopStay | GapInterval;
+
+function toIstDateKey(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso.slice(0, 10);
+  return new Date(ms + 19800_000).toISOString().slice(0, 10);
+}
+
+function estimateTravelMode(
+  distanceKm: number,
+  durationMins: number,
+  maxSpeedKmh: number,
+  isLiveTransit: boolean
+): string {
+  if (distanceKm < 0.25) return isLiveTransit ? 'Short Walk' : 'Stationary / Local Gap';
+  const hrs = Math.max(durationMins / 60, 0.02);
+  const avgKmh = distanceKm / hrs;
+  const peak = Math.max(avgKmh, maxSpeedKmh);
+  if (peak < 6.5 && avgKmh < 6.0) return 'Walking (On Foot)';
+  if (avgKmh < 13 && peak < 22) return 'E-Rickshaw / Cycle / Slow Auto';
+  if (avgKmh <= 34 && peak <= 52) return 'Auto / City Bus / E-Rickshaw';
+  if (avgKmh <= 65 && peak <= 85) return 'Bike / Cab / Car / Fast Bus';
+  return 'Metro / Highway Cab / Express';
+}
 
 interface DailyActivity {
   id: string;
@@ -90,6 +118,7 @@ interface UserGpsSummary {
   user: TrackedUser;
   logs: GpsLog[];
   stops: StopStay[];
+  trips: GapInterval[];
   timeline: TimelineItem[];
   totalStayMins: number;
   totalGapMins: number;
@@ -138,8 +167,13 @@ function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number):
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+interface RawCluster extends StopStay {
+  maxSpeedKmh: number;
+}
+
 function buildStopTimeline(logsDesc: GpsLog[]): {
   stops: StopStay[];
+  trips: GapInterval[];
   timeline: TimelineItem[];
   totalDistanceKm: number;
   totalGapMins: number;
@@ -149,6 +183,7 @@ function buildStopTimeline(logsDesc: GpsLog[]): {
   if (!logsDesc || logsDesc.length === 0) {
     return {
       stops: [],
+      trips: [],
       timeline: [],
       totalDistanceKm: 0,
       totalGapMins: 0,
@@ -157,29 +192,31 @@ function buildStopTimeline(logsDesc: GpsLog[]): {
     };
   }
   const asc = [...logsDesc].sort((a, b) => a.recorded_at.localeCompare(b.recorded_at));
-  const stopsAsc: StopStay[] = [];
+  const rawClusters: RawCluster[] = [];
   let totalMeters = 0;
 
   for (let i = 0; i < asc.length; i++) {
     const pt = asc[i];
+    const ptKmh = pt.speed > 0 && pt.speed < 60 ? Number((pt.speed * 3.6).toFixed(1)) : 0;
     if (i > 0) {
       const d = distanceMeters(asc[i - 1].lat, asc[i - 1].lng, pt.lat, pt.lng);
       if (d >= 15 && d <= 200_000) totalMeters += d;
     }
 
-    const last = stopsAsc[stopsAsc.length - 1];
-    // 150m indoor-drift tolerance (or accuracy radius up to 250m) so staying in one building never splits into fake 1m stops
+    const last = rawClusters[rawClusters.length - 1];
+    // 150m indoor-drift tolerance (or accuracy radius up to 250m) so staying in one building never splits into fake stops
     const mergeRadius = Math.min(250, Math.max(150, pt.accuracy || 0, last?.accuracy || 0));
     if (last && distanceMeters(last.lat, last.lng, pt.lat, pt.lng) <= mergeRadius) {
       last.departedAt = pt.recorded_at;
       last.pointsCount += 1;
+      last.maxSpeedKmh = Math.max(last.maxSpeedKmh, ptKmh);
       last.batteryPct = pt.battery_pct >= 0 ? pt.battery_pct : last.batteryPct;
       last.durationMins = Math.max(
         1,
         Math.round((Date.parse(last.departedAt) - Date.parse(last.arrivedAt)) / 60000)
       );
     } else {
-      stopsAsc.push({
+      rawClusters.push({
         kind: 'stop',
         id: pt.id,
         lat: pt.lat,
@@ -190,45 +227,133 @@ function buildStopTimeline(logsDesc: GpsLog[]): {
         pointsCount: 1,
         batteryPct: pt.battery_pct,
         accuracy: pt.accuracy,
-        isCurrent: false
+        isCurrent: false,
+        maxSpeedKmh: ptKmh
       });
     }
   }
 
-  if (stopsAsc.length > 0) {
-    stopsAsc[stopsAsc.length - 1].isCurrent = true;
+  // Collapse middle brief pass-through waypoints (< 4 mins & single/moving pings while speed > 5 km/h or moved further)
+  // into unified Going / Return Transit Legs instead of showing 15 clutter 1m road stops!
+  const realStops: StopStay[] = [];
+  const timelineAsc: TimelineItem[] = [];
+  const tripsAsc: GapInterval[] = [];
+  let totalGapMins = 0;
+
+  let i = 0;
+  while (i < rawClusters.length) {
+    const cur = rawClusters[i];
+    const isEndpoint = i === 0 || i === rawClusters.length - 1;
+    const isRealStay = isEndpoint || cur.durationMins >= 4;
+
+    if (isRealStay) {
+      const stopClean: StopStay = {
+        kind: 'stop',
+        id: cur.id,
+        lat: cur.lat,
+        lng: cur.lng,
+        arrivedAt: cur.arrivedAt,
+        departedAt: cur.departedAt,
+        durationMins: cur.durationMins,
+        pointsCount: cur.pointsCount,
+        batteryPct: cur.batteryPct,
+        accuracy: cur.accuracy,
+        isCurrent: false
+      };
+
+      if (realStops.length > 0) {
+        const prev = realStops[realStops.length - 1];
+        const directKm = Number((distanceMeters(prev.lat, prev.lng, stopClean.lat, stopClean.lng) / 1000).toFixed(2));
+        const gapMins = Math.max(1, Math.round((Date.parse(stopClean.arrivedAt) - Date.parse(prev.departedAt)) / 60000));
+        if (gapMins >= 10 || directKm >= 0.4) {
+          totalGapMins += gapMins;
+          const hrs = Math.max(gapMins / 60, 0.02);
+          const estRoadKm = directKm > 0.2 ? Number((directKm * 1.18).toFixed(2)) : directKm;
+          const avgSpeedKmh = Number((estRoadKm / hrs).toFixed(1));
+          const trip: GapInterval = {
+            kind: 'gap',
+            id: `trip-${prev.id}-${stopClean.id}`,
+            fromLat: prev.lat,
+            fromLng: prev.lng,
+            toLat: stopClean.lat,
+            toLng: stopClean.lng,
+            startAt: prev.departedAt,
+            endAt: stopClean.arrivedAt,
+            durationMins: gapMins,
+            distanceKm: estRoadKm,
+            avgSpeedKmh,
+            maxSpeedKmh: 0,
+            waypointsCount: 0,
+            isLiveTransit: false,
+            travelMode: estimateTravelMode(estRoadKm, gapMins, 0, false)
+          };
+          tripsAsc.push(trip);
+          timelineAsc.push(trip);
+        }
+      }
+
+      realStops.push(stopClean);
+      timelineAsc.push(stopClean);
+      i += 1;
+    } else {
+      // Collect consecutive moving road waypoints into a single live Transit Leg leading to the next real Stay!
+      const prev = realStops[realStops.length - 1];
+      let roadMeters = 0;
+      let maxSpd = cur.maxSpeedKmh;
+      let wpCount = 0;
+      let prevLat = prev ? prev.lat : cur.lat;
+      let prevLng = prev ? prev.lng : cur.lng;
+
+      let j = i;
+      while (j < rawClusters.length - 1 && rawClusters[j].durationMins < 4) {
+        const wp = rawClusters[j];
+        roadMeters += distanceMeters(prevLat, prevLng, wp.lat, wp.lng);
+        prevLat = wp.lat;
+        prevLng = wp.lng;
+        maxSpd = Math.max(maxSpd, wp.maxSpeedKmh);
+        wpCount += wp.pointsCount;
+        j += 1;
+      }
+
+      const nextReal = rawClusters[j];
+      roadMeters += distanceMeters(prevLat, prevLng, nextReal.lat, nextReal.lng);
+      const distKm = Number((roadMeters / 1000).toFixed(2));
+      const startAt = prev ? prev.departedAt : cur.arrivedAt;
+      const endAt = nextReal.arrivedAt;
+      const durationMins = Math.max(1, Math.round((Date.parse(endAt) - Date.parse(startAt)) / 60000));
+      const avgSpeedKmh = Number((distKm / Math.max(durationMins / 60, 0.02)).toFixed(1));
+      totalGapMins += durationMins;
+
+      const liveTrip: GapInterval = {
+        kind: 'gap',
+        id: `trip-${prev ? prev.id : 'start'}-${nextReal.id}`,
+        fromLat: prev ? prev.lat : cur.lat,
+        fromLng: prev ? prev.lng : cur.lng,
+        toLat: nextReal.lat,
+        toLng: nextReal.lng,
+        startAt,
+        endAt,
+        durationMins,
+        distanceKm: distKm,
+        avgSpeedKmh,
+        maxSpeedKmh: maxSpd,
+        waypointsCount: wpCount,
+        isLiveTransit: true,
+        travelMode: estimateTravelMode(distKm, durationMins, maxSpd, true)
+      };
+      tripsAsc.push(liveTrip);
+      timelineAsc.push(liveTrip);
+      i = j;
+    }
   }
 
-  // Build continuous gap-free chronological timeline (inserts an explicit interval row whenever >= 10 mins elapsed between two different locations)
-  const timelineAsc: TimelineItem[] = [];
-  let totalGapMins = 0;
-  for (let i = 0; i < stopsAsc.length; i++) {
-    const cur = stopsAsc[i];
-    if (i > 0) {
-      const prev = stopsAsc[i - 1];
-      const gapMins = Math.round((Date.parse(cur.arrivedAt) - Date.parse(prev.departedAt)) / 60000);
-      if (gapMins >= 10) {
-        totalGapMins += gapMins;
-        const distKm = Number((distanceMeters(prev.lat, prev.lng, cur.lat, cur.lng) / 1000).toFixed(2));
-        timelineAsc.push({
-          kind: 'gap',
-          id: `gap-${prev.id}-${cur.id}`,
-          fromLat: prev.lat,
-          fromLng: prev.lng,
-          toLat: cur.lat,
-          toLng: cur.lng,
-          startAt: prev.departedAt,
-          endAt: cur.arrivedAt,
-          durationMins: gapMins,
-          distanceKm: distKm
-        });
-      }
-    }
-    timelineAsc.push(cur);
+  if (realStops.length > 0) {
+    realStops[realStops.length - 1].isCurrent = true;
   }
 
   return {
-    stops: [...stopsAsc].reverse(),
+    stops: [...realStops].reverse(),
+    trips: [...tripsAsc].reverse(),
     timeline: [...timelineAsc].reverse(),
     totalDistanceKm: Number((totalMeters / 1000).toFixed(2)),
     totalGapMins,
@@ -299,7 +424,7 @@ export default function AdminMessengerGpsReportPage() {
       .map((user) => {
         const logs = logsByUser.get(user.id) || [];
         const acts = actsByUser.get(user.id) || [];
-        const { stops, timeline, totalDistanceKm, totalGapMins, firstPingAt, lastPingAt } =
+        const { stops, trips, timeline, totalDistanceKm, totalGapMins, firstPingAt, lastPingAt } =
           buildStopTimeline(logs);
         const totalStayMins = stops.reduce((acc, s) => acc + s.durationMins, 0);
         const longestStop =
@@ -323,6 +448,7 @@ export default function AdminMessengerGpsReportPage() {
           user,
           logs,
           stops,
+          trips,
           timeline,
           totalStayMins,
           totalGapMins,
@@ -465,12 +591,14 @@ export default function AdminMessengerGpsReportPage() {
       [
         'User Name',
         'Login ID',
-        'Stop #',
-        'Place Name',
-        'Full Address',
-        'Arrived At',
-        'Left / Last Ping',
-        'Stay Duration (Mins)',
+        'Entry Type',
+        'Place / Trip Route',
+        'Full Address / Travel Mode',
+        'Arrived / Started At',
+        'Left / Ended At',
+        'Duration (Mins)',
+        'Distance (km)',
+        'Avg Speed (km/h)',
         'Latitude',
         'Longitude',
         'Battery %'
@@ -479,23 +607,45 @@ export default function AdminMessengerGpsReportPage() {
 
     const targetSummaries = selectedSummary ? [selectedSummary] : filteredUserRows;
     for (const s of targetSummaries) {
-      s.stops.forEach((st, idx) => {
-        const key = `${st.lat.toFixed(4)},${st.lng.toFixed(4)}`;
-        const addr = addressMap[key];
-        rows.push([
-          s.user.display_name,
-          s.user.login_id,
-          String(s.stops.length - idx),
-          addr?.placeName || 'Location',
-          addr?.fullAddress || `${st.lat.toFixed(5)}, ${st.lng.toFixed(5)}`,
-          new Date(st.arrivedAt).toLocaleString(),
-          new Date(st.departedAt).toLocaleString(),
-          String(st.durationMins),
-          st.lat.toFixed(6),
-          st.lng.toFixed(6),
-          st.batteryPct >= 0 ? String(st.batteryPct) : ''
-        ]);
-      });
+      for (const item of s.timeline) {
+        if (item.kind === 'gap') {
+          const fromAddr = addressMap[`${item.fromLat.toFixed(4)},${item.fromLng.toFixed(4)}`];
+          const toAddr = addressMap[`${item.toLat.toFixed(4)},${item.toLng.toFixed(4)}`];
+          rows.push([
+            s.user.display_name,
+            s.user.login_id,
+            item.isLiveTransit ? 'LIVE TRIP' : 'TRANSIT / GAP',
+            `${fromAddr?.placeName || item.fromLat.toFixed(4)} -> ${toAddr?.placeName || item.toLat.toFixed(4)}`,
+            `${item.travelMode} (Est.)`,
+            new Date(item.startAt).toLocaleString(),
+            new Date(item.endAt).toLocaleString(),
+            String(item.durationMins),
+            String(item.distanceKm),
+            String(item.avgSpeedKmh),
+            item.toLat.toFixed(6),
+            item.toLng.toFixed(6),
+            ''
+          ]);
+        } else {
+          const key = `${item.lat.toFixed(4)},${item.lng.toFixed(4)}`;
+          const addr = addressMap[key];
+          rows.push([
+            s.user.display_name,
+            s.user.login_id,
+            'STAY STOP',
+            addr?.placeName || 'Location',
+            addr?.fullAddress || `${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}`,
+            new Date(item.arrivedAt).toLocaleString(),
+            new Date(item.departedAt).toLocaleString(),
+            String(item.durationMins),
+            '',
+            '',
+            item.lat.toFixed(6),
+            item.lng.toFixed(6),
+            item.batteryPct >= 0 ? String(item.batteryPct) : ''
+          ]);
+        }
+      }
     }
 
     const csv = rows
@@ -536,7 +686,7 @@ export default function AdminMessengerGpsReportPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.6.4" />
+      <MessengerSubNav version="1.6.5" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:p-4">
@@ -703,7 +853,7 @@ export default function AdminMessengerGpsReportPage() {
                   <th className="px-3 py-3 text-center">Stops</th>
                   <th className="px-3 py-3">Total Stay</th>
                   <th className="px-3 py-3">Mobile Use (Apps)</th>
-                  <th className="px-3 py-3">Distance</th>
+                  <th className="px-3 py-3">Trips &amp; Travel Mode</th>
                   <th className="px-3 py-3">Current / Last Location</th>
                   <th className="px-3 py-3">Longest Stay</th>
                   <th className="px-4 py-3 text-right">Details</th>
@@ -812,8 +962,21 @@ export default function AdminMessengerGpsReportPage() {
                           )}
                         </td>
 
-                        <td className="px-3 py-3.5 font-bold text-stone-700">
-                          {row.stops.length > 0 ? `${row.totalDistanceKm} km` : '—'}
+                        <td className="px-3 py-3.5">
+                          {row.stops.length > 0 ? (
+                            <div className="space-y-0.5">
+                              <p className="font-black text-stone-900">
+                                {row.trips.length} trip(s) • {row.totalDistanceKm} km
+                              </p>
+                              {row.trips[0] && (
+                                <p className="text-[10px] font-bold text-indigo-700">
+                                  {row.trips[0].travelMode}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-stone-400">—</span>
+                          )}
                         </td>
 
                         <td className="max-w-[230px] px-3 py-3.5">
@@ -892,12 +1055,13 @@ export default function AdminMessengerGpsReportPage() {
                     {selectedSummary.user.display_name} — Detailed Stay Report
                   </h3>
                   <p className="text-xs text-stone-500">
-                    @{selectedSummary.user.login_id} • {selectedSummary.stops.length} stop(s) • Confirmed Stay:{' '}
+                    @{selectedSummary.user.login_id} • {selectedSummary.stops.length} stop(s) •{' '}
+                    <strong className="text-indigo-700">{selectedSummary.trips.length} trip(s)</strong> • Confirmed Stay:{' '}
                     <strong className="text-emerald-800">{formatMins(selectedSummary.totalStayMins)}</strong>
                     {selectedSummary.totalGapMins >= 10 && (
                       <>
                         {' '}
-                        • Unpinged Gap:{' '}
+                        • Transit / Travel:{' '}
                         <strong className="text-amber-700">{formatMins(selectedSummary.totalGapMins)}</strong>
                       </>
                     )}{' '}
@@ -935,10 +1099,16 @@ export default function AdminMessengerGpsReportPage() {
                 type="text"
                 value={stopSearchQuery}
                 onChange={(e) => setStopSearchQuery(e.target.value)}
-                placeholder="Filter stops by street address, landmark, city or coordinates..."
+                placeholder="Filter stops or transit trips by address, landmark (e.g. Devli, Panchsheel Park)..."
                 className="w-full rounded-xl border border-stone-200 bg-stone-50 py-2 pl-9 pr-3 text-xs text-stone-900 outline-none focus:border-emerald-600 focus:bg-white"
               />
             </div>
+
+            {selectedSummary.trips.some((t) => !t.isLiveTransit) && (
+              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-[11px] text-amber-950">
+                <strong>Why some outside trips show &ldquo;Offline / Background GPS Blocked&rdquo;:</strong> On Android 11–14, if Location permission is set to <em>&ldquo;Only while using app&rdquo;</em> instead of <strong>&ldquo;Allow all the time&rdquo;</strong>, OS stops live GPS once SecureComm is minimized while travelling (e.g. Devli → Panchsheel Park). Update to <strong>APK v1.6.5</strong> and tap <strong>&ldquo;Allow All Time →&rdquo;</strong> on that mobile to record every 60s road waypoint + exact speed!
+              </div>
+            )}
           </div>
 
           {/* Optional Inline Map Preview when clicking "Map" on any stop */}
@@ -1005,11 +1175,12 @@ export default function AdminMessengerGpsReportPage() {
                           minute: '2-digit'
                         });
                         const dateLabel = new Date(item.startAt).toLocaleDateString();
-                        const dayIso = item.startAt.slice(0, 10);
+                        const dayIso = toIstDateKey(item.startAt);
                         const dayAct = selectedSummary.activityByDate[dayIso];
                         const dayTotalWindowMins = selectedSummary.timeline
-                          .filter((t) =>
-                            (t.kind === 'gap' ? t.startAt : t.arrivedAt).startsWith(dayIso)
+                          .filter(
+                            (t) =>
+                              toIstDateKey(t.kind === 'gap' ? t.startAt : t.arrivedAt) === dayIso
                           )
                           .reduce((acc, t) => acc + t.durationMins, 0);
                         const winUsage = dayAct
@@ -1024,44 +1195,90 @@ export default function AdminMessengerGpsReportPage() {
                           : null;
 
                         return (
-                          <tr key={item.id} className="bg-amber-50/70">
+                          <tr
+                            key={item.id}
+                            className={item.isLiveTransit ? 'bg-indigo-50/75' : 'bg-amber-50/70'}
+                          >
                             <td className="px-4 py-3 align-top">
-                              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-amber-500 text-[10px] font-black text-white">
-                                GAP
+                              <span
+                                className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-black text-white ${
+                                  item.isLiveTransit ? 'bg-indigo-600' : 'bg-amber-500'
+                                }`}
+                              >
+                                {item.isLiveTransit ? 'TRIP' : 'GAP'}
                               </span>
                             </td>
 
-                            <td className="max-w-[300px] px-3 py-3 align-top">
-                              <p className="font-black text-amber-950">
-                                Stay / Transit Window (No Live GPS Ping)
-                              </p>
-                              <p className="mt-0.5 text-[11px] leading-snug text-amber-900">
-                                <strong>Last known at {startT}:</strong>{' '}
+                            <td className="max-w-[320px] px-3 py-3 align-top">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p
+                                  className={`font-black ${
+                                    item.isLiveTransit ? 'text-indigo-950' : 'text-amber-950'
+                                  }`}
+                                >
+                                  {item.isLiveTransit
+                                    ? 'Live Tracked Trip (Road Route)'
+                                    : 'Transit / Offline Window (No Background GPS)'}
+                                </p>
+                              </div>
+                              <p
+                                className={`mt-1 text-[11px] leading-snug ${
+                                  item.isLiveTransit ? 'text-indigo-900' : 'text-amber-900'
+                                }`}
+                              >
+                                <strong>From ({startT}):</strong>{' '}
                                 {fromAddr?.placeName || `${item.fromLat.toFixed(4)}, ${item.fromLng.toFixed(4)}`}
                               </p>
-                              <p className="mt-0.5 text-[11px] leading-snug text-amber-900">
-                                <strong>Next seen at {endT}:</strong>{' '}
+                              <p
+                                className={`mt-0.5 text-[11px] leading-snug ${
+                                  item.isLiveTransit ? 'text-indigo-900' : 'text-amber-900'
+                                }`}
+                              >
+                                <strong>To ({endT}):</strong>{' '}
                                 {toAddr?.placeName || `${item.toLat.toFixed(4)}, ${item.toLng.toFixed(4)}`}{' '}
-                                ({item.distanceKm} km away)
+                                ({item.distanceKm} km)
                               </p>
-                              <p className="mt-1 text-[10px] text-amber-800/80">
-                                App was closed, phone screen was locked, or GPS/internet was off during this window.
-                              </p>
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-0.5 text-[10px] font-black text-white">
+                                  <Navigation className="h-2.5 w-2.5" />
+                                  {item.travelMode} (Est.)
+                                </span>
+                                <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold text-stone-700 ring-1 ring-stone-200">
+                                  Avg {item.avgSpeedKmh} km/h
+                                  {item.maxSpeedKmh > 0 ? ` • Max ${item.maxSpeedKmh} km/h` : ''}
+                                </span>
+                              </div>
                             </td>
 
                             <td className="whitespace-nowrap px-3 py-3 align-top">
-                              <p className="font-bold text-amber-950">
+                              <p
+                                className={`font-bold ${
+                                  item.isLiveTransit ? 'text-indigo-950' : 'text-amber-950'
+                                }`}
+                              >
                                 {startT} → {endT}
                               </p>
-                              <p className="text-[10px] text-amber-800/80">{dateLabel}</p>
+                              <p className="text-[10px] text-stone-500">{dateLabel}</p>
                             </td>
 
                             <td className="min-w-[140px] px-3 py-3 align-top">
-                              <span className="inline-block rounded-full bg-amber-200 px-2.5 py-0.5 font-black text-amber-950">
+                              <span
+                                className={`inline-block rounded-full px-2.5 py-0.5 font-black ${
+                                  item.isLiveTransit
+                                    ? 'bg-indigo-100 text-indigo-950'
+                                    : 'bg-amber-200 text-amber-950'
+                                }`}
+                              >
                                 {formatMins(item.durationMins)}
                               </span>
-                              <p className="mt-1 text-[10px] font-semibold text-amber-800">
-                                Unpinged window
+                              <p
+                                className={`mt-1 text-[10px] font-semibold ${
+                                  item.isLiveTransit ? 'text-indigo-700' : 'text-amber-800'
+                                }`}
+                              >
+                                {item.isLiveTransit
+                                  ? `${item.waypointsCount} road waypoint(s)`
+                                  : 'Unpinged transit window'}
                               </p>
                             </td>
 
@@ -1090,24 +1307,32 @@ export default function AdminMessengerGpsReportPage() {
                                   </span>
                                 </button>
                               ) : (
-                                <span className="text-[11px] text-amber-800/70">0m / No use</span>
+                                <span className="text-[11px] text-stone-400">0m / No use</span>
                               )}
                             </td>
 
-                            <td className="whitespace-nowrap px-3 py-3 align-top text-[11px] text-amber-800">
-                              No pings received
+                            <td className="whitespace-nowrap px-3 py-3 align-top text-[11px] text-stone-600">
+                              {item.isLiveTransit ? (
+                                <span className="font-semibold text-indigo-800">
+                                  GPS Active ({item.waypointsCount} pts)
+                                </span>
+                              ) : (
+                                <span className="text-amber-800">App / BG GPS paused</span>
+                              )}
                             </td>
 
                             <td className="whitespace-nowrap px-4 py-3 text-right align-top">
-                              <a
-                                href={`https://www.google.com/maps/dir/?api=1&origin=${item.fromLat},${item.fromLng}&destination=${item.toLat},${item.toLng}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
-                              >
-                                <Route className="h-3 w-3" />
-                                Route
-                              </a>
+                              <div className="inline-flex flex-col items-end gap-1">
+                                <a
+                                  href={`https://www.google.com/maps/dir/?api=1&origin=${item.fromLat},${item.fromLng}&destination=${item.toLat},${item.toLng}&travelmode=transit`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-700"
+                                >
+                                  <Route className="h-3 w-3" />
+                                  Bus / Auto Route
+                                </a>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -1129,11 +1354,12 @@ export default function AdminMessengerGpsReportPage() {
                         minute: '2-digit'
                       });
                       const dateLabel = new Date(stop.arrivedAt).toLocaleDateString();
-                      const dayIso = stop.arrivedAt.slice(0, 10);
+                      const dayIso = toIstDateKey(stop.arrivedAt);
                       const dayAct = selectedSummary.activityByDate[dayIso];
                       const dayTotalWindowMins = selectedSummary.timeline
-                        .filter((t) =>
-                          (t.kind === 'gap' ? t.startAt : t.arrivedAt).startsWith(dayIso)
+                        .filter(
+                          (t) =>
+                            toIstDateKey(t.kind === 'gap' ? t.startAt : t.arrivedAt) === dayIso
                         )
                         .reduce((acc, t) => acc + t.durationMins, 0);
                       const stopWinUsage = dayAct
