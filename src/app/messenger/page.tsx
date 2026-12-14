@@ -138,6 +138,7 @@ declare global {
   interface Window {
     MessengerBridge?: {
       notifyIncomingCall: (caller: string, mode: string) => void;
+      stopGpsAlert?: () => void;
       notifyNewMessage?: (title: string, body: string) => void;
       notifyNewMessageEx?: (title: string, body: string, withSound: boolean) => void;
       markUserActive?: () => void;
@@ -385,7 +386,7 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   );
 }
 
-const MIN_NATIVE_APK_VERSION = '1.6.6';
+const MIN_NATIVE_APK_VERSION = '1.6.7';
 const IDLE_ALERT_MS = 90_000; // Consider open tab idle after 90s of no touch/typing
 const MAX_VOICE_SECONDS = 30;
 const MAX_VOICE_BYTES = 350 * 1024; // 350 KB security & bandwidth cap
@@ -777,6 +778,11 @@ export default function SecureMessengerPage() {
     if (gpsAlertRingRef.current) {
       clearInterval(gpsAlertRingRef.current);
       gpsAlertRingRef.current = null;
+    }
+    try {
+      window.MessengerBridge?.stopGpsAlert?.();
+    } catch {
+      // ignore
     }
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       try {

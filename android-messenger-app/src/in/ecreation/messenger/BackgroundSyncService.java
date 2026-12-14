@@ -53,9 +53,10 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.6.6";
+    private static final String APP_VERSION = "1.6.7";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync_v2";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
+    private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
     private static final String MSG_OTA_CHANNEL_ID = "ecreation_msg_hanuman_ota_v6";
     private static final String OTA_TONE_FILE = "hanuman_tone_ota.wav";
@@ -176,6 +177,26 @@ public class BackgroundSyncService extends Service {
             alert.enableVibration(true);
             alert.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(alert);
+
+            Uri gpsRingUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (gpsRingUri == null) gpsRingUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            AudioAttributes alarmAttrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+            NotificationChannel gpsCh = new NotificationChannel(
+                    GPS_ALERT_CHANNEL_ID,
+                    "Admin Urgent GPS Siren Alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            gpsCh.setDescription("Loud Admin GPS Alert Siren that rings even on vibrate or locked screen");
+            gpsCh.enableVibration(true);
+            gpsCh.setVibrationPattern(new long[] { 0, 500, 150, 500, 150, 500 });
+            gpsCh.enableLights(true);
+            gpsCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            try { gpsCh.setBypassDnd(true); } catch (Exception ignored) {}
+            if (gpsRingUri != null) gpsCh.setSound(gpsRingUri, alarmAttrs);
+            nm.createNotificationChannel(gpsCh);
 
             // Wipe legacy channels that might have OS default sound cached
             String[] legacyChannels = new String[] {
@@ -590,9 +611,9 @@ public class BackgroundSyncService extends Service {
             br.close();
             String body = sb.toString();
 
-            // 1. Check for Admin GPS Alert Ring signal
+            // 1. Check for Admin GPS Alert Ring signal (always pick NEWEST gps-alert- ID in payload!)
             if (body.contains("\"signal_type\":\"gps_alert\"")) {
-                String alertId = extractJsonField(body, "gps-alert-");
+                String alertId = extractLastJsonField(body, "gps-alert-");
                 if (alertId != null && !alertId.equals(lastNotifiedAlertId)) {
                     lastNotifiedAlertId = alertId;
                     getSharedPreferences("ecreation_sync", MODE_PRIVATE)
@@ -641,8 +662,8 @@ public class BackgroundSyncService extends Service {
         }
     }
 
-    private static String extractJsonField(String src, String prefix) {
-        int i = src.indexOf(prefix);
+    private static String extractLastJsonField(String src, String prefix) {
+        int i = src.lastIndexOf(prefix);
         if (i < 0) return null;
         int end = src.indexOf('"', i);
         return end > i ? src.substring(i, end) : null;
@@ -657,42 +678,118 @@ public class BackgroundSyncService extends Service {
     }
 
     private void triggerUrgentGpsAlertRing() {
+        PowerManager.WakeLock sirenLock = null;
         try {
+            wakeScreenBriefly();
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                sirenLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SecureComm:GpsAlertSiren");
+                sirenLock.acquire(10000L);
+            }
+
             Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (v != null) {
-                long[] pat = new long[] { 0, 500, 150, 500, 150, 500 };
+                long[] pat = new long[] { 0, 500, 150, 500, 150, 500, 150, 500 };
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     v.vibrate(VibrationEffect.createWaveform(pat, -1));
                 } else {
                     v.vibrate(pat, -1);
                 }
             }
-            Uri ringUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-            if (ringUri != null) {
-                Ringtone r = RingtoneManager.getRingtone(getApplicationContext(), ringUri);
-                if (r != null) {
-                    r.play();
-                    new Handler(Looper.getMainLooper()).postDelayed(new StopRingTask(r), 8000);
+
+            // Use USAGE_ALARM via MediaPlayer so sound plays LOUD & CLEAR even if Ringtone is muted / Vibrate mode / backgrounded!
+            AudioAttributes alarmAttrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+            MediaPlayer mp = null;
+            Uri[] candidates = new Uri[] {
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            };
+            for (Uri u : candidates) {
+                if (u == null) continue;
+                try {
+                    MediaPlayer candidate = new MediaPlayer();
+                    candidate.setAudioAttributes(alarmAttrs);
+                    candidate.setDataSource(getApplicationContext(), u);
+                    candidate.setLooping(true);
+                    candidate.prepare();
+                    mp = candidate;
+                    break;
+                } catch (Exception ignored) {
                 }
             }
+            if (mp == null) {
+                try {
+                    android.content.res.AssetFileDescriptor afd = getResources().openRawResourceFd(R.raw.hanuman_tone);
+                    if (afd != null) {
+                        MediaPlayer fallbackMp = new MediaPlayer();
+                        fallbackMp.setAudioAttributes(alarmAttrs);
+                        fallbackMp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                        afd.close();
+                        fallbackMp.setLooping(true);
+                        fallbackMp.prepare();
+                        mp = fallbackMp;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (mp != null) {
+                mp.setVolume(1.0f, 1.0f);
+                mp.start();
+                new Handler(Looper.getMainLooper()).postDelayed(new StopMediaTask(mp, sirenLock), 8000L);
+            } else {
+                if (sirenLock != null && sirenLock.isHeld()) sirenLock.release();
+            }
         } catch (Exception ignored) {
+            try { if (sirenLock != null && sirenLock.isHeld()) sirenLock.release(); } catch (Exception ignored2) {}
         }
-        showHeadsUpNotification(
+        showGpsHeadsUpNotification(
                 "GPS Alert Ping from Admin",
                 "Admin requested your live location — tap to open SecureComm",
                 3030
         );
     }
 
-    private static class StopRingTask implements Runnable {
-        private final Ringtone ringtone;
-        StopRingTask(Ringtone r) { this.ringtone = r; }
+    private static class StopMediaTask implements Runnable {
+        private final MediaPlayer player;
+        private final PowerManager.WakeLock wakeLock;
+        StopMediaTask(MediaPlayer p, PowerManager.WakeLock wl) { this.player = p; this.wakeLock = wl; }
         @Override
         public void run() {
-            try {
-                if (ringtone.isPlaying()) ringtone.stop();
-            } catch (Exception ignored) {
-            }
+            try { if (player.isPlaying()) player.stop(); } catch (Exception ignored) {}
+            try { player.release(); } catch (Exception ignored) {}
+            try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void showGpsHeadsUpNotification(String title, String body, int notifId) {
+        try {
+            Intent openIntent = new Intent(this, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int pFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getActivity(this, notifId, openIntent, pFlags);
+
+            Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(this, GPS_ALERT_CHANNEL_ID)
+                    : new Notification.Builder(this);
+
+            b.setSmallIcon(android.R.drawable.ic_dialog_alert)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setCategory(Notification.CATEGORY_ALARM)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setPriority(Notification.PRIORITY_MAX);
+
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(notifId, b.build());
+        } catch (Exception ignored) {
         }
     }
 

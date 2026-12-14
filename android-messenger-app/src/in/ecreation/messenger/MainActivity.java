@@ -53,8 +53,9 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.6.6";
+    private static final String APP_VERSION = "1.6.7";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
+    private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
     private static final String MSG_OTA_CHANNEL_ID = "ecreation_msg_hanuman_ota_v6";
     private static final String OTA_TONE_FILE = "hanuman_tone_ota.wav";
@@ -65,6 +66,7 @@ public class MainActivity extends Activity {
     private ProgressBar progressBar;
     private ValueCallback<Uri[]> filePathCallback;
     private long lastPlayedToneMs = 0L;
+    private MediaPlayer activeGpsPlayer;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -146,6 +148,26 @@ public class MainActivity extends Activity {
             NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) {
                 manager.createNotificationChannel(channel);
+
+                Uri gpsRingUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+                if (gpsRingUri == null) gpsRingUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+                AudioAttributes alarmAttrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                NotificationChannel gpsCh = new NotificationChannel(
+                        GPS_ALERT_CHANNEL_ID,
+                        "Admin Urgent GPS Siren Alerts",
+                        NotificationManager.IMPORTANCE_HIGH
+                );
+                gpsCh.setDescription("Loud Admin GPS Alert Siren that rings even on vibrate or locked screen");
+                gpsCh.enableVibration(true);
+                gpsCh.setVibrationPattern(new long[] { 0, 500, 150, 500, 150, 500 });
+                gpsCh.enableLights(true);
+                gpsCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                try { gpsCh.setBypassDnd(true); } catch (Exception ignored) {}
+                if (gpsRingUri != null) gpsCh.setSound(gpsRingUri, alarmAttrs);
+                manager.createNotificationChannel(gpsCh);
 
                 String[] legacyChannels = new String[] {
                         "ecreation_msg_alerts_v2",
@@ -280,12 +302,92 @@ public class MainActivity extends Activity {
         }
     }
 
+    void stopGpsAlertSound() {
+        try {
+            if (activeGpsPlayer != null) {
+                if (activeGpsPlayer.isPlaying()) activeGpsPlayer.stop();
+                activeGpsPlayer.release();
+                activeGpsPlayer = null;
+            }
+        } catch (Exception ignored) {
+            activeGpsPlayer = null;
+        }
+    }
+
+    void playGpsAlertSiren() {
+        stopGpsAlertSound();
+        try {
+            AudioAttributes alarmAttrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+            MediaPlayer mp = null;
+            Uri[] candidates = new Uri[] {
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            };
+            for (Uri u : candidates) {
+                if (u == null) continue;
+                try {
+                    MediaPlayer c = new MediaPlayer();
+                    c.setAudioAttributes(alarmAttrs);
+                    c.setDataSource(getApplicationContext(), u);
+                    c.setLooping(true);
+                    c.prepare();
+                    mp = c;
+                    break;
+                } catch (Exception ignored) {
+                }
+            }
+            if (mp == null) {
+                android.content.res.AssetFileDescriptor afd = getResources().openRawResourceFd(R.raw.hanuman_tone);
+                if (afd != null) {
+                    MediaPlayer fb = new MediaPlayer();
+                    fb.setAudioAttributes(alarmAttrs);
+                    fb.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                    afd.close();
+                    fb.setLooping(true);
+                    fb.prepare();
+                    mp = fb;
+                }
+            }
+            if (mp != null) {
+                activeGpsPlayer = mp;
+                mp.setVolume(1.0f, 1.0f);
+                mp.start();
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                        new StopGpsMediaTask(this, mp),
+                        10000L
+                );
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static class StopGpsMediaTask implements Runnable {
+        private final MainActivity activity;
+        private final MediaPlayer ref;
+        StopGpsMediaTask(MainActivity a, MediaPlayer m) { this.activity = a; this.ref = m; }
+        @Override
+        public void run() {
+            if (activity.activeGpsPlayer == ref) {
+                activity.stopGpsAlertSound();
+            }
+        }
+    }
+
     void triggerCallNotification(String callerName, String callType) {
         try {
+            boolean isGpsAlert = "gps_alert".equalsIgnoreCase(callType);
+            if (isGpsAlert) {
+                playGpsAlertSiren();
+            }
+
             Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (vibrator != null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createWaveform(new long[]{0, 400, 200, 400}, -1));
+                    vibrator.vibrate(VibrationEffect.createWaveform(new long[]{0, 400, 200, 400, 200, 400}, -1));
                 } else {
                     vibrator.vibrate(new long[]{0, 400, 200, 400}, -1);
                 }
@@ -296,23 +398,24 @@ public class MainActivity extends Activity {
             int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                     ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
                     : PendingIntent.FLAG_UPDATE_CURRENT;
-            PendingIntent pending = PendingIntent.getActivity(this, 100, openIntent, flags);
+            PendingIntent pending = PendingIntent.getActivity(this, isGpsAlert ? 3030 : 100, openIntent, flags);
 
+            String targetCh = isGpsAlert ? GPS_ALERT_CHANNEL_ID : CALL_CHANNEL_ID;
             Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? new Notification.Builder(this, CALL_CHANNEL_ID)
+                    ? new Notification.Builder(this, targetCh)
                     : new Notification.Builder(this);
 
             Notification notif = builder
-                    .setSmallIcon(android.R.drawable.sym_call_incoming)
-                    .setContentTitle("Incoming " + callType + " Call")
-                    .setContentText(callerName + " is calling on Ecreation SecureComm — Tap to answer")
+                    .setSmallIcon(isGpsAlert ? android.R.drawable.ic_dialog_alert : android.R.drawable.sym_call_incoming)
+                    .setContentTitle(isGpsAlert ? "GPS Alert Ping from Admin" : "Incoming " + callType + " Call")
+                    .setContentText(isGpsAlert ? "Admin requested your live location — tap to confirm" : (callerName + " is calling on Ecreation SecureComm — Tap to answer"))
                     .setContentIntent(pending)
                     .setAutoCancel(true)
                     .build();
 
             NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) {
-                manager.notify((int) (System.currentTimeMillis() % 10000), notif);
+                manager.notify(isGpsAlert ? 3030 : (int) (System.currentTimeMillis() % 10000), notif);
             }
         } catch (Exception ignored) {
         }
@@ -716,6 +819,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void notifyIncomingCall(String callerName, String callType) {
             activity.triggerCallNotification(callerName, callType);
+        }
+
+        @JavascriptInterface
+        public void stopGpsAlert() {
+            activity.stopGpsAlertSound();
         }
 
         @JavascriptInterface

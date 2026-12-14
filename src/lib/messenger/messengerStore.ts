@@ -127,7 +127,7 @@ export interface MessengerSettingsRecord {
 
 export const MESSENGER_APK_PATH = '/downloads/ecreation-messenger.apk';
 export const MESSENGER_MANIFEST_PATH = '/messenger-manifest.webmanifest';
-export const CURRENT_RELEASE_VERSION = '1.6.6';
+export const CURRENT_RELEASE_VERSION = '1.6.7';
 
 export function compareSemver(a: string, b: string): number {
   const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -185,7 +185,7 @@ export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   allow_group_merge: true,
   max_file_mb: 10,
   release_notes:
-    'v1.6.6 — Always-Visible Connected Notification Bar, Android 14 Background FGS Fix (Never Kills Service), 30-Min Live YouTube/App Tracker & Faster 45s Heartbeat.',
+    'v1.6.7 — Loud USAGE_ALARM GPS Alert Siren (Rings Even in Vibrate/Locked), Always-Visible Connected Bar, Android 14 FGS Fallback & 30-Min Live YouTube/App Tracker.',
   updated_at: '2026-12-12T00:00:00.000Z'
 };
 
@@ -964,7 +964,7 @@ export async function pollMessengerSignals(
   allowedTargets: string[],
   afterIso?: string
 ): Promise<MessengerSignalRecord[]> {
-  const cutoff = afterIso || new Date(Date.now() - 60000).toISOString();
+  const cutoff = afterIso || new Date(Date.now() - 180000).toISOString();
   const targets = Array.from(new Set([userId, ...allowedTargets]));
   if (isSupabaseConfigured()) {
     try {
