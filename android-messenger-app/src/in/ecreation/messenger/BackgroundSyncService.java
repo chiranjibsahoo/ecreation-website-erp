@@ -46,22 +46,25 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 /**
- * 24/7 Native Android Foreground Service for Ecreation SecureComm (v1.5.0).
- * Keeps Last Seen, Live GPS Location, Admin GPS Alert Ring, and New Message Alerts
- * running reliably every 2 minutes even when the phone screen is locked or app is closed.
+ * 24/7 Native Android Foreground Service for Ecreation SecureComm (v1.7.0).
+ * Keeps Last Seen, Live GPS Location (+ Offline Road Queue), Admin GPS Alert Siren,
+ * Live App Detection & 1st-Message Hanuman Chalisa Alerts running reliably 24/7.
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.6.7";
+    private static final String APP_VERSION = "1.7.0";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync_v2";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
-    private static final String MSG_OTA_CHANNEL_ID = "ecreation_msg_hanuman_ota_v6";
+    private static final String MSG_OTA_CHANNEL_ID = "ecreation_msg_hanuman_ota_v7";
     private static final String OTA_TONE_FILE = "hanuman_tone_ota.wav";
     private static final int FOREGROUND_NOTIF_ID = 1001;
-    private static final long ACTIVE_CHECK_INTERVAL_MS = 15000L;  // Check live app & messages every 15s when awake
+    private static final long ACTIVE_CHECK_INTERVAL_MS = 10000L;  // Check live app & messages every 10s when awake
     private static final long IDLE_CHECK_INTERVAL_MS = 30000L;    // Check messages every 30s when locked
     private static final long GPS_MOVE_MIN_INTERVAL_MS = 60000L;  // Upload moving road trip waypoint every 60s
     private static final long STATIONARY_HEARTBEAT_MS = 600000L;  // Upload every 10m when stationary/locked
@@ -203,7 +206,8 @@ public class BackgroundSyncService extends Service {
                     "ecreation_msg_alerts_v2",
                     "ecreation_msg_hanuman_v3",
                     "ecreation_msg_hanuman_v4",
-                    "ecreation_msg_hanuman_v5"
+                    "ecreation_msg_hanuman_v5",
+                    "ecreation_msg_hanuman_ota_v6"
             };
             for (String oldId : legacyChannels) {
                 try { nm.deleteNotificationChannel(oldId); } catch (Exception ignored) {}
@@ -515,7 +519,7 @@ public class BackgroundSyncService extends Service {
                 String parsedCur = extractSimpleString(raw, "\"currentApp\":\"");
                 if (parsedCur != null) currentApp = parsedCur;
                 boolean appChanged = currentApp.length() > 0 && !currentApp.equals(lastUploadedCurrentApp);
-                if (force || appChanged || (isScreenInteractive() && actElapsed >= 45000L) || actElapsed >= STATIONARY_HEARTBEAT_MS) {
+                if (force || appChanged || (isScreenInteractive() && actElapsed >= 30000L) || actElapsed >= STATIONARY_HEARTBEAT_MS) {
                     needActivity = true;
                 }
             }
@@ -527,36 +531,75 @@ public class BackgroundSyncService extends Service {
             needActivity = true;
         }
 
-        if (!needGps && !needActivity) return;
+        boolean hasQueuedGps = getOfflineGpsQueueSize() > 0;
+        if (!needGps && !needActivity && !hasQueuedGps) return;
         pushCombinedTelemetry(cookie, needGps ? loc : null, needActivity ? dailyJson : null, currentApp);
+    }
+
+    private int getOfflineGpsQueueSize() {
+        try {
+            String raw = getSharedPreferences("ecreation_sync", MODE_PRIVATE).getString("offline_gps_queue", "[]");
+            return new JSONArray(raw).length();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void enqueueOfflineGpsPoint(JSONObject pt) {
+        if (pt == null) return;
+        try {
+            SharedPreferences prefs = getSharedPreferences("ecreation_sync", MODE_PRIVATE);
+            JSONArray arr = new JSONArray(prefs.getString("offline_gps_queue", "[]"));
+            arr.put(pt);
+            if (arr.length() > 120) {
+                JSONArray trimmed = new JSONArray();
+                for (int i = arr.length() - 120; i < arr.length(); i++) {
+                    trimmed.put(arr.get(i));
+                }
+                arr = trimmed;
+            }
+            prefs.edit().putString("offline_gps_queue", arr.toString()).apply();
+        } catch (Exception ignored) {
+        }
     }
 
     private void pushCombinedTelemetry(String cookie, Location loc, String dailyActivityJson, String currentApp) {
         HttpURLConnection conn = null;
+        JSONObject freshPt = null;
+        int sentQueuedCount = 0;
         try {
-            StringBuilder payload = new StringBuilder();
-            payload.append("{\"appVersion\":\"").append(APP_VERSION).append("\"");
+            SharedPreferences prefs = getSharedPreferences("ecreation_sync", MODE_PRIVATE);
+            JSONArray queuedArr = new JSONArray(prefs.getString("offline_gps_queue", "[]"));
+            JSONArray sendBatch = new JSONArray();
+            int maxFromQueue = Math.min(queuedArr.length(), loc != null ? 29 : 30);
+            for (int i = 0; i < maxFromQueue; i++) {
+                sendBatch.put(queuedArr.getJSONObject(i));
+            }
+            sentQueuedCount = maxFromQueue;
 
             if (loc != null) {
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
                 sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
                 String isoNow = sdf.format(new Date());
-                String id = "bg-" + System.currentTimeMillis();
-                int batt = getBatteryPct();
-
-                payload.append(",\"gpsPoints\":[{\"id\":\"").append(id).append("\",")
-                        .append("\"lat\":").append(loc.getLatitude()).append(",")
-                        .append("\"lng\":").append(loc.getLongitude()).append(",")
-                        .append("\"accuracy\":").append(Math.round(loc.getAccuracy())).append(",")
-                        .append("\"speed\":").append(loc.getSpeed()).append(",")
-                        .append("\"batteryPct\":").append(batt).append(",")
-                        .append("\"recordedAt\":\"").append(isoNow).append("\"}]");
+                freshPt = new JSONObject();
+                freshPt.put("id", "bg-" + System.currentTimeMillis());
+                freshPt.put("lat", loc.getLatitude());
+                freshPt.put("lng", loc.getLongitude());
+                freshPt.put("accuracy", Math.round(loc.getAccuracy()));
+                freshPt.put("speed", loc.getSpeed());
+                freshPt.put("batteryPct", getBatteryPct());
+                freshPt.put("recordedAt", isoNow);
+                sendBatch.put(freshPt);
             }
 
+            StringBuilder payload = new StringBuilder();
+            payload.append("{\"appVersion\":\"").append(APP_VERSION).append("\"");
+            if (sendBatch.length() > 0) {
+                payload.append(",\"gpsPoints\":").append(sendBatch.toString());
+            }
             if (dailyActivityJson != null && dailyActivityJson.length() > 2) {
                 payload.append(",\"dailyActivity\":").append(dailyActivityJson);
             }
-
             payload.append("}");
 
             URL url = new URL(BASE_URL + "/api/messenger/telemetry");
@@ -576,6 +619,13 @@ public class BackgroundSyncService extends Service {
             int code = conn.getResponseCode();
             if (code >= 200 && code < 300) {
                 long doneMs = System.currentTimeMillis();
+                if (sentQueuedCount > 0) {
+                    JSONArray remaining = new JSONArray();
+                    for (int i = sentQueuedCount; i < queuedArr.length(); i++) {
+                        remaining.put(queuedArr.get(i));
+                    }
+                    prefs.edit().putString("offline_gps_queue", remaining.toString()).apply();
+                }
                 if (loc != null) {
                     lastUploadedFix = loc;
                     lastUploadedAtMs = doneMs;
@@ -586,8 +636,17 @@ public class BackgroundSyncService extends Service {
                         lastUploadedCurrentApp = currentApp;
                     }
                 }
+            } else if (freshPt != null) {
+                enqueueOfflineGpsPoint(freshPt);
+                lastUploadedFix = loc;
+                lastUploadedAtMs = System.currentTimeMillis();
             }
         } catch (Exception ignored) {
+            if (freshPt != null) {
+                enqueueOfflineGpsPoint(freshPt);
+                lastUploadedFix = loc;
+                lastUploadedAtMs = System.currentTimeMillis();
+            }
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -930,15 +989,10 @@ public class BackgroundSyncService extends Service {
 
     private void showMessageHeadsUpNotification(String title, String body, int notifId, boolean playHanumanSound) {
         try {
-            File otaFile = new File(getFilesDir(), OTA_TONE_FILE);
-            boolean hasOtaTone = otaFile.exists() && otaFile.length() > 10000L;
-
             if (playHanumanSound) {
-                // Wake lock screen briefly ONLY for the 1st alert while idle/closed!
+                // Wake lock screen briefly ONLY for the 1st alert while idle/closed, and ALWAYS play full Jai Hanuman MediaPlayer directly!
                 wakeScreenBriefly();
-                if (hasOtaTone || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-                    playHanumanToneDirect();
-                }
+                playHanumanToneDirect();
                 Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
                 if (v != null) {
                     long[] pat = new long[] { 0, 220, 120, 220 };
@@ -957,10 +1011,9 @@ public class BackgroundSyncService extends Service {
                     : PendingIntent.FLAG_UPDATE_CURRENT;
             PendingIntent pi = PendingIntent.getActivity(this, notifId, openIntent, pFlags);
 
-            // Use sound channel ONLY on 1st unread alert (unless OTA overrides); otherwise silent banner update!
-            String targetChannel = (!playHanumanSound || hasOtaTone) ? MSG_OTA_CHANNEL_ID : MSG_CHANNEL_ID;
+            // Always use silent high-priority banner channel so OEM never overrides or cuts off our full MediaPlayer Hanuman Chalisa chant!
             Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? new Notification.Builder(this, targetChannel)
+                    ? new Notification.Builder(this, MSG_OTA_CHANNEL_ID)
                     : new Notification.Builder(this);
 
             b.setSmallIcon(android.R.drawable.ic_dialog_email)

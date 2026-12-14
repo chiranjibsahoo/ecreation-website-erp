@@ -150,6 +150,9 @@ declare global {
       getDailySocialUsageJson?: () => string;
       hasBackgroundLocationPermission?: () => boolean;
       openBackgroundLocationSettings?: () => void;
+      isBatteryOptimizationIgnored?: () => boolean;
+      requestBatteryOptimizationExemption?: () => void;
+      areNotificationsEnabled?: () => boolean;
       getBatteryPercent?: () => number;
       getDeviceInfoJson?: () => string;
       startBackgroundSync?: () => void;
@@ -386,7 +389,7 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   );
 }
 
-const MIN_NATIVE_APK_VERSION = '1.6.7';
+const MIN_NATIVE_APK_VERSION = '1.7.0';
 const IDLE_ALERT_MS = 90_000; // Consider open tab idle after 90s of no touch/typing
 const MAX_VOICE_SECONDS = 30;
 const MAX_VOICE_BYTES = 350 * 1024; // 350 KB security & bandwidth cap
@@ -470,6 +473,7 @@ export default function SecureMessengerPage() {
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [needsUsageAccess, setNeedsUsageAccess] = useState(false);
   const [needsBgLocation, setNeedsBgLocation] = useState(false);
+  const [needsBatteryExemption, setNeedsBatteryExemption] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [gpsAlert, setGpsAlert] = useState<{
     id: string;
@@ -1405,10 +1409,13 @@ export default function SecureMessengerPage() {
           const parsed = JSON.parse(rawJson) as {
             permissionRequired?: boolean;
             totalScreenMinutes?: number;
+            recentAppsCount?: number;
             appBreakdown?: Record<string, number>;
             hourlyBreakdown?: Record<string, Record<string, number>>;
             appTimings?: Record<string, { openMin: number; closeMin: number }>;
             currentApp?: string;
+            currentAppSinceMin?: number;
+            currentAppElapsedMins?: number;
           };
           if (parsed.permissionRequired) {
             setNeedsUsageAccess(true);
@@ -1426,10 +1433,13 @@ export default function SecureMessengerPage() {
             dailyActivity: {
               date: todayIso,
               totalScreenMinutes: parsed.totalScreenMinutes || 0,
+              recentAppsCount: parsed.recentAppsCount || undefined,
               appBreakdown: parsed.appBreakdown || {},
               hourlyBreakdown: parsed.hourlyBreakdown || undefined,
               appTimings: parsed.appTimings || undefined,
               currentApp: parsed.currentApp || 'SecureComm',
+              currentAppSinceMin: parsed.currentAppSinceMin,
+              currentAppElapsedMins: parsed.currentAppElapsedMins,
               source: 'android_apk'
             }
           });
@@ -1465,9 +1475,12 @@ export default function SecureMessengerPage() {
       // ignore
     }
 
-    // Initial fresh check + background location permission state check
+    // Initial fresh check + background location + battery optimization check
     if (typeof window !== 'undefined' && window.MessengerBridge?.hasBackgroundLocationPermission) {
       setNeedsBgLocation(gpsEnabled && !window.MessengerBridge.hasBackgroundLocationPermission());
+    }
+    if (typeof window !== 'undefined' && window.MessengerBridge?.isBatteryOptimizationIgnored) {
+      setNeedsBatteryExemption(!window.MessengerBridge.isBatteryOptimizationIgnored());
     }
     if (gpsEnabled) captureGpsOnce(true);
     if (activityEnabled) syncDailyActivityOnce();
@@ -1477,6 +1490,9 @@ export default function SecureMessengerPage() {
       if (document.visibilityState === 'visible') {
         if (window.MessengerBridge?.hasBackgroundLocationPermission) {
           setNeedsBgLocation(gpsEnabled && !window.MessengerBridge.hasBackgroundLocationPermission());
+        }
+        if (window.MessengerBridge?.isBatteryOptimizationIgnored) {
+          setNeedsBatteryExemption(!window.MessengerBridge.isBatteryOptimizationIgnored());
         }
         if (gpsEnabled) captureGpsOnce(true);
         if (activityEnabled) syncDailyActivityOnce();
@@ -2902,6 +2918,25 @@ export default function SecureMessengerPage() {
             className="shrink-0 rounded-xl bg-rose-700 px-3.5 py-2 text-[11px] font-black text-white shadow hover:bg-rose-800 cursor-pointer"
           >
             Allow All Time →
+          </button>
+        </div>
+      )}
+
+      {/* Mandatory 1-Tap Battery Unrestricted Banner (prevents OEMs killing Instagram/YouTube background monitor) */}
+      {needsBatteryExemption && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-orange-300 bg-orange-50 px-3 py-2 text-xs font-semibold text-orange-950 sm:px-5">
+          <div className="min-w-0 flex-1">
+            <p className="font-black">Background Protection Needs Unrestricted Battery</p>
+            <p className="truncate text-[11px] font-medium text-orange-900">
+              Tap Allow so Android never stops GPS road trips, Hanuman alerts or live app tracking when closed.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.MessengerBridge?.requestBatteryOptimizationExemption?.()}
+            className="shrink-0 rounded-xl bg-orange-600 px-3.5 py-2 text-[11px] font-black text-white shadow hover:bg-orange-700 cursor-pointer"
+          >
+            Allow Unrestricted →
           </button>
         </div>
       )}

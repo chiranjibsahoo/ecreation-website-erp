@@ -111,6 +111,15 @@ export default function AdminSocialActivityReportPage() {
     loadReport(range);
   }, [range, loadReport]);
 
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadReport(range);
+      }
+    }, 30000);
+    return () => clearInterval(t);
+  }, [range, loadReport]);
+
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 
   const filteredRows = useMemo(() => {
@@ -206,7 +215,7 @@ export default function AdminSocialActivityReportPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.6.5" />
+      <MessengerSubNav version="1.7.0" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">

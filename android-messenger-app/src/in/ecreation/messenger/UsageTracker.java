@@ -175,6 +175,7 @@ public class UsageTracker {
             Map<Integer, Map<String, Long>> hourlyMs = new HashMap<Integer, Map<String, Long>>();
             Map<String, Integer> firstOpenMin = new HashMap<String, Integer>();
             Map<String, Integer> lastCloseMin = new HashMap<String, Integer>();
+            Map<String, Long> latestStartMsByLabel = new HashMap<String, Long>();
             String latestForegroundApp = "";
             long latestFgEventTs = 0L;
             long grandTotalMs = 0L;
@@ -226,6 +227,7 @@ public class UsageTracker {
                     if (type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
                         activeStart.put(pkg, evTs);
                         String fgLabel = resolveRealAppLabel(ctx, pkg);
+                        latestStartMsByLabel.put(fgLabel, evTs);
                         if (evTs >= latestFgEventTs) {
                             latestFgEventTs = evTs;
                             latestForegroundApp = fgLabel;
@@ -309,9 +311,9 @@ public class UsageTracker {
                 }
             }
 
-            // 2. Always query dedicated fresh 30-minute window to beat Android's daily queryEvents buffer cap
-            //    (keeps long YouTube / Instagram sessions live even after >5 mins without touching screen)
-            long recentStart = Math.max(start, end - 1800000L);
+            // 2. Always query dedicated fresh 60-minute window to beat Android's daily queryEvents buffer cap
+            //    (keeps long Instagram Reels / YouTube sessions live even without touching screen)
+            long recentStart = Math.max(start, end - 3600000L);
             UsageEvents recentEvents = usm.queryEvents(recentStart, end);
             String recentWinnerLabel = "";
             long recentWinnerTs = 0L;
@@ -331,6 +333,7 @@ public class UsageTracker {
                     if (rType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
                         recentActive.put(rPkg, rTs);
                         String rLabel = resolveRealAppLabel(ctx, rPkg);
+                        latestStartMsByLabel.put(rLabel, rTs);
                         if (rTs >= recentWinnerTs) {
                             recentWinnerTs = rTs;
                             recentWinnerLabel = rLabel;
@@ -348,6 +351,7 @@ public class UsageTracker {
                 for (Map.Entry<String, Long> ra : recentActive.entrySet()) {
                     long sTs = ra.getValue();
                     String rLabel = resolveRealAppLabel(ctx, ra.getKey());
+                    latestStartMsByLabel.put(rLabel, sTs);
                     if (sTs >= recentWinnerTs) {
                         recentWinnerTs = sTs;
                         recentWinnerLabel = rLabel;
@@ -363,8 +367,12 @@ public class UsageTracker {
                 latestFgEventTs = recentWinnerTs;
             }
 
-            // 3. Always cross-check daily UsageStats aggregates so apps with missing events (or newest getLastTimeUsed) are NEVER missed
-            List<UsageStats> stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end);
+            // 3. Always cross-check UsageStats (INTERVAL_BEST + INTERVAL_DAILY) so apps with capped events (e.g. Instagram/YouTube) are NEVER missed
+            List<UsageStats> stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_BEST, Math.max(start, end - 3600000L), end);
+            if (stats == null || stats.isEmpty()) {
+                stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end);
+            }
+            int recent15mCount = 0;
             if (stats != null) {
                 long statsWinnerTs = 0L;
                 String statsWinnerLabel = "";
@@ -373,8 +381,11 @@ public class UsageTracker {
                     long lastUsed = s.getLastTimeUsed();
                     String pkg = s.getPackageName();
                     if (isSystemNoisePkg(pkg)) continue;
-                    // Include if used for >= 15s today OR actively opened within the last 3 minutes
-                    if (fg < 15000L && (end - lastUsed) > 180000L) continue;
+                    if (lastUsed >= end - 900000L && lastUsed <= end + 60000L) {
+                        recent15mCount++;
+                    }
+                    // Include if used for >= 15s today OR actively opened within the last 5 minutes
+                    if (fg < 15000L && (end - lastUsed) > 300000L) continue;
                     String label = resolveRealAppLabel(ctx, pkg);
                     long countedFg = Math.max(fg, 60000L);
                     Long existingMs = totalsMs.get(label);
@@ -382,7 +393,8 @@ public class UsageTracker {
                         totalsMs.put(label, countedFg);
                     }
                     if (lastUsed > start && lastUsed <= end + 60000L) {
-                        if (lastUsed >= statsWinnerTs) {
+                        boolean excludeBgSecureComm = !includeSecureCommFloor && "SecureComm".equals(label) && (end - lastUsed) > 45000L;
+                        if (!excludeBgSecureComm && lastUsed >= statsWinnerTs) {
                             statsWinnerTs = lastUsed;
                             statsWinnerLabel = label;
                         }
@@ -396,8 +408,9 @@ public class UsageTracker {
                         if (prevLc == null || cMin > prevLc) lastCloseMin.put(label, cMin);
                     }
                 }
-                if (statsWinnerLabel.length() > 0 && statsWinnerTs > latestFgEventTs + 15000L) {
+                if (statsWinnerLabel.length() > 0 && statsWinnerTs > latestFgEventTs + 10000L) {
                     latestForegroundApp = statsWinnerLabel;
+                    latestFgEventTs = statsWinnerTs;
                 }
             }
 
@@ -418,12 +431,30 @@ public class UsageTracker {
                 if (latestForegroundApp.length() == 0) latestForegroundApp = "SecureComm";
             }
 
+            int currentAppSinceMin = -1;
+            int currentAppElapsedMins = 0;
+            if (latestForegroundApp.length() > 0) {
+                Long liveStart = latestStartMsByLabel.get(latestForegroundApp);
+                long refTs = (liveStart != null && liveStart > 0L) ? liveStart : latestFgEventTs;
+                if (refTs > 0L && end >= refTs) {
+                    Calendar sc = Calendar.getInstance();
+                    sc.setTimeInMillis(refTs);
+                    currentAppSinceMin = sc.get(Calendar.HOUR_OF_DAY) * 60 + sc.get(Calendar.MINUTE);
+                    currentAppElapsedMins = (int) Math.max(1L, Math.round((end - refTs) / 60000.0));
+                }
+            }
+
             StringBuilder sb = new StringBuilder();
             sb.append("{\"permissionRequired\":false,\"date\":\"").append(todayLocalDate).append("\"");
             sb.append(",\"source\":\"android_apk\"");
             sb.append(",\"totalScreenMinutes\":").append(Math.max(0, Math.round(grandTotalMs / 60000.0)));
+            sb.append(",\"recentAppsCount\":").append(Math.max(recent15mCount, totalsMs.size() > 0 ? 1 : 0));
             if (latestForegroundApp.length() > 0) {
                 sb.append(",\"currentApp\":\"").append(latestForegroundApp.replace("\"", "")).append("\"");
+                if (currentAppSinceMin >= 0) {
+                    sb.append(",\"currentAppSinceMin\":").append(currentAppSinceMin);
+                    sb.append(",\"currentAppElapsedMins\":").append(currentAppElapsedMins);
+                }
             }
             sb.append(",\"appBreakdown\":{");
             boolean first = true;

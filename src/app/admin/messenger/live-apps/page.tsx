@@ -146,7 +146,7 @@ export default function AdminLiveAppsPage() {
     if (!liveAutoRefresh) return;
     const t = setInterval(() => {
       if (document.visibilityState === 'visible') loadLiveToday();
-    }, 15000);
+    }, 8000);
     return () => clearInterval(t);
   }, [liveAutoRefresh, loadLiveToday]);
 
@@ -228,6 +228,9 @@ export default function AdminLiveAppsPage() {
         row,
         liveApp,
         liveMins: liveApp ? parsed.apps[liveApp] || 0 : 0,
+        liveSinceTime: formatMinuteOfDay(parsed.currentAppSinceMin),
+        liveElapsedMins: parsed.currentAppElapsedMins || 0,
+        recentAppsCount: parsed.recentAppsCount || 0,
         startTime: formatMinuteOfDay(liveTiming?.openMin),
         totalMins,
         appCount,
@@ -310,7 +313,7 @@ export default function AdminLiveAppsPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.6.7" />
+      <MessengerSubNav version="1.7.0" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -379,7 +382,7 @@ export default function AdminLiveAppsPage() {
               }`}
             >
               <Radio className={`h-3.5 w-3.5 ${liveAutoRefresh ? 'animate-pulse text-emerald-300' : ''}`} />
-              {liveAutoRefresh ? 'Live 15s' : 'Paused'}
+              {liveAutoRefresh ? 'Live 8s' : 'Paused'}
             </button>
             <button
               type="button"
@@ -450,20 +453,20 @@ export default function AdminLiveAppsPage() {
                       <span className="font-bold text-rose-600">
                         Usage Access OFF on phone!
                       </span>
-                    ) : snap.installedVersion && snap.installedVersion !== '1.6.7' ? (
+                    ) : snap.installedVersion && snap.installedVersion !== '1.7.0' ? (
                       <span className="font-bold text-amber-700">
-                        v{snap.installedVersion} → Update APK to v1.6.7
+                        v{snap.installedVersion} → Update APK to v1.7.0
                       </span>
                     ) : snap.source === 'android_apk' ? (
-                      <span className="font-semibold text-stone-500">
-                        {snap.appCount} apps • Start {snap.startTime}
+                      <span className="font-semibold text-stone-600">
+                        {snap.liveElapsedMins > 0 ? `${snap.liveElapsedMins}m live` : `Start ${snap.startTime}`} • {snap.recentAppsCount || snap.appCount} active / {snap.appCount} today
                       </span>
                     ) : snap.source === 'web_pwa' ? (
                       <span className="font-semibold text-amber-700">
                         Browser/iOS (SecureComm only)
                       </span>
                     ) : (
-                      <span className="text-stone-400">Waiting for v1.6.7 sync</span>
+                      <span className="text-stone-400">Waiting for v1.7.0 sync</span>
                     )}
                   </div>
                 </button>
@@ -597,23 +600,29 @@ export default function AdminLiveAppsPage() {
                 <div className="mt-2.5 grid grid-cols-3 gap-2 rounded-xl bg-white/80 p-2.5 text-center ring-1 ring-emerald-200/80">
                   <div>
                     <p className="text-[9px] font-bold uppercase tracking-wider text-stone-500">
-                      Start Time
+                      {isRecentlySynced && parsedToday.currentAppSinceMin !== null ? 'Live Since' : 'Start Time'}
                     </p>
                     <p className="mt-0.5 font-mono text-xs font-black text-emerald-900">
-                      {liveAppSlice.openTime}
+                      {isRecentlySynced && parsedToday.currentAppSinceMin !== null
+                        ? formatMinuteOfDay(parsedToday.currentAppSinceMin)
+                        : liveAppSlice.openTime}
                     </p>
                   </div>
                   <div>
                     <p className="text-[9px] font-bold uppercase tracking-wider text-stone-500">
-                      End Time
+                      {isRecentlySynced ? 'Open Duration' : 'End Time'}
                     </p>
                     <p className="mt-0.5 font-mono text-xs font-black text-emerald-700">
-                      {isRecentlySynced ? 'Running Live' : liveAppSlice.closeTime}
+                      {isRecentlySynced
+                        ? parsedToday.currentAppElapsedMins > 0
+                          ? `${parsedToday.currentAppElapsedMins}m live now`
+                          : 'Running Live'
+                        : liveAppSlice.closeTime}
                     </p>
                   </div>
                   <div>
                     <p className="text-[9px] font-bold uppercase tracking-wider text-stone-500">
-                      Time Used
+                      Today Used
                     </p>
                     <p className="mt-0.5 font-mono text-xs font-black text-red-600">
                       {formatMins(liveAppSlice.mins)}
@@ -621,20 +630,27 @@ export default function AdminLiveAppsPage() {
                   </div>
                 </div>
               )}
-              <p className="mt-2 text-[11px] text-stone-600">
-                Device: <strong>{selectedUser?.display_name || '—'}</strong>
-                {selectedUser?.last_seen_at && (
-                  <>
-                    {' '}• Last Seen:{' '}
-                    <strong>
-                      {new Date(selectedUser.last_seen_at).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit'
-                      })}
-                    </strong>
-                  </>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600">
+                <span>
+                  Device: <strong>{selectedUser?.display_name || '—'}</strong>
+                  {selectedUser?.last_seen_at && (
+                    <>
+                      {' '}• Last Seen:{' '}
+                      <strong>
+                        {new Date(selectedUser.last_seen_at).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })}
+                      </strong>
+                    </>
+                  )}
+                </span>
+                {parsedToday.recentAppsCount > 0 && (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-900">
+                    {parsedToday.recentAppsCount} active (15m) • {appSlices.length} today
+                  </span>
                 )}
-              </p>
+              </div>
             </div>
 
             <div className="mt-4">

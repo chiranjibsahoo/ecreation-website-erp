@@ -404,6 +404,16 @@ export default function AdminMessengerGpsReportPage() {
     loadReport(range, customDate);
   }, [range, customDate, loadReport]);
 
+  useEffect(() => {
+    if (customDate || range !== 'today') return;
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadReport('today', '');
+      }
+    }, 30000);
+    return () => clearInterval(t);
+  }, [range, customDate, loadReport]);
+
   // Build User-Wise Summary Table rows
   const userSummaries = useMemo<UserGpsSummary[]>(() => {
     const logsByUser = new Map<string, GpsLog[]>();
@@ -686,7 +696,7 @@ export default function AdminMessengerGpsReportPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.6.5" />
+      <MessengerSubNav version="1.7.0" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:p-4">

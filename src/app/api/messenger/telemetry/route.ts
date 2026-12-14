@@ -255,6 +255,9 @@ export async function POST(req: NextRequest) {
         hourlyBreakdown?: Record<string, Record<string, number>>;
         appTimings?: Record<string, { openMin?: number; closeMin?: number }>;
         currentApp?: string;
+        currentAppSinceMin?: number;
+        currentAppElapsedMins?: number;
+        recentAppsCount?: number;
         permissionRequired?: boolean;
         source?: string;
       };
@@ -313,9 +316,28 @@ export async function POST(req: NextRequest) {
 
       if (allowLiveUpdate && incomingApp) {
         for (const k of Object.keys(cleanBreakdown)) {
-          if (k.startsWith('__live|')) delete cleanBreakdown[k];
+          if (
+            k.startsWith('__live|') ||
+            k.startsWith('__live_since|') ||
+            k.startsWith('__live_elapsed|')
+          ) {
+            delete cleanBreakdown[k];
+          }
         }
         cleanBreakdown[`__live|${incomingApp}`] = Math.floor(Date.now() / 60000);
+        if (
+          typeof act.currentAppSinceMin === 'number' &&
+          act.currentAppSinceMin >= 0 &&
+          act.currentAppSinceMin <= 1439
+        ) {
+          cleanBreakdown[`__live_since|${incomingApp}`] = Math.round(act.currentAppSinceMin);
+        }
+        if (typeof act.currentAppElapsedMins === 'number' && act.currentAppElapsedMins > 0) {
+          cleanBreakdown[`__live_elapsed|${incomingApp}`] = Math.round(act.currentAppElapsedMins);
+        }
+      }
+      if (typeof act.recentAppsCount === 'number' && act.recentAppsCount > 0) {
+        cleanBreakdown['__recent_count'] = Math.round(act.recentAppsCount);
       }
 
       // Store exact per-app Open Time (__fo|) and Close Time (__lc|) in minute-of-day (0..1439)

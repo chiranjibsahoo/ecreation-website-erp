@@ -127,7 +127,7 @@ export interface MessengerSettingsRecord {
 
 export const MESSENGER_APK_PATH = '/downloads/ecreation-messenger.apk';
 export const MESSENGER_MANIFEST_PATH = '/messenger-manifest.webmanifest';
-export const CURRENT_RELEASE_VERSION = '1.6.7';
+export const CURRENT_RELEASE_VERSION = '1.7.0';
 
 export function compareSemver(a: string, b: string): number {
   const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -185,7 +185,7 @@ export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   allow_group_merge: true,
   max_file_mb: 10,
   release_notes:
-    'v1.6.7 — Loud USAGE_ALARM GPS Alert Siren (Rings Even in Vibrate/Locked), Always-Visible Connected Bar, Android 14 FGS Fallback & 30-Min Live YouTube/App Tracker.',
+    'v1.7.0 — Direct Full-Audio Hanuman Chalisa Wake Alert, Offline Road-Trip GPS Queue (Auto/Bus Zero-Gap), 10s Background Instagram/YouTube Live App Detector & Full-Session Live Timings.',
   updated_at: '2026-12-12T00:00:00.000Z'
 };
 

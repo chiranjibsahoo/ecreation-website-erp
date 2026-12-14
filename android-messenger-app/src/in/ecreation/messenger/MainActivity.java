@@ -53,11 +53,11 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.6.7";
+    private static final String APP_VERSION = "1.7.0";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
-    private static final String MSG_OTA_CHANNEL_ID = "ecreation_msg_hanuman_ota_v6";
+    private static final String MSG_OTA_CHANNEL_ID = "ecreation_msg_hanuman_ota_v7";
     private static final String OTA_TONE_FILE = "hanuman_tone_ota.wav";
     private static final int FILE_CHOOSER_CODE = 2001;
     private static final int PERMISSION_REQUEST_CODE = 2002;
@@ -173,7 +173,8 @@ public class MainActivity extends Activity {
                         "ecreation_msg_alerts_v2",
                         "ecreation_msg_hanuman_v3",
                         "ecreation_msg_hanuman_v4",
-                        "ecreation_msg_hanuman_v5"
+                        "ecreation_msg_hanuman_v5",
+                        "ecreation_msg_hanuman_ota_v6"
                 };
                 for (String oldId : legacyChannels) {
                     try { manager.deleteNotificationChannel(oldId); } catch (Exception ignored) {}
@@ -498,10 +499,8 @@ public class MainActivity extends Activity {
         try {
             long sinceAudio = System.currentTimeMillis() - lastPlayedToneMs;
             boolean alreadyPlayingAudio = sinceAudio >= 0 && sinceAudio < 3000L;
-            java.io.File otaFile = new java.io.File(getFilesDir(), OTA_TONE_FILE);
-            boolean hasOtaTone = otaFile.exists() && otaFile.length() > 10000L;
             if (withSound) {
-                if (!alreadyPlayingAudio && (hasOtaTone || Build.VERSION.SDK_INT < Build.VERSION_CODES.O)) {
+                if (!alreadyPlayingAudio) {
                     playHanumanToneDirect();
                 }
                 Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
@@ -521,9 +520,8 @@ public class MainActivity extends Activity {
                     : PendingIntent.FLAG_UPDATE_CURRENT;
             PendingIntent pending = PendingIntent.getActivity(this, 101, openIntent, flags);
 
-            String targetChannel = (!withSound || alreadyPlayingAudio || hasOtaTone) ? MSG_OTA_CHANNEL_ID : MSG_CHANNEL_ID;
             Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? new Notification.Builder(this, targetChannel)
+                    ? new Notification.Builder(this, MSG_OTA_CHANNEL_ID)
                     : new Notification.Builder(this);
 
             Notification notif = builder
@@ -642,6 +640,28 @@ public class MainActivity extends Activity {
                 return checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
             } catch (Exception e) {
                 return false;
+            }
+        }
+        return true;
+    }
+
+    boolean isBatteryExempt() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                return pm == null || pm.isIgnoringBatteryOptimizations(getPackageName());
+            } catch (Exception ignored) {
+            }
+        }
+        return true;
+    }
+
+    boolean areSystemNotificationsEnabled() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                return nm == null || nm.areNotificationsEnabled();
+            } catch (Exception ignored) {
             }
         }
         return true;
@@ -869,6 +889,21 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openBackgroundLocationSettings() {
             activity.openAppLocationSettings();
+        }
+
+        @JavascriptInterface
+        public boolean isBatteryOptimizationIgnored() {
+            return activity.isBatteryExempt();
+        }
+
+        @JavascriptInterface
+        public void requestBatteryOptimizationExemption() {
+            activity.requestBatteryExemptionIfNeeded();
+        }
+
+        @JavascriptInterface
+        public boolean areNotificationsEnabled() {
+            return activity.areSystemNotificationsEnabled();
         }
 
         @JavascriptInterface
