@@ -26,6 +26,7 @@ interface TrackedUser {
   login_id: string;
   mobile_number: string;
   device_type: string;
+  installed_version?: string;
   activity_tracking_enabled: boolean;
   is_active: boolean;
   last_seen_at: string | null;
@@ -204,7 +205,7 @@ export default function AdminLiveAppsPage() {
 
   const isRecentlySynced = useMemo(() => {
     if (!todayRow?.updated_at) return false;
-    return Date.now() - Date.parse(todayRow.updated_at) <= 12 * 60_000;
+    return Date.now() - Date.parse(todayRow.updated_at) <= 3 * 60_000;
   }, [todayRow]);
 
   // All tracked devices live snapshot (so Admin sees Karan, Karamveer, Sooraj, Archana simultaneously!)
@@ -220,7 +221,7 @@ export default function AdminLiveAppsPage() {
       const liveApp = parsed.currentApp || entries[0]?.[0] || null;
       const liveTiming = liveApp ? parsed.timings[liveApp] : null;
       const syncAgeMs = row?.updated_at ? Date.now() - Date.parse(row.updated_at) : Infinity;
-      const isLive = syncAgeMs <= 12 * 60_000;
+      const isLive = syncAgeMs <= 3 * 60_000;
       const appCount = entries.length;
       return {
         user: u,
@@ -231,6 +232,7 @@ export default function AdminLiveAppsPage() {
         totalMins,
         appCount,
         isLive,
+        installedVersion: u.installed_version || '',
         usageAccessMissing: Boolean(parsed.usageAccessMissing),
         source: row?.source || ''
       };
@@ -308,7 +310,7 @@ export default function AdminLiveAppsPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.6.5" />
+      <MessengerSubNav version="1.6.6" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -448,6 +450,10 @@ export default function AdminLiveAppsPage() {
                       <span className="font-bold text-rose-600">
                         Usage Access OFF on phone!
                       </span>
+                    ) : snap.installedVersion && snap.installedVersion !== '1.6.6' ? (
+                      <span className="font-bold text-amber-700">
+                        v{snap.installedVersion} → Update APK to v1.6.6
+                      </span>
                     ) : snap.source === 'android_apk' ? (
                       <span className="font-semibold text-stone-500">
                         {snap.appCount} apps • Start {snap.startTime}
@@ -457,7 +463,7 @@ export default function AdminLiveAppsPage() {
                         Browser/iOS (SecureComm only)
                       </span>
                     ) : (
-                      <span className="text-stone-400">Waiting for v1.6.3 sync</span>
+                      <span className="text-stone-400">Waiting for v1.6.6 sync</span>
                     )}
                   </div>
                 </button>
@@ -658,7 +664,7 @@ export default function AdminLiveAppsPage() {
                           isHovered
                             ? 'border-stone-900 bg-stone-950 text-white shadow'
                             : isLiveChip
-                            ? 'border-emerald-500 bg-emerald-50 text-emerald-950 ring-1 ring-emerald-400/60'
+                            ? 'border-emerald-700 bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-300'
                             : 'border-stone-200 bg-stone-50/80 text-stone-800 hover:bg-stone-100'
                         }`}
                       >
@@ -668,26 +674,26 @@ export default function AdminLiveAppsPage() {
                               isHovered
                                 ? 'bg-white/20 text-white'
                                 : isLiveChip
-                                ? 'bg-emerald-600 text-white'
+                                ? 'bg-white/25 text-white'
                                 : 'bg-stone-200/80 text-stone-600'
                             }`}
                           >
                             {slice.rank}
                           </span>
                           <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/50"
                             style={{ backgroundColor: slice.color }}
                           />
                           <span className="truncate font-bold">{slice.name}</span>
                           {isLiveChip && (
-                            <span className="shrink-0 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[8px] font-black uppercase text-white">
+                            <span className="shrink-0 rounded-full bg-white px-1.5 py-0.5 text-[8px] font-black uppercase text-emerald-700">
                               LIVE
                             </span>
                           )}
                         </div>
                         <span
                           className={`shrink-0 font-mono text-[11px] font-black ${
-                            isHovered ? 'text-red-300' : 'text-red-600'
+                            isHovered ? 'text-red-300' : isLiveChip ? 'text-white' : 'text-red-600'
                           }`}
                         >
                           {formatMins(slice.mins)}

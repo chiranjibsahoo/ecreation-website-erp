@@ -385,7 +385,7 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   );
 }
 
-const MIN_NATIVE_APK_VERSION = '1.6.5';
+const MIN_NATIVE_APK_VERSION = '1.6.6';
 const IDLE_ALERT_MS = 90_000; // Consider open tab idle after 90s of no touch/typing
 const MAX_VOICE_SECONDS = 30;
 const MAX_VOICE_BYTES = 350 * 1024; // 350 KB security & bandwidth cap
@@ -1389,7 +1389,8 @@ export default function SecureMessengerPage() {
 
     const syncDailyActivityOnce = async () => {
       if (!activityEnabled) return;
-      const todayIso = new Date().toISOString().slice(0, 10);
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const todayIso = new Date(Date.now() + 19800_000).toISOString().slice(0, 10);
 
       // Prefer Native Android APK UsageStatsManager (real Instagram/YouTube/Facebook/WhatsApp breakdown)
       if (typeof window !== 'undefined' && window.MessengerBridge?.getDailySocialUsageJson) {

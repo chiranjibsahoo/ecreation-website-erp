@@ -53,8 +53,8 @@ import java.util.TimeZone;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.6.5";
-    private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync";
+    private static final String APP_VERSION = "1.6.6";
+    private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync_v2";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
     private static final String MSG_OTA_CHANNEL_ID = "ecreation_msg_hanuman_ota_v6";
@@ -155,13 +155,17 @@ public class BackgroundSyncService extends Service {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
 
+            try { nm.deleteNotificationChannel("ecreation_bg_sync"); } catch (Exception ignored) {}
             NotificationChannel bg = new NotificationChannel(
                     SYNC_CHANNEL_ID,
-                    "SecureComm Background Connection",
-                    NotificationManager.IMPORTANCE_LOW
+                    "SecureComm Live Connection",
+                    NotificationManager.IMPORTANCE_DEFAULT
             );
-            bg.setDescription("Keeps SecureComm connected for instant messages & live safety tracking");
+            bg.setDescription("Keeps SecureComm connected for instant messages, live YouTube/app monitor & safety tracking");
+            bg.setSound(null, null);
+            bg.enableVibration(false);
             bg.setShowBadge(false);
+            bg.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(bg);
 
             NotificationChannel alert = new NotificationChannel(
@@ -243,12 +247,20 @@ public class BackgroundSyncService extends Service {
                     .build();
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                boolean hasLocPerm = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                boolean hasFineOrCoarse = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                         || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-                int fgsType = hasLocPerm
+                boolean hasBgLoc = Build.VERSION.SDK_INT < 29
+                        || checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                int fgsType = (hasFineOrCoarse && (Build.VERSION.SDK_INT < 34 || hasBgLoc))
                         ? (ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION | ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
                         : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
-                startForeground(FOREGROUND_NOTIF_ID, n, fgsType);
+                try {
+                    startForeground(FOREGROUND_NOTIF_ID, n, fgsType);
+                } catch (SecurityException se) {
+                    // Android 14 throws SecurityException starting LOCATION FGS from background without Allow-All-Time;
+                    // immediately fall back to DATA_SYNC so live notification & 3rd-party app tracking stay alive!
+                    startForeground(FOREGROUND_NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                }
                 return;
             }
             startForeground(FOREGROUND_NOTIF_ID, n);
@@ -482,7 +494,7 @@ public class BackgroundSyncService extends Service {
                 String parsedCur = extractSimpleString(raw, "\"currentApp\":\"");
                 if (parsedCur != null) currentApp = parsedCur;
                 boolean appChanged = currentApp.length() > 0 && !currentApp.equals(lastUploadedCurrentApp);
-                if (force || appChanged || (isScreenInteractive() && actElapsed >= 90000L) || actElapsed >= STATIONARY_HEARTBEAT_MS) {
+                if (force || appChanged || (isScreenInteractive() && actElapsed >= 45000L) || actElapsed >= STATIONARY_HEARTBEAT_MS) {
                     needActivity = true;
                 }
             }

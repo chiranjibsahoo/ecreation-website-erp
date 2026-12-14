@@ -25,6 +25,7 @@ import java.util.Map;
 public class UsageTracker {
     private static final int EVENT_SCREEN_NON_INTERACTIVE = 16;
     private static final int EVENT_KEYGUARD_SHOWN = 17;
+    private static final int EVENT_ACTIVITY_STOPPED = 23;
 
     public static boolean hasUsageStatsAccess(Context ctx) {
         try {
@@ -142,6 +143,10 @@ public class UsageTracker {
                 || p.equals("com.google.android.gms")
                 || p.equals("android")
                 || p.contains("inputmethod")
+                || p.contains("honeyboard")
+                || p.contains("gboard")
+                || p.contains("swiftkey")
+                || p.contains("wellbeing")
                 || p.contains("permissioncontroller");
     }
 
@@ -231,7 +236,7 @@ public class UsageTracker {
                         if (prevFo == null || oMin < prevFo) {
                             firstOpenMin.put(fgLabel, oMin);
                         }
-                    } else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND) {
+                    } else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND || type == EVENT_ACTIVITY_STOPPED) {
                         Long sTs = activeStart.remove(pkg);
                         if (sTs != null && evTs > sTs) {
                             long dur = evTs - sTs;
@@ -304,9 +309,9 @@ public class UsageTracker {
                 }
             }
 
-            // 2. Always query dedicated fresh 5-minute window to beat Android's daily queryEvents buffer cap
-            //    (on MIUI/ColorOS/OneUI, midnight-to-evening queryEvents can drop newest events like 7 PM Instagram!)
-            long recentStart = Math.max(start, end - 300000L);
+            // 2. Always query dedicated fresh 30-minute window to beat Android's daily queryEvents buffer cap
+            //    (keeps long YouTube / Instagram sessions live even after >5 mins without touching screen)
+            long recentStart = Math.max(start, end - 1800000L);
             UsageEvents recentEvents = usm.queryEvents(recentStart, end);
             String recentWinnerLabel = "";
             long recentWinnerTs = 0L;
@@ -336,7 +341,7 @@ public class UsageTracker {
                         if (!firstOpenMin.containsKey(rLabel)) firstOpenMin.put(rLabel, rMin);
                         lastCloseMin.put(rLabel, rMin);
                         if (!totalsMs.containsKey(rLabel)) totalsMs.put(rLabel, 60000L);
-                    } else if (rType == UsageEvents.Event.MOVE_TO_BACKGROUND) {
+                    } else if (rType == UsageEvents.Event.MOVE_TO_BACKGROUND || rType == EVENT_ACTIVITY_STOPPED) {
                         recentActive.remove(rPkg);
                     }
                 }
