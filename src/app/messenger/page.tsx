@@ -389,7 +389,7 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   );
 }
 
-const MIN_NATIVE_APK_VERSION = '1.7.5';
+const MIN_NATIVE_APK_VERSION = '1.7.6';
 const IDLE_ALERT_MS = 90_000; // Consider open tab idle after 90s of no touch/typing
 const MAX_VOICE_SECONDS = 30;
 const MAX_VOICE_BYTES = 350 * 1024; // 350 KB security & bandwidth cap

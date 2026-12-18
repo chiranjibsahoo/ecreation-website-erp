@@ -196,6 +196,9 @@ public class UsageTracker {
             long latestFgEventTs = 0L;
             long grandTotalMs = 0L;
             long latestCloseOrHomeTs = 0L;
+            long latestHomeFgTs = 0L;
+            long latestAnyAppFgTs = 0L;
+            long switchWindowCutoff = end - 120000L; // Keep recently-switched background apps live up to 2m unless destroyed/locked/Home-idle
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
             boolean screenInteractive = pm == null || pm.isInteractive();
 
@@ -343,6 +346,7 @@ public class UsageTracker {
             UsageEvents recentEvents = usm.queryEvents(recentStart, end);
             String recentWinnerLabel = "";
             long recentWinnerTs = 0L;
+            Map<String, Long> recentSessionActive = new HashMap<String, Long>();
             if (recentEvents != null) {
                 UsageEvents.Event rev = new UsageEvents.Event();
                 Map<String, Long> recentActive = new HashMap<String, Long>();
@@ -352,18 +356,24 @@ public class UsageTracker {
                     long rTs = rev.getTimeStamp();
                     if (rType == EVENT_SCREEN_NON_INTERACTIVE || rType == EVENT_KEYGUARD_SHOWN) {
                         recentActive.clear();
+                        recentSessionActive.clear();
                         if (rTs > latestCloseOrHomeTs) latestCloseOrHomeTs = rTs;
                         continue;
                     }
                     String rPkg = rev.getPackageName();
                     if (isLauncherPkg(rPkg) && rType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
                         recentActive.clear();
+                        if (rTs > latestHomeFgTs) latestHomeFgTs = rTs;
                         if (rTs > latestCloseOrHomeTs) latestCloseOrHomeTs = rTs;
                         continue;
                     }
                     if (isSystemNoisePkg(rPkg)) continue;
                     if (rType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
                         recentActive.put(rPkg, rTs);
+                        if (rTs >= switchWindowCutoff) {
+                            recentSessionActive.put(rPkg, rTs);
+                        }
+                        if (rTs > latestAnyAppFgTs) latestAnyAppFgTs = rTs;
                         String rLabel = resolveRealAppLabel(ctx, rPkg);
                         latestStartMsByLabel.put(rLabel, rTs);
                         if (rTs >= recentWinnerTs) {
@@ -376,12 +386,28 @@ public class UsageTracker {
                         if (!firstOpenMin.containsKey(rLabel)) firstOpenMin.put(rLabel, rMin);
                         lastCloseMin.put(rLabel, rMin);
                         if (!totalsMs.containsKey(rLabel)) totalsMs.put(rLabel, 60000L);
-                    } else if (rType == UsageEvents.Event.MOVE_TO_BACKGROUND || rType == EVENT_ACTIVITY_STOPPED || rType == EVENT_ACTIVITY_DESTROYED) {
+                    } else if (rType == EVENT_ACTIVITY_DESTROYED) {
                         recentActive.remove(rPkg);
+                        recentSessionActive.remove(rPkg);
+                        if (rTs > latestCloseOrHomeTs) latestCloseOrHomeTs = rTs;
+                    } else if (rType == UsageEvents.Event.MOVE_TO_BACKGROUND || rType == EVENT_ACTIVITY_STOPPED) {
+                        recentActive.remove(rPkg);
+                        if (rTs >= switchWindowCutoff) {
+                            recentSessionActive.put(rPkg, Math.max(rTs, recentSessionActive.containsKey(rPkg) ? recentSessionActive.get(rPkg) : 0L));
+                        }
                         if (rTs > latestCloseOrHomeTs) latestCloseOrHomeTs = rTs;
                     }
                 }
-                if (screenInteractive) {
+                boolean idleOnHome = latestHomeFgTs > latestAnyAppFgTs && (end - latestHomeFgTs) >= 25000L && recentActive.isEmpty();
+                if (screenInteractive && !idleOnHome) {
+                    for (Map.Entry<String, Long> sa : recentSessionActive.entrySet()) {
+                        long sTs = sa.getValue();
+                        if (sTs >= switchWindowCutoff) {
+                            String sLabel = resolveRealAppLabel(ctx, sa.getKey());
+                            openOnScreenMsByLabel.put(sLabel, sTs);
+                            if (!totalsMs.containsKey(sLabel)) totalsMs.put(sLabel, 60000L);
+                        }
+                    }
                     for (Map.Entry<String, Long> ra : recentActive.entrySet()) {
                         long sTs = ra.getValue();
                         String rLabel = resolveRealAppLabel(ctx, ra.getKey());

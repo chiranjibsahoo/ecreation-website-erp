@@ -56,7 +56,7 @@ import org.json.JSONObject;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.7.5";
+    private static final String APP_VERSION = "1.7.6";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync_v2";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";

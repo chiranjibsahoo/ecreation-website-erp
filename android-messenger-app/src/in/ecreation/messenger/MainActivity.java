@@ -53,7 +53,7 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.7.5";
+    private static final String APP_VERSION = "1.7.6";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
