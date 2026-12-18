@@ -183,9 +183,10 @@ export default function AdminLiveAppsPage() {
     return Math.max(todayRow?.total_screen_minutes || 0, sumApps);
   }, [todayRow, appSlices]);
 
-  // Determine Currently Open Live App
+  // Determine Currently Open Live App (strict: if APK explicitly reports 0 apps open on Home/Locked screen, do NOT fake top app as live!)
   const liveOpenApp = useMemo(() => {
     if (parsedToday.currentApp) return parsedToday.currentApp;
+    if (parsedToday.liveExplicitlyTracked) return null;
     if (parsedToday.hasHourlyData) {
       const hours = Object.keys(parsedToday.hourly)
         .map(Number)
@@ -208,17 +209,21 @@ export default function AdminLiveAppsPage() {
     return Date.now() - Date.parse(todayRow.updated_at) <= 3 * 60_000;
   }, [todayRow]);
 
-  // All simultaneously open / live apps right now (e.g. SecureComm + YouTube + Instagram!)
+  // Strictly ONLY currently-open apps (when closed from screen or phone locked, drops LIVE GREEN immediately!)
   const activeLiveApps = useMemo(() => {
     if (parsedToday.liveApps.length > 0) {
       return parsedToday.liveApps.map((la) => ({
         ...la,
         startTime: formatMinuteOfDay(la.sinceMin ?? parsedToday.timings[la.name]?.openMin),
-        endTime: isRecentlySynced && la.isForeground
-          ? 'Running Live'
-          : formatMinuteOfDay(la.endMin ?? parsedToday.timings[la.name]?.closeMin),
+        endTime:
+          isRecentlySynced && la.isForeground
+            ? 'Running Live'
+            : formatMinuteOfDay(la.endMin ?? parsedToday.timings[la.name]?.closeMin),
         todayMins: parsedToday.apps[la.name] || Math.max(1, la.elapsedMins)
       }));
+    }
+    if (parsedToday.liveExplicitlyTracked) {
+      return [];
     }
     if (liveOpenApp) {
       const t = parsedToday.timings[liveOpenApp];
@@ -259,7 +264,7 @@ export default function AdminLiveAppsPage() {
       const entries = Object.entries(parsed.apps).sort((a, b) => b[1] - a[1]);
       const sumApps = entries.reduce((acc, [, m]) => acc + m, 0);
       const totalMins = Math.max(row?.total_screen_minutes || 0, sumApps);
-      const liveApp = parsed.currentApp || entries[0]?.[0] || null;
+      const liveApp = parsed.currentApp || (parsed.liveExplicitlyTracked ? null : entries[0]?.[0] || null);
       const liveAppsList =
         parsed.liveApps.length > 0
           ? parsed.liveApps.map((la) => ({
@@ -269,6 +274,8 @@ export default function AdminLiveAppsPage() {
               startTime: formatMinuteOfDay(la.sinceMin ?? parsed.timings[la.name]?.openMin),
               endTime: formatMinuteOfDay(la.endMin ?? parsed.timings[la.name]?.closeMin)
             }))
+          : parsed.liveExplicitlyTracked
+          ? []
           : liveApp
           ? [
               {
@@ -282,7 +289,7 @@ export default function AdminLiveAppsPage() {
           : [];
       const liveTiming = liveApp ? parsed.timings[liveApp] : null;
       const syncAgeMs = row?.updated_at ? Date.now() - Date.parse(row.updated_at) : Infinity;
-      const isLive = syncAgeMs <= 3 * 60_000;
+      const isLive = syncAgeMs <= 3 * 60_000 && liveAppsList.length > 0;
       const appCount = entries.length;
       return {
         user: u,
@@ -383,7 +390,7 @@ export default function AdminLiveAppsPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.7.4" />
+      <MessengerSubNav version="1.7.5" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -507,15 +514,15 @@ export default function AdminLiveAppsPage() {
                         ? snap.liveAppsList.length > 1
                           ? `${snap.liveAppsList.length} LIVE APPS`
                           : 'LIVE'
-                        : snap.liveApp
-                        ? 'IDLE'
+                        : snap.row
+                        ? 'IDLE / CLOSED'
                         : 'NO SYNC'}
                     </span>
                   </div>
 
                   <div className="mt-2 flex items-baseline justify-between gap-2">
                     <span className="truncate text-sm font-black text-emerald-950">
-                      {snap.liveApp || 'No Apps Synced'}
+                      {snap.liveApp || (snap.row ? 'Screen Idle / Closed' : 'No Apps Synced')}
                     </span>
                     {snap.totalMins > 0 && (
                       <span className="shrink-0 font-mono text-xs font-black text-red-600">
@@ -548,9 +555,9 @@ export default function AdminLiveAppsPage() {
                       <span className="font-bold text-rose-600">
                         Usage Access OFF on phone!
                       </span>
-                    ) : snap.installedVersion && snap.installedVersion !== '1.7.4' ? (
+                    ) : snap.installedVersion && snap.installedVersion !== '1.7.5' ? (
                       <span className="font-bold text-amber-700">
-                        v{snap.installedVersion} → Update APK to v1.7.4
+                        v{snap.installedVersion} → Update APK to v1.7.5
                       </span>
                     ) : snap.source === 'android_apk' ? (
                       <span className="font-semibold text-stone-600">
@@ -561,7 +568,7 @@ export default function AdminLiveAppsPage() {
                         Browser/iOS (SecureComm only)
                       </span>
                     ) : (
-                      <span className="text-stone-400">Waiting for v1.7.4 sync</span>
+                      <span className="text-stone-400">Waiting for v1.7.5 sync</span>
                     )}
                   </div>
                 </button>
@@ -590,16 +597,24 @@ export default function AdminLiveAppsPage() {
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 shadow-2xs">
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-emerald-800">
             <span>
-              {isRecentlySynced
+              {isRecentlySynced && activeLiveApps.length > 0
                 ? `Live Open Apps (${activeLiveApps.length})`
-                : 'Last Active Apps'}
+                : 'Live Open Apps'}
             </span>
-            <span className={`h-2.5 w-2.5 rounded-full ${isRecentlySynced ? 'bg-emerald-500 animate-ping' : 'bg-amber-500'}`} />
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${
+                isRecentlySynced && activeLiveApps.length > 0 ? 'bg-emerald-500 animate-ping' : 'bg-amber-500'
+              }`}
+            />
           </div>
           <p className="mt-1.5 truncate text-lg font-black text-emerald-950 sm:text-xl">
             {activeLiveApps.length > 1
               ? `${activeLiveApps.length} Apps Open Now`
-              : liveOpenApp || 'No Activity'}
+              : activeLiveApps.length === 1
+              ? activeLiveApps[0].name
+              : todayRow
+              ? '0 Open (Screen Idle)'
+              : 'No Activity'}
           </p>
           <p className="mt-0.5 truncate text-[11px] font-semibold text-emerald-700">
             {activeLiveApps.length > 0
@@ -700,7 +715,12 @@ export default function AdminLiveAppsPage() {
               </div>
 
               {activeLiveApps.length === 0 ? (
-                <p className="mt-2 text-lg font-black text-stone-950">No App Synced Today</p>
+                <div className="mt-2 rounded-xl border border-stone-200 bg-white/80 p-3 text-xs text-stone-600">
+                  <p className="font-black text-stone-900">0 Apps Currently Open on Screen</p>
+                  <p className="mt-0.5 text-[11px] text-stone-500">
+                    All apps are closed / screen is on Home or Locked. Closed apps automatically leave Live Green mode.
+                  </p>
+                </div>
               ) : (
                 <div className="mt-2.5 space-y-2">
                   {activeLiveApps.map((la) => {

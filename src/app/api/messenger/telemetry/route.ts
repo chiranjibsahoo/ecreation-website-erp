@@ -322,23 +322,23 @@ export async function POST(req: NextRequest) {
         if (!k.startsWith('__')) computedTotal += Math.max(0, Math.round(Number(v) || 0));
       }
 
-      // Store ALL currently open / live apps (so SecureComm + YouTube + Instagram all appear live simultaneously!)
+      // Store ONLY currently open / live apps (explicit empty `{}` from android_apk clears closed apps immediately!)
       const incomingApp = typeof act.currentApp === 'string' ? act.currentApp.trim().slice(0, 40) : '';
       const existingIsApk = existingToday?.source === 'android_apk';
       const existingFreshMs = existingToday?.updated_at
         ? Date.now() - Date.parse(existingToday.updated_at)
         : Infinity;
+      const hasExplicitLiveObject =
+        incomingSource === 'android_apk' &&
+        act.liveApps !== undefined &&
+        act.liveApps !== null &&
+        typeof act.liveApps === 'object';
       const allowLiveUpdate =
-        (Boolean(incomingApp) || Boolean(act.liveApps && Object.keys(act.liveApps).length > 0)) &&
+        (hasExplicitLiveObject || Boolean(incomingApp)) &&
         !(incomingSource === 'web_pwa' && existingIsApk && existingFreshMs < 600_000);
 
       if (allowLiveUpdate) {
         const nowEpochMin = Math.floor(Date.now() / 60000);
-        const hasExplicitLiveMap =
-          incomingSource === 'android_apk' &&
-          act.liveApps &&
-          typeof act.liveApps === 'object' &&
-          Object.keys(act.liveApps).length > 0;
 
         for (const k of Object.keys(cleanBreakdown)) {
           const isLiveMetaKey =
@@ -348,7 +348,7 @@ export async function POST(req: NextRequest) {
             k.startsWith('__live_elapsed|') ||
             k.startsWith('__live_fg|');
           if (!isLiveMetaKey) continue;
-          if (hasExplicitLiveMap) {
+          if (hasExplicitLiveObject) {
             delete cleanBreakdown[k];
           } else if (k.startsWith('__live|') && nowEpochMin - (Number(cleanBreakdown[k]) || 0) > 10) {
             const staleApp = k.slice('__live|'.length);
@@ -362,7 +362,8 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        if (hasExplicitLiveMap && act.liveApps) {
+        if (hasExplicitLiveObject && act.liveApps) {
+          cleanBreakdown['__live_known'] = 1;
           for (const [rawName, info] of Object.entries(act.liveApps)) {
             const appName = rawName.trim().slice(0, 40);
             if (!appName || !info || typeof info !== 'object') continue;
@@ -403,7 +404,7 @@ export async function POST(req: NextRequest) {
           }
         }
       }
-      if (typeof act.recentAppsCount === 'number' && act.recentAppsCount > 0) {
+      if (typeof act.recentAppsCount === 'number' && act.recentAppsCount >= 0) {
         cleanBreakdown['__recent_count'] = Math.round(act.recentAppsCount);
       }
 

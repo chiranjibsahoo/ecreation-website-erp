@@ -26,9 +26,11 @@ export interface ParsedDailyUsage {
   currentAppSinceMin: number | null;
   /** Minutes elapsed in the currently open app session */
   currentAppElapsedMins: number;
-  /** All currently open / live apps right now (e.g. SecureComm, YouTube, Instagram simultaneously) */
+  /** All currently open / live apps right now (strictly active on screen) */
   liveApps: LiveAppEntry[];
-  /** Count of distinct apps active recently (last 10-15 minutes) */
+  /** True when the device explicitly reported an exact liveApps snapshot (including empty = 0 open!) */
+  liveExplicitlyTracked: boolean;
+  /** Count of distinct apps active right now */
   recentAppsCount: number;
   /** Per-app Open Time & Close Time (minute of day 0..1439) */
   timings: Record<string, AppTimingInfo>;
@@ -80,6 +82,7 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
   const liveEndMap: Record<string, number> = {};
   const liveElapsedMap: Record<string, number> = {};
   const liveFgSet = new Set<string>();
+  const liveExplicitlyTracked = Boolean(raw && typeof raw === 'object' && Number(raw['__live_known']) === 1);
   const usageAccessMissing = Boolean(raw && typeof raw === 'object' && Number(raw['__perm_missing']) === 1);
 
   if (!raw || typeof raw !== 'object') {
@@ -91,6 +94,7 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
       currentAppSinceMin: null,
       currentAppElapsedMins: 0,
       liveApps: [],
+      liveExplicitlyTracked: false,
       recentAppsCount: 0,
       timings,
       usageAccessMissing: false
@@ -258,7 +262,10 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
     currentAppSinceMin,
     currentAppElapsedMins,
     liveApps,
-    recentAppsCount: Math.max(liveApps.length, recentAppsCount, Object.keys(apps).length > 0 ? 1 : 0),
+    liveExplicitlyTracked,
+    recentAppsCount: liveExplicitlyTracked
+      ? liveApps.length
+      : Math.max(liveApps.length, recentAppsCount, Object.keys(apps).length > 0 ? 1 : 0),
     timings,
     usageAccessMissing
   };

@@ -7,6 +7,7 @@ import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.os.PowerManager;
 import android.os.Process;
 
 import java.text.SimpleDateFormat;
@@ -28,6 +29,18 @@ public class UsageTracker {
     private static final int EVENT_SCREEN_NON_INTERACTIVE = 16;
     private static final int EVENT_KEYGUARD_SHOWN = 17;
     private static final int EVENT_ACTIVITY_STOPPED = 23;
+    private static final int EVENT_ACTIVITY_DESTROYED = 24;
+
+    private static boolean isLauncherPkg(String pkg) {
+        if (pkg == null || pkg.length() == 0) return false;
+        String p = pkg.toLowerCase();
+        return p.contains("launcher")
+                || p.equals("com.miui.home")
+                || p.equals("com.sec.android.app.launcher")
+                || p.equals("com.oppo.launcher")
+                || p.equals("com.bbk.launcher2")
+                || p.equals("com.huawei.android.launcher");
+    }
 
     public static boolean hasUsageStatsAccess(Context ctx) {
         try {
@@ -178,11 +191,13 @@ public class UsageTracker {
             Map<String, Integer> firstOpenMin = new HashMap<String, Integer>();
             Map<String, Integer> lastCloseMin = new HashMap<String, Integer>();
             Map<String, Long> latestStartMsByLabel = new HashMap<String, Long>();
-            Map<String, Long> liveLastActiveMsByLabel = new HashMap<String, Long>();
+            Map<String, Long> openOnScreenMsByLabel = new HashMap<String, Long>();
             String latestForegroundApp = "";
             long latestFgEventTs = 0L;
             long grandTotalMs = 0L;
-            long liveWindowCutoff = end - 600000L; // Apps open/active in last 10 minutes count as Live!
+            long latestCloseOrHomeTs = 0L;
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            boolean screenInteractive = pm == null || pm.isInteractive();
 
             UsageEvents events = usm.queryEvents(start, end);
             Map<String, Long> activeStart = new HashMap<String, Long>();
@@ -196,6 +211,7 @@ public class UsageTracker {
 
                     // When screen turns off / locks, close any active foreground sessions cleanly
                     if (type == EVENT_SCREEN_NON_INTERACTIVE || type == EVENT_KEYGUARD_SHOWN) {
+                        if (evTs > latestCloseOrHomeTs) latestCloseOrHomeTs = evTs;
                         for (Map.Entry<String, Long> openEntry : activeStart.entrySet()) {
                             long sTs = openEntry.getValue();
                             if (evTs > sTs) {
@@ -226,15 +242,17 @@ public class UsageTracker {
                     }
 
                     String pkg = ev.getPackageName();
+                    if (isLauncherPkg(pkg) && type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                        activeStart.clear();
+                        if (evTs > latestCloseOrHomeTs) latestCloseOrHomeTs = evTs;
+                        continue;
+                    }
                     if (isSystemNoisePkg(pkg)) continue;
 
                     if (type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
                         activeStart.put(pkg, evTs);
                         String fgLabel = resolveRealAppLabel(ctx, pkg);
                         latestStartMsByLabel.put(fgLabel, evTs);
-                        if (evTs >= liveWindowCutoff) {
-                            liveLastActiveMsByLabel.put(fgLabel, Math.max(evTs, liveLastActiveMsByLabel.containsKey(fgLabel) ? liveLastActiveMsByLabel.get(fgLabel) : 0L));
-                        }
                         if (evTs >= latestFgEventTs) {
                             latestFgEventTs = evTs;
                             latestForegroundApp = fgLabel;
@@ -245,7 +263,8 @@ public class UsageTracker {
                         if (prevFo == null || oMin < prevFo) {
                             firstOpenMin.put(fgLabel, oMin);
                         }
-                    } else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND || type == EVENT_ACTIVITY_STOPPED) {
+                    } else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND || type == EVENT_ACTIVITY_STOPPED || type == EVENT_ACTIVITY_DESTROYED) {
+                        if (evTs > latestCloseOrHomeTs) latestCloseOrHomeTs = evTs;
                         Long sTs = activeStart.remove(pkg);
                         if (sTs != null && evTs > sTs) {
                             long dur = evTs - sTs;
@@ -254,9 +273,6 @@ public class UsageTracker {
                                 grandTotalMs += dur;
                                 Long prev = totalsMs.get(label);
                                 totalsMs.put(label, (prev == null ? 0L : prev) + dur);
-                                if (evTs >= liveWindowCutoff) {
-                                    liveLastActiveMsByLabel.put(label, Math.max(evTs, liveLastActiveMsByLabel.containsKey(label) ? liveLastActiveMsByLabel.get(label) : 0L));
-                                }
 
                                 tmpCal.setTimeInMillis(evTs);
                                 int cMin = tmpCal.get(Calendar.HOUR_OF_DAY) * 60 + tmpCal.get(Calendar.MINUTE);
@@ -336,17 +352,20 @@ public class UsageTracker {
                     long rTs = rev.getTimeStamp();
                     if (rType == EVENT_SCREEN_NON_INTERACTIVE || rType == EVENT_KEYGUARD_SHOWN) {
                         recentActive.clear();
+                        if (rTs > latestCloseOrHomeTs) latestCloseOrHomeTs = rTs;
                         continue;
                     }
                     String rPkg = rev.getPackageName();
+                    if (isLauncherPkg(rPkg) && rType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                        recentActive.clear();
+                        if (rTs > latestCloseOrHomeTs) latestCloseOrHomeTs = rTs;
+                        continue;
+                    }
                     if (isSystemNoisePkg(rPkg)) continue;
                     if (rType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
                         recentActive.put(rPkg, rTs);
                         String rLabel = resolveRealAppLabel(ctx, rPkg);
                         latestStartMsByLabel.put(rLabel, rTs);
-                        if (rTs >= liveWindowCutoff) {
-                            liveLastActiveMsByLabel.put(rLabel, Math.max(rTs, liveLastActiveMsByLabel.containsKey(rLabel) ? liveLastActiveMsByLabel.get(rLabel) : 0L));
-                        }
                         if (rTs >= recentWinnerTs) {
                             recentWinnerTs = rTs;
                             recentWinnerLabel = rLabel;
@@ -357,35 +376,36 @@ public class UsageTracker {
                         if (!firstOpenMin.containsKey(rLabel)) firstOpenMin.put(rLabel, rMin);
                         lastCloseMin.put(rLabel, rMin);
                         if (!totalsMs.containsKey(rLabel)) totalsMs.put(rLabel, 60000L);
-                    } else if (rType == UsageEvents.Event.MOVE_TO_BACKGROUND || rType == EVENT_ACTIVITY_STOPPED) {
+                    } else if (rType == UsageEvents.Event.MOVE_TO_BACKGROUND || rType == EVENT_ACTIVITY_STOPPED || rType == EVENT_ACTIVITY_DESTROYED) {
                         recentActive.remove(rPkg);
-                        if (rTs >= liveWindowCutoff) {
-                            String rBgLabel = resolveRealAppLabel(ctx, rPkg);
-                            liveLastActiveMsByLabel.put(rBgLabel, Math.max(rTs, liveLastActiveMsByLabel.containsKey(rBgLabel) ? liveLastActiveMsByLabel.get(rBgLabel) : 0L));
-                        }
+                        if (rTs > latestCloseOrHomeTs) latestCloseOrHomeTs = rTs;
                     }
                 }
-                for (Map.Entry<String, Long> ra : recentActive.entrySet()) {
-                    long sTs = ra.getValue();
-                    String rLabel = resolveRealAppLabel(ctx, ra.getKey());
-                    latestStartMsByLabel.put(rLabel, sTs);
-                    liveLastActiveMsByLabel.put(rLabel, end);
-                    if (sTs >= recentWinnerTs) {
-                        recentWinnerTs = sTs;
-                        recentWinnerLabel = rLabel;
+                if (screenInteractive) {
+                    for (Map.Entry<String, Long> ra : recentActive.entrySet()) {
+                        long sTs = ra.getValue();
+                        String rLabel = resolveRealAppLabel(ctx, ra.getKey());
+                        latestStartMsByLabel.put(rLabel, sTs);
+                        openOnScreenMsByLabel.put(rLabel, sTs);
+                        if (sTs >= recentWinnerTs) {
+                            recentWinnerTs = sTs;
+                            recentWinnerLabel = rLabel;
+                        }
+                        Calendar nowCal2 = Calendar.getInstance();
+                        int curM = nowCal2.get(Calendar.HOUR_OF_DAY) * 60 + nowCal2.get(Calendar.MINUTE);
+                        lastCloseMin.put(rLabel, curM);
+                        if (!totalsMs.containsKey(rLabel)) totalsMs.put(rLabel, Math.max(60000L, end - sTs));
                     }
-                    Calendar nowCal2 = Calendar.getInstance();
-                    int curM = nowCal2.get(Calendar.HOUR_OF_DAY) * 60 + nowCal2.get(Calendar.MINUTE);
-                    lastCloseMin.put(rLabel, curM);
-                    if (!totalsMs.containsKey(rLabel)) totalsMs.put(rLabel, Math.max(60000L, end - sTs));
                 }
             }
-            if (recentWinnerLabel.length() > 0 && recentWinnerTs >= latestFgEventTs) {
+            if (!screenInteractive || openOnScreenMsByLabel.isEmpty()) {
+                latestForegroundApp = "";
+            } else if (recentWinnerLabel.length() > 0) {
                 latestForegroundApp = recentWinnerLabel;
                 latestFgEventTs = recentWinnerTs;
             }
 
-            // 3. Always cross-check INTERVAL_DAILY UsageStats so apps open in Recents/Background (YouTube, Instagram, etc.) are NEVER missed
+            // 3. Cross-check INTERVAL_DAILY UsageStats strictly for cumulative daily totals (NEVER revive closed background apps as Live!)
             List<UsageStats> stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end);
             if (stats == null || stats.isEmpty()) {
                 stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_BEST, Math.max(start, end - 3600000L), end);
@@ -398,8 +418,7 @@ public class UsageTracker {
                     long lastUsed = s.getLastTimeUsed();
                     String pkg = s.getPackageName();
                     if (isSystemNoisePkg(pkg)) continue;
-                    boolean recentlyActive = lastUsed >= liveWindowCutoff && lastUsed <= end + 60000L;
-                    // Include if used for >= 15s today OR actively opened within the last 10 minutes!
+                    boolean recentlyActive = lastUsed >= end - 300000L && lastUsed <= end + 60000L;
                     if (fg < 15000L && !recentlyActive) continue;
                     String label = resolveRealAppLabel(ctx, pkg);
                     long countedFg = Math.max(fg, 60000L);
@@ -407,14 +426,8 @@ public class UsageTracker {
                     if (existingMs == null || countedFg > existingMs) {
                         totalsMs.put(label, countedFg);
                     }
-                    if (recentlyActive) {
-                        liveLastActiveMsByLabel.put(label, Math.max(lastUsed, liveLastActiveMsByLabel.containsKey(label) ? liveLastActiveMsByLabel.get(label) : 0L));
-                        if (!latestStartMsByLabel.containsKey(label)) {
-                            latestStartMsByLabel.put(label, Math.max(start, lastUsed - Math.min(fg > 0L ? fg : 60000L, 600000L)));
-                        }
-                    }
                     if (lastUsed > start && lastUsed <= end + 60000L) {
-                        boolean excludeBgSecureComm = !includeSecureCommFloor && "SecureComm".equals(label) && (end - lastUsed) > 45000L;
+                        boolean excludeBgSecureComm = !includeSecureCommFloor && "SecureComm".equals(label) && (end - lastUsed) > 25000L;
                         if (!excludeBgSecureComm && lastUsed >= statsWinnerTs) {
                             statsWinnerTs = lastUsed;
                             statsWinnerLabel = label;
@@ -429,9 +442,14 @@ public class UsageTracker {
                         if (prevLc == null || cMin > prevLc) lastCloseMin.put(label, cMin);
                     }
                 }
-                if (statsWinnerLabel.length() > 0 && statsWinnerTs > latestFgEventTs + 10000L) {
+                // Only use UsageStats fallback when screen is ON AND an app was actively touched AFTER the last close/home event within 20s
+                if (screenInteractive && openOnScreenMsByLabel.isEmpty() && statsWinnerLabel.length() > 0 && statsWinnerTs > latestCloseOrHomeTs && (end - statsWinnerTs) <= 20000L) {
                     latestForegroundApp = statsWinnerLabel;
                     latestFgEventTs = statsWinnerTs;
+                    openOnScreenMsByLabel.put(statsWinnerLabel, statsWinnerTs);
+                    if (!latestStartMsByLabel.containsKey(statsWinnerLabel)) {
+                        latestStartMsByLabel.put(statsWinnerLabel, statsWinnerTs);
+                    }
                 }
             }
 
@@ -451,13 +469,15 @@ public class UsageTracker {
                 }
                 if (!firstOpenMin.containsKey("SecureComm")) firstOpenMin.put("SecureComm", Math.max(0, curMinOfDay - 1));
                 lastCloseMin.put("SecureComm", curMinOfDay);
-                liveLastActiveMsByLabel.put("SecureComm", end);
+                openOnScreenMsByLabel.put("SecureComm", end);
                 if (!latestStartMsByLabel.containsKey("SecureComm")) latestStartMsByLabel.put("SecureComm", end - 60000L);
                 if (latestForegroundApp.length() == 0) latestForegroundApp = "SecureComm";
             }
 
             if (latestForegroundApp.length() > 0) {
-                liveLastActiveMsByLabel.put(latestForegroundApp, end);
+                if (!openOnScreenMsByLabel.containsKey(latestForegroundApp)) {
+                    openOnScreenMsByLabel.put(latestForegroundApp, latestFgEventTs > 0L ? latestFgEventTs : end);
+                }
                 if (!totalsMs.containsKey(latestForegroundApp)) totalsMs.put(latestForegroundApp, 60000L);
             }
 
@@ -477,21 +497,17 @@ public class UsageTracker {
             JSONObject liveAppsObj = new JSONObject();
             Calendar calTmp = Calendar.getInstance();
             int nowMinNow = calTmp.get(Calendar.HOUR_OF_DAY) * 60 + calTmp.get(Calendar.MINUTE);
-            for (Map.Entry<String, Long> le : liveLastActiveMsByLabel.entrySet()) {
+            for (Map.Entry<String, Long> le : openOnScreenMsByLabel.entrySet()) {
                 String lbl = le.getKey();
-                long lastSeenTs = le.getValue() != null ? le.getValue() : end;
-                if (lastSeenTs < liveWindowCutoff) continue;
                 Long startTsObj = latestStartMsByLabel.get(lbl);
-                long sTs = (startTsObj != null && startTsObj > 0L) ? startTsObj : Math.max(start, lastSeenTs - 60000L);
+                long sTs = (startTsObj != null && startTsObj > 0L) ? startTsObj : (le.getValue() != null ? le.getValue() : end - 60000L);
                 calTmp.setTimeInMillis(sTs);
                 int openM = calTmp.get(Calendar.HOUR_OF_DAY) * 60 + calTmp.get(Calendar.MINUTE);
-                calTmp.setTimeInMillis(Math.min(end, lastSeenTs));
-                int closeM = lbl.equals(latestForegroundApp) ? nowMinNow : (calTmp.get(Calendar.HOUR_OF_DAY) * 60 + calTmp.get(Calendar.MINUTE));
                 int elapsedM = (int) Math.max(1L, Math.round(Math.max(60000L, end - sTs) / 60000.0));
 
                 JSONObject lo = new JSONObject();
                 lo.put("openMin", openM);
-                lo.put("closeMin", closeM);
+                lo.put("closeMin", nowMinNow);
                 lo.put("elapsedMins", elapsedM);
                 lo.put("foreground", lbl.equals(latestForegroundApp));
                 liveAppsObj.put(lbl, lo);
@@ -502,10 +518,8 @@ public class UsageTracker {
             root.put("date", todayLocalDate);
             root.put("source", "android_apk");
             root.put("totalScreenMinutes", Math.max(0, Math.round(grandTotalMs / 60000.0)));
-            root.put("recentAppsCount", Math.max(liveAppsObj.length(), totalsMs.size() > 0 ? 1 : 0));
-            if (liveAppsObj.length() > 0) {
-                root.put("liveApps", liveAppsObj);
-            }
+            root.put("recentAppsCount", liveAppsObj.length());
+            root.put("liveApps", liveAppsObj);
             if (latestForegroundApp.length() > 0) {
                 root.put("currentApp", latestForegroundApp);
                 if (currentAppSinceMin >= 0) {
