@@ -389,7 +389,7 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   );
 }
 
-const MIN_NATIVE_APK_VERSION = '1.7.2';
+const MIN_NATIVE_APK_VERSION = '1.7.3';
 const IDLE_ALERT_MS = 90_000; // Consider open tab idle after 90s of no touch/typing
 const MAX_VOICE_SECONDS = 30;
 const MAX_VOICE_BYTES = 350 * 1024; // 350 KB security & bandwidth cap
@@ -1410,6 +1410,10 @@ export default function SecureMessengerPage() {
             permissionRequired?: boolean;
             totalScreenMinutes?: number;
             recentAppsCount?: number;
+            liveApps?: Record<
+              string,
+              { openMin?: number; closeMin?: number; elapsedMins?: number; foreground?: boolean }
+            >;
             appBreakdown?: Record<string, number>;
             hourlyBreakdown?: Record<string, Record<string, number>>;
             appTimings?: Record<string, { openMin: number; closeMin: number }>;
@@ -1434,6 +1438,7 @@ export default function SecureMessengerPage() {
               date: todayIso,
               totalScreenMinutes: parsed.totalScreenMinutes || 0,
               recentAppsCount: parsed.recentAppsCount || undefined,
+              liveApps: parsed.liveApps || undefined,
               appBreakdown: parsed.appBreakdown || {},
               hourlyBreakdown: parsed.hourlyBreakdown || undefined,
               appTimings: parsed.appTimings || undefined,

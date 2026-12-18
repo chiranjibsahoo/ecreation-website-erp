@@ -271,6 +271,10 @@ export async function POST(req: NextRequest) {
         currentApp?: string;
         currentAppSinceMin?: number;
         currentAppElapsedMins?: number;
+        liveApps?: Record<
+          string,
+          { openMin?: number; closeMin?: number; elapsedMins?: number; foreground?: boolean }
+        >;
         recentAppsCount?: number;
         permissionRequired?: boolean;
         source?: string;
@@ -318,36 +322,85 @@ export async function POST(req: NextRequest) {
         if (!k.startsWith('__')) computedTotal += Math.max(0, Math.round(Number(v) || 0));
       }
 
-      // Store exact currently-open foreground app (don't let brief web_pwa pings erase fresh android_apk live app)
+      // Store ALL currently open / live apps (so SecureComm + YouTube + Instagram all appear live simultaneously!)
       const incomingApp = typeof act.currentApp === 'string' ? act.currentApp.trim().slice(0, 40) : '';
       const existingIsApk = existingToday?.source === 'android_apk';
       const existingFreshMs = existingToday?.updated_at
         ? Date.now() - Date.parse(existingToday.updated_at)
         : Infinity;
       const allowLiveUpdate =
-        Boolean(incomingApp) &&
+        (Boolean(incomingApp) || Boolean(act.liveApps && Object.keys(act.liveApps).length > 0)) &&
         !(incomingSource === 'web_pwa' && existingIsApk && existingFreshMs < 600_000);
 
-      if (allowLiveUpdate && incomingApp) {
+      if (allowLiveUpdate) {
+        const nowEpochMin = Math.floor(Date.now() / 60000);
+        const hasExplicitLiveMap =
+          incomingSource === 'android_apk' &&
+          act.liveApps &&
+          typeof act.liveApps === 'object' &&
+          Object.keys(act.liveApps).length > 0;
+
         for (const k of Object.keys(cleanBreakdown)) {
-          if (
+          const isLiveMetaKey =
             k.startsWith('__live|') ||
             k.startsWith('__live_since|') ||
-            k.startsWith('__live_elapsed|')
-          ) {
+            k.startsWith('__live_end|') ||
+            k.startsWith('__live_elapsed|') ||
+            k.startsWith('__live_fg|');
+          if (!isLiveMetaKey) continue;
+          if (hasExplicitLiveMap) {
+            delete cleanBreakdown[k];
+          } else if (k.startsWith('__live|') && nowEpochMin - (Number(cleanBreakdown[k]) || 0) > 10) {
+            const staleApp = k.slice('__live|'.length);
+            delete cleanBreakdown[k];
+            delete cleanBreakdown[`__live_since|${staleApp}`];
+            delete cleanBreakdown[`__live_end|${staleApp}`];
+            delete cleanBreakdown[`__live_elapsed|${staleApp}`];
+            delete cleanBreakdown[`__live_fg|${staleApp}`];
+          } else if (k.startsWith('__live_fg|')) {
             delete cleanBreakdown[k];
           }
         }
-        cleanBreakdown[`__live|${incomingApp}`] = Math.floor(Date.now() / 60000);
-        if (
-          typeof act.currentAppSinceMin === 'number' &&
-          act.currentAppSinceMin >= 0 &&
-          act.currentAppSinceMin <= 1439
-        ) {
-          cleanBreakdown[`__live_since|${incomingApp}`] = Math.round(act.currentAppSinceMin);
+
+        if (hasExplicitLiveMap && act.liveApps) {
+          for (const [rawName, info] of Object.entries(act.liveApps)) {
+            const appName = rawName.trim().slice(0, 40);
+            if (!appName || !info || typeof info !== 'object') continue;
+            cleanBreakdown[`__live|${appName}`] = nowEpochMin;
+            const oMin = Math.round(Number(info.openMin));
+            const cMin = Math.round(Number(info.closeMin));
+            const elMin = Math.round(Number(info.elapsedMins));
+            if (!Number.isNaN(oMin) && oMin >= 0 && oMin <= 1439) {
+              cleanBreakdown[`__live_since|${appName}`] = oMin;
+            }
+            if (!Number.isNaN(cMin) && cMin >= 0 && cMin <= 1439) {
+              cleanBreakdown[`__live_end|${appName}`] = cMin;
+            }
+            if (!Number.isNaN(elMin) && elMin > 0) {
+              cleanBreakdown[`__live_elapsed|${appName}`] = elMin;
+            }
+            if (info.foreground || appName === incomingApp) {
+              cleanBreakdown[`__live_fg|${appName}`] = 1;
+            }
+            if (!cleanBreakdown[appName] || cleanBreakdown[appName] < 1) {
+              cleanBreakdown[appName] = 1;
+            }
+          }
         }
-        if (typeof act.currentAppElapsedMins === 'number' && act.currentAppElapsedMins > 0) {
-          cleanBreakdown[`__live_elapsed|${incomingApp}`] = Math.round(act.currentAppElapsedMins);
+
+        if (incomingApp) {
+          cleanBreakdown[`__live|${incomingApp}`] = nowEpochMin;
+          cleanBreakdown[`__live_fg|${incomingApp}`] = 1;
+          if (
+            typeof act.currentAppSinceMin === 'number' &&
+            act.currentAppSinceMin >= 0 &&
+            act.currentAppSinceMin <= 1439
+          ) {
+            cleanBreakdown[`__live_since|${incomingApp}`] = Math.round(act.currentAppSinceMin);
+          }
+          if (typeof act.currentAppElapsedMins === 'number' && act.currentAppElapsedMins > 0) {
+            cleanBreakdown[`__live_elapsed|${incomingApp}`] = Math.round(act.currentAppElapsedMins);
+          }
         }
       }
       if (typeof act.recentAppsCount === 'number' && act.recentAppsCount > 0) {

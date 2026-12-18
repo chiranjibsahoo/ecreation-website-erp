@@ -56,7 +56,7 @@ import org.json.JSONObject;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.7.2";
+    private static final String APP_VERSION = "1.7.3";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync_v2";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
@@ -522,9 +522,12 @@ public class BackgroundSyncService extends Service {
             if (raw != null && raw.contains("\"permissionRequired\":false")) {
                 dailyJson = raw;
                 String parsedCur = extractSimpleString(raw, "\"currentApp\":\"");
-                if (parsedCur != null) currentApp = parsedCur;
-                boolean appChanged = currentApp.length() > 0 && !currentApp.equals(lastUploadedCurrentApp);
-                if (force || appChanged || (isScreenInteractive() && actElapsed >= 30000L) || actElapsed >= STATIONARY_HEARTBEAT_MS) {
+                int laIdx = raw.indexOf("\"liveApps\":{");
+                int laEnd = laIdx >= 0 ? raw.indexOf("}}", laIdx) : -1;
+                String laSig = (laIdx >= 0 && laEnd > laIdx) ? raw.substring(laIdx, Math.min(raw.length(), laEnd + 2)) : "";
+                currentApp = (parsedCur != null ? parsedCur : "") + "#" + laSig.hashCode();
+                boolean appChanged = currentApp.length() > 2 && !currentApp.equals(lastUploadedCurrentApp);
+                if (force || appChanged || (isScreenInteractive() && actElapsed >= 20000L) || actElapsed >= STATIONARY_HEARTBEAT_MS) {
                     needActivity = true;
                 }
             }

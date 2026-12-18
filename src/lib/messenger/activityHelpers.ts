@@ -5,6 +5,15 @@ export interface AppTimingInfo {
   closeMin: number;
 }
 
+export interface LiveAppEntry {
+  name: string;
+  sinceMin: number | null;
+  endMin: number | null;
+  elapsedMins: number;
+  isForeground: boolean;
+  seenEpochMin: number;
+}
+
 export interface ParsedDailyUsage {
   /** Real per-app totals for the day (excludes __hHH|, __live|, __fo|, __lc| metadata keys) */
   apps: Record<string, number>;
@@ -17,7 +26,9 @@ export interface ParsedDailyUsage {
   currentAppSinceMin: number | null;
   /** Minutes elapsed in the currently open app session */
   currentAppElapsedMins: number;
-  /** Count of distinct apps active recently (last 15 minutes) */
+  /** All currently open / live apps right now (e.g. SecureComm, YouTube, Instagram simultaneously) */
+  liveApps: LiveAppEntry[];
+  /** Count of distinct apps active recently (last 10-15 minutes) */
   recentAppsCount: number;
   /** Per-app Open Time & Close Time (minute of day 0..1439) */
   timings: Record<string, AppTimingInfo>;
@@ -34,7 +45,9 @@ export interface WindowUsageResult {
 const HOURLY_KEY_RE = /^__h(\d{2})\|(.+)$/;
 const LIVE_KEY_RE = /^__live\|(.+)$/;
 const LIVE_SINCE_KEY_RE = /^__live_since\|(.+)$/;
+const LIVE_END_KEY_RE = /^__live_end\|(.+)$/;
 const LIVE_ELAPSED_KEY_RE = /^__live_elapsed\|(.+)$/;
+const LIVE_FG_KEY_RE = /^__live_fg\|(.+)$/;
 const FIRST_OPEN_KEY_RE = /^__fo\|(.+)$/;
 const LAST_CLOSE_KEY_RE = /^__lc\|(.+)$/;
 
@@ -62,8 +75,11 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
   let currentApp: string | null = null;
   let currentAppTs = -1;
   let recentAppsCount = 0;
+  const liveSeenMap: Record<string, number> = {};
   const liveSinceMap: Record<string, number> = {};
+  const liveEndMap: Record<string, number> = {};
   const liveElapsedMap: Record<string, number> = {};
+  const liveFgSet = new Set<string>();
   const usageAccessMissing = Boolean(raw && typeof raw === 'object' && Number(raw['__perm_missing']) === 1);
 
   if (!raw || typeof raw !== 'object') {
@@ -74,6 +90,7 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
       currentApp,
       currentAppSinceMin: null,
       currentAppElapsedMins: 0,
+      liveApps: [],
       recentAppsCount: 0,
       timings,
       usageAccessMissing: false
@@ -95,6 +112,15 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
       continue;
     }
 
+    const lendMatch = LIVE_END_KEY_RE.exec(key);
+    if (lendMatch) {
+      const mVal = Math.round(Number(val));
+      if (lendMatch[1].trim() && mVal >= 0 && mVal <= 1439) {
+        liveEndMap[lendMatch[1].trim()] = mVal;
+      }
+      continue;
+    }
+
     const leMatch = LIVE_ELAPSED_KEY_RE.exec(key);
     if (leMatch) {
       const eVal = Math.max(0, Math.round(Number(val) || 0));
@@ -102,13 +128,22 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
       continue;
     }
 
+    const fgMatch = LIVE_FG_KEY_RE.exec(key);
+    if (fgMatch) {
+      if (fgMatch[1].trim() && Number(val) === 1) liveFgSet.add(fgMatch[1].trim());
+      continue;
+    }
+
     const liveMatch = LIVE_KEY_RE.exec(key);
     if (liveMatch) {
       const ts = Number(val) || 0;
       const appName = liveMatch[1].trim();
-      if (appName && ts >= currentAppTs) {
-        currentAppTs = ts;
-        currentApp = appName;
+      if (appName) {
+        liveSeenMap[appName] = ts;
+        if (ts >= currentAppTs) {
+          currentAppTs = ts;
+          currentApp = appName;
+        }
       }
       continue;
     }
@@ -173,6 +208,37 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
     }
   }
 
+  for (const fgName of liveFgSet) {
+    currentApp = fgName;
+  }
+
+  const maxSeenEpoch = Math.max(0, ...Object.values(liveSeenMap));
+  const liveApps: LiveAppEntry[] = Object.entries(liveSeenMap)
+    .filter(([, seen]) => maxSeenEpoch === 0 || seen >= maxSeenEpoch - 10)
+    .map(([name, seenEpochMin]) => ({
+      name,
+      sinceMin:
+        typeof liveSinceMap[name] === 'number'
+          ? liveSinceMap[name]
+          : timings[name]?.openMin ?? null,
+      endMin:
+        typeof liveEndMap[name] === 'number'
+          ? liveEndMap[name]
+          : timings[name]?.closeMin ?? null,
+      elapsedMins:
+        typeof liveElapsedMap[name] === 'number' && liveElapsedMap[name] > 0
+          ? liveElapsedMap[name]
+          : 1,
+      isForeground: liveFgSet.size > 0 ? liveFgSet.has(name) : name === currentApp,
+      seenEpochMin
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.isForeground) - Number(a.isForeground) ||
+        b.seenEpochMin - a.seenEpochMin ||
+        (apps[b.name] || 0) - (apps[a.name] || 0)
+    );
+
   const currentAppSinceMin =
     currentApp && typeof liveSinceMap[currentApp] === 'number'
       ? liveSinceMap[currentApp]
@@ -191,7 +257,8 @@ export function parseAppBreakdown(raw?: Record<string, number> | null): ParsedDa
     currentApp,
     currentAppSinceMin,
     currentAppElapsedMins,
-    recentAppsCount: Math.max(recentAppsCount, Object.keys(apps).length > 0 ? 1 : 0),
+    liveApps,
+    recentAppsCount: Math.max(liveApps.length, recentAppsCount, Object.keys(apps).length > 0 ? 1 : 0),
     timings,
     usageAccessMissing
   };

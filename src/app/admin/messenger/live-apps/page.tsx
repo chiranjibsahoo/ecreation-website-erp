@@ -208,6 +208,47 @@ export default function AdminLiveAppsPage() {
     return Date.now() - Date.parse(todayRow.updated_at) <= 3 * 60_000;
   }, [todayRow]);
 
+  // All simultaneously open / live apps right now (e.g. SecureComm + YouTube + Instagram!)
+  const activeLiveApps = useMemo(() => {
+    if (parsedToday.liveApps.length > 0) {
+      return parsedToday.liveApps.map((la) => ({
+        ...la,
+        startTime: formatMinuteOfDay(la.sinceMin ?? parsedToday.timings[la.name]?.openMin),
+        endTime: isRecentlySynced && la.isForeground
+          ? 'Running Live'
+          : formatMinuteOfDay(la.endMin ?? parsedToday.timings[la.name]?.closeMin),
+        todayMins: parsedToday.apps[la.name] || Math.max(1, la.elapsedMins)
+      }));
+    }
+    if (liveOpenApp) {
+      const t = parsedToday.timings[liveOpenApp];
+      return [
+        {
+          name: liveOpenApp,
+          sinceMin: parsedToday.currentAppSinceMin ?? t?.openMin ?? null,
+          endMin: t?.closeMin ?? null,
+          elapsedMins: parsedToday.currentAppElapsedMins || 1,
+          isForeground: true,
+          seenEpochMin: 0,
+          startTime: formatMinuteOfDay(parsedToday.currentAppSinceMin ?? t?.openMin),
+          endTime: isRecentlySynced ? 'Running Live' : formatMinuteOfDay(t?.closeMin),
+          todayMins: parsedToday.apps[liveOpenApp] || 1
+        }
+      ];
+    }
+    return [];
+  }, [parsedToday, liveOpenApp, isRecentlySynced]);
+
+  const liveAppNamesSet = useMemo(
+    () => new Set(activeLiveApps.map((a) => a.name)),
+    [activeLiveApps]
+  );
+
+  const liveInfoByName = useMemo(
+    () => new Map(activeLiveApps.map((a) => [a.name, a])),
+    [activeLiveApps]
+  );
+
   // All tracked devices live snapshot (so Admin sees Karan, Karamveer, Sooraj, Archana simultaneously!)
   const allDeviceSnapshots = useMemo(() => {
     const trackedUsers = users.filter((u) => u.is_active && u.activity_tracking_enabled);
@@ -219,6 +260,26 @@ export default function AdminLiveAppsPage() {
       const sumApps = entries.reduce((acc, [, m]) => acc + m, 0);
       const totalMins = Math.max(row?.total_screen_minutes || 0, sumApps);
       const liveApp = parsed.currentApp || entries[0]?.[0] || null;
+      const liveAppsList =
+        parsed.liveApps.length > 0
+          ? parsed.liveApps.map((la) => ({
+              name: la.name,
+              elapsedMins: la.elapsedMins,
+              isForeground: la.isForeground,
+              startTime: formatMinuteOfDay(la.sinceMin ?? parsed.timings[la.name]?.openMin),
+              endTime: formatMinuteOfDay(la.endMin ?? parsed.timings[la.name]?.closeMin)
+            }))
+          : liveApp
+          ? [
+              {
+                name: liveApp,
+                elapsedMins: parsed.currentAppElapsedMins || 1,
+                isForeground: true,
+                startTime: formatMinuteOfDay(parsed.currentAppSinceMin ?? parsed.timings[liveApp]?.openMin),
+                endTime: formatMinuteOfDay(parsed.timings[liveApp]?.closeMin)
+              }
+            ]
+          : [];
       const liveTiming = liveApp ? parsed.timings[liveApp] : null;
       const syncAgeMs = row?.updated_at ? Date.now() - Date.parse(row.updated_at) : Infinity;
       const isLive = syncAgeMs <= 3 * 60_000;
@@ -227,10 +288,11 @@ export default function AdminLiveAppsPage() {
         user: u,
         row,
         liveApp,
+        liveAppsList,
         liveMins: liveApp ? parsed.apps[liveApp] || 0 : 0,
         liveSinceTime: formatMinuteOfDay(parsed.currentAppSinceMin),
         liveElapsedMins: parsed.currentAppElapsedMins || 0,
-        recentAppsCount: parsed.recentAppsCount || 0,
+        recentAppsCount: Math.max(liveAppsList.length, parsed.recentAppsCount || 0),
         startTime: formatMinuteOfDay(liveTiming?.openMin),
         totalMins,
         appCount,
@@ -245,15 +307,23 @@ export default function AdminLiveAppsPage() {
   const filteredTableApps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const base = q ? appSlices.filter((s) => s.name.toLowerCase().includes(q)) : appSlices;
-    // Pin the currently LIVE OPEN app to Row #1 so Admin immediately sees what user is busy on!
-    if (liveOpenApp && isRecentlySynced) {
-      const liveIdx = base.findIndex((s) => s.name === liveOpenApp);
-      if (liveIdx > 0) {
-        return [base[liveIdx], ...base.slice(0, liveIdx), ...base.slice(liveIdx + 1)];
+    // Pin ALL currently LIVE OPEN apps to the top rows so Admin sees SecureComm + YouTube + Instagram immediately!
+    if (isRecentlySynced && liveAppNamesSet.size > 0) {
+      const liveRows: typeof base = [];
+      const otherRows: typeof base = [];
+      for (const row of base) {
+        if (liveAppNamesSet.has(row.name)) liveRows.push(row);
+        else otherRows.push(row);
       }
+      liveRows.sort((a, b) => {
+        const ia = activeLiveApps.findIndex((x) => x.name === a.name);
+        const ib = activeLiveApps.findIndex((x) => x.name === b.name);
+        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+      });
+      return [...liveRows, ...otherRows];
     }
     return base;
-  }, [appSlices, searchQuery, liveOpenApp, isRecentlySynced]);
+  }, [appSlices, searchQuery, isRecentlySynced, liveAppNamesSet, activeLiveApps]);
 
   useEffect(() => {
     setTablePage(1);
@@ -313,7 +383,7 @@ export default function AdminLiveAppsPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.7.2" />
+      <MessengerSubNav version="1.7.3" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -433,7 +503,13 @@ export default function AdminLiveAppsPage() {
                       }`}
                     >
                       {snap.isLive && <span className="h-1.5 w-1.5 rounded-full bg-white animate-ping" />}
-                      {snap.isLive ? 'LIVE' : snap.liveApp ? 'IDLE' : 'NO SYNC'}
+                      {snap.isLive
+                        ? snap.liveAppsList.length > 1
+                          ? `${snap.liveAppsList.length} LIVE APPS`
+                          : 'LIVE'
+                        : snap.liveApp
+                        ? 'IDLE'
+                        : 'NO SYNC'}
                     </span>
                   </div>
 
@@ -448,25 +524,44 @@ export default function AdminLiveAppsPage() {
                     )}
                   </div>
 
+                  {snap.liveAppsList.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {snap.liveAppsList.slice(0, 4).map((la) => (
+                        <span
+                          key={la.name}
+                          title={`${la.name} • Live ${la.elapsedMins}m • Start: ${la.startTime} • End: ${la.isForeground && snap.isLive ? 'Running Live' : la.endTime}`}
+                          className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[9px] font-black ${
+                            snap.isLive
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-amber-100 text-amber-900'
+                          }`}
+                        >
+                          <span className={`h-1.5 w-1.5 rounded-full ${snap.isLive ? 'bg-white animate-pulse' : 'bg-amber-700'}`} />
+                          {la.name} ({la.elapsedMins}m)
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
                   <div className="mt-1.5 flex items-center justify-between text-[10px]">
                     {snap.usageAccessMissing ? (
                       <span className="font-bold text-rose-600">
                         Usage Access OFF on phone!
                       </span>
-                    ) : snap.installedVersion && snap.installedVersion !== '1.7.2' ? (
+                    ) : snap.installedVersion && snap.installedVersion !== '1.7.3' ? (
                       <span className="font-bold text-amber-700">
-                        v{snap.installedVersion} → Update APK to v1.7.2
+                        v{snap.installedVersion} → Update APK to v1.7.3
                       </span>
                     ) : snap.source === 'android_apk' ? (
                       <span className="font-semibold text-stone-600">
-                        {snap.liveElapsedMins > 0 ? `${snap.liveElapsedMins}m live` : `Start ${snap.startTime}`} • {snap.recentAppsCount || snap.appCount} active / {snap.appCount} today
+                        {snap.liveAppsList.length} open now • {snap.appCount} today
                       </span>
                     ) : snap.source === 'web_pwa' ? (
                       <span className="font-semibold text-amber-700">
                         Browser/iOS (SecureComm only)
                       </span>
                     ) : (
-                      <span className="text-stone-400">Waiting for v1.7.2 sync</span>
+                      <span className="text-stone-400">Waiting for v1.7.3 sync</span>
                     )}
                   </div>
                 </button>
@@ -494,14 +589,22 @@ export default function AdminLiveAppsPage() {
       <div className="mb-5 grid grid-cols-2 gap-3 sm:mb-6 lg:grid-cols-4">
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 shadow-2xs">
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-emerald-800">
-            <span>{isRecentlySynced ? 'Live Open App' : 'Last Active App'}</span>
+            <span>
+              {isRecentlySynced
+                ? `Live Open Apps (${activeLiveApps.length})`
+                : 'Last Active Apps'}
+            </span>
             <span className={`h-2.5 w-2.5 rounded-full ${isRecentlySynced ? 'bg-emerald-500 animate-ping' : 'bg-amber-500'}`} />
           </div>
           <p className="mt-1.5 truncate text-lg font-black text-emerald-950 sm:text-xl">
-            {liveOpenApp || 'No Activity'}
+            {activeLiveApps.length > 1
+              ? `${activeLiveApps.length} Apps Open Now`
+              : liveOpenApp || 'No Activity'}
           </p>
           <p className="mt-0.5 truncate text-[11px] font-semibold text-emerald-700">
-            {todayRow?.updated_at
+            {activeLiveApps.length > 0
+              ? activeLiveApps.map((a) => a.name).join(' • ')
+              : todayRow?.updated_at
               ? `Synced ${new Date(todayRow.updated_at).toLocaleTimeString([], {
                   hour: '2-digit',
                   minute: '2-digit'
@@ -576,61 +679,82 @@ export default function AdminLiveAppsPage() {
             </div>
 
             <div className="mt-4 rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-teal-50/60 p-4">
-              <p className="text-[10px] font-black uppercase tracking-widest text-emerald-800">
-                {isRecentlySynced ? 'Currently Open on Screen' : 'Last Detected Foreground App'}
-              </p>
-              <div className="mt-2 flex items-center justify-between gap-2">
-                <span className="text-xl font-black text-stone-950">
-                  {liveOpenApp || 'No App Synced Today'}
-                </span>
-                {liveOpenApp && (
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10px] font-black uppercase tracking-widest text-emerald-800">
+                  {isRecentlySynced
+                    ? `Currently Open on Screen (${activeLiveApps.length})`
+                    : `Last Detected Active Apps (${activeLiveApps.length})`}
+                </p>
+                {activeLiveApps.length > 0 && (
                   <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-black ${
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-black ${
                       isRecentlySynced
                         ? 'bg-emerald-600 text-white'
                         : 'bg-amber-200 text-amber-950'
                     }`}
                   >
                     <span className={`h-1.5 w-1.5 rounded-full ${isRecentlySynced ? 'bg-white animate-pulse' : 'bg-amber-700'}`} />
-                    {isRecentlySynced ? 'LIVE NOW' : 'LAST OPEN'}
+                    {isRecentlySynced ? `${activeLiveApps.length} LIVE GREEN` : 'LAST OPEN'}
                   </span>
                 )}
               </div>
-              {liveAppSlice && (
-                <div className="mt-2.5 grid grid-cols-3 gap-2 rounded-xl bg-white/80 p-2.5 text-center ring-1 ring-emerald-200/80">
-                  <div>
-                    <p className="text-[9px] font-bold uppercase tracking-wider text-stone-500">
-                      {isRecentlySynced && parsedToday.currentAppSinceMin !== null ? 'Live Since' : 'Start Time'}
-                    </p>
-                    <p className="mt-0.5 font-mono text-xs font-black text-emerald-900">
-                      {isRecentlySynced && parsedToday.currentAppSinceMin !== null
-                        ? formatMinuteOfDay(parsedToday.currentAppSinceMin)
-                        : liveAppSlice.openTime}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[9px] font-bold uppercase tracking-wider text-stone-500">
-                      {isRecentlySynced ? 'Open Duration' : 'End Time'}
-                    </p>
-                    <p className="mt-0.5 font-mono text-xs font-black text-emerald-700">
-                      {isRecentlySynced
-                        ? parsedToday.currentAppElapsedMins > 0
-                          ? `${parsedToday.currentAppElapsedMins}m live now`
-                          : 'Running Live'
-                        : liveAppSlice.closeTime}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[9px] font-bold uppercase tracking-wider text-stone-500">
-                      Today Used
-                    </p>
-                    <p className="mt-0.5 font-mono text-xs font-black text-red-600">
-                      {formatMins(liveAppSlice.mins)}
-                    </p>
-                  </div>
+
+              {activeLiveApps.length === 0 ? (
+                <p className="mt-2 text-lg font-black text-stone-950">No App Synced Today</p>
+              ) : (
+                <div className="mt-2.5 space-y-2">
+                  {activeLiveApps.map((la) => {
+                    const isFocused = hoveredApp === la.name || (!hoveredApp && la.isForeground);
+                    return (
+                      <div
+                        key={la.name}
+                        onMouseEnter={() => setHoveredApp(la.name)}
+                        onMouseLeave={() => setHoveredApp(null)}
+                        title={`${la.name} • Live ${la.elapsedMins}m • Start: ${la.startTime} • End: ${la.endTime}`}
+                        className={`rounded-xl border p-2.5 transition cursor-pointer ${
+                          isFocused
+                            ? 'border-emerald-700 bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-300'
+                            : 'border-emerald-400 bg-emerald-100/90 text-emerald-950 hover:bg-emerald-200/80'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className={`h-2 w-2 shrink-0 rounded-full ${isFocused ? 'bg-white animate-ping' : 'bg-emerald-600 animate-pulse'}`} />
+                            <span className="truncate text-sm font-black">{la.name}</span>
+                            <span
+                              className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-black uppercase ${
+                                isFocused
+                                  ? 'bg-white/25 text-white'
+                                  : 'bg-emerald-600 text-white'
+                              }`}
+                            >
+                              {la.isForeground ? 'ON SCREEN' : 'LIVE OPEN'}
+                            </span>
+                          </div>
+                          <span
+                            className={`shrink-0 font-mono text-xs font-black ${
+                              isFocused ? 'text-amber-200' : 'text-emerald-900'
+                            }`}
+                          >
+                            {la.elapsedMins}m live
+                          </span>
+                        </div>
+                        <div
+                          className={`mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono ${
+                            isFocused ? 'text-emerald-100' : 'text-emerald-800'
+                          }`}
+                        >
+                          <span>Start: <strong>{la.startTime}</strong></span>
+                          <span>End: <strong>{la.endTime}</strong></span>
+                          <span>Today: <strong>{formatMins(la.todayMins)}</strong></span>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600">
+
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600">
                 <span>
                   Device: <strong>{selectedUser?.display_name || '—'}</strong>
                   {selectedUser?.last_seen_at && (
@@ -647,7 +771,7 @@ export default function AdminLiveAppsPage() {
                 </span>
                 {parsedToday.recentAppsCount > 0 && (
                   <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-900">
-                    {parsedToday.recentAppsCount} active (15m) • {appSlices.length} today
+                    {activeLiveApps.length} live • {appSlices.length} today
                   </span>
                 )}
               </div>
@@ -667,7 +791,8 @@ export default function AdminLiveAppsPage() {
               ) : (
                 <div className="grid max-h-[340px] grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
                   {appSlices.map((slice) => {
-                    const isLiveChip = liveOpenApp === slice.name && isRecentlySynced;
+                    const liveEntry = liveInfoByName.get(slice.name);
+                    const isLiveChip = Boolean(liveEntry) && isRecentlySynced;
                     const isHovered = hoveredApp === slice.name;
                     return (
                       <button
@@ -676,6 +801,7 @@ export default function AdminLiveAppsPage() {
                         onMouseEnter={() => setHoveredApp(slice.name)}
                         onMouseLeave={() => setHoveredApp(null)}
                         onClick={() => setHoveredApp((prev) => (prev === slice.name ? null : slice.name))}
+                        title={`${slice.name} • Start: ${liveEntry?.startTime || slice.openTime} • End: ${isLiveChip && liveEntry ? liveEntry.endTime : slice.closeTime} • Live: ${liveEntry ? `${liveEntry.elapsedMins}m` : formatMins(slice.mins)}`}
                         className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
                           isHovered
                             ? 'border-stone-900 bg-stone-950 text-white shadow'
@@ -717,6 +843,38 @@ export default function AdminLiveAppsPage() {
                       </button>
                     );
                   })}
+                  {activeHoverSlice && (
+                    <div className="mt-2.5 rounded-xl border border-stone-800 bg-stone-950 p-3 text-xs text-white shadow">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-black text-amber-300">{activeHoverSlice.name}</span>
+                        <span className="font-mono font-black text-emerald-300">
+                          {liveInfoByName.get(activeHoverSlice.name)
+                            ? `${liveInfoByName.get(activeHoverSlice.name)!.elapsedMins}m live`
+                            : `${formatMins(activeHoverSlice.mins)} today`}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-stone-300">
+                        <span>
+                          Start:{' '}
+                          <strong className="text-white">
+                            {liveInfoByName.get(activeHoverSlice.name)?.startTime || activeHoverSlice.openTime}
+                          </strong>
+                        </span>
+                        <span>
+                          End:{' '}
+                          <strong className="text-white">
+                            {isRecentlySynced && liveInfoByName.get(activeHoverSlice.name)
+                              ? liveInfoByName.get(activeHoverSlice.name)!.endTime
+                              : activeHoverSlice.closeTime}
+                          </strong>
+                        </span>
+                        <span>
+                          Total Used:{' '}
+                          <strong className="text-red-400">{formatMins(activeHoverSlice.mins)}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -841,24 +999,26 @@ export default function AdminLiveAppsPage() {
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
                   {appSlices.map((slice) => {
                     const isActive = hoveredApp === slice.name;
-                    const isLiveSlice = liveOpenApp === slice.name && isRecentlySynced;
+                    const liveEntry = liveInfoByName.get(slice.name);
+                    const isLiveSlice = Boolean(liveEntry) && isRecentlySynced;
                     return (
                       <div
                         key={slice.name}
                         onMouseEnter={() => setHoveredApp(slice.name)}
                         onMouseLeave={() => setHoveredApp(null)}
                         onClick={() => setHoveredApp((prev) => (prev === slice.name ? null : slice.name))}
+                        title={`${slice.name} • Start: ${liveEntry?.startTime || slice.openTime} • End: ${isLiveSlice && liveEntry ? liveEntry.endTime : slice.closeTime} • Live: ${liveEntry ? `${liveEntry.elapsedMins}m` : formatMins(slice.mins)}`}
                         className={`flex cursor-pointer items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] transition ${
                           isActive
                             ? 'border-stone-900 bg-stone-950 text-white'
                             : isLiveSlice
-                            ? 'border-emerald-400 bg-emerald-50 text-emerald-950'
+                            ? 'border-emerald-600 bg-emerald-600 text-white shadow-xs'
                             : 'border-stone-100 bg-stone-50/80 text-stone-800 hover:bg-stone-100'
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
                           <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full"
+                            className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/50"
                             style={{ backgroundColor: slice.color }}
                           />
                           <span className="truncate font-bold">
@@ -867,7 +1027,7 @@ export default function AdminLiveAppsPage() {
                         </div>
                         <span
                           className={`shrink-0 font-mono font-black ${
-                            isActive ? 'text-red-300' : 'text-red-600'
+                            isActive ? 'text-red-300' : isLiveSlice ? 'text-white' : 'text-red-600'
                           }`}
                         >
                           {formatMins(slice.mins)}{' '}
@@ -928,12 +1088,18 @@ export default function AdminLiveAppsPage() {
                 </tr>
               ) : (
                 paginatedTableApps.map((app, idx) => {
-                  const isLiveApp = liveOpenApp === app.name;
+                  const liveEntry = liveInfoByName.get(app.name);
+                  const isLiveApp = Boolean(liveEntry);
                   const isCurrentlyBusy = isLiveApp && isRecentlySynced;
                   const serialNo = (safePage - 1) * TABLE_PAGE_SIZE + idx + 1;
+                  const displayStart = liveEntry?.startTime && liveEntry.startTime !== '—' ? liveEntry.startTime : app.openTime;
+                  const displayEnd = liveEntry?.endTime && liveEntry.endTime !== '—' ? liveEntry.endTime : app.closeTime;
                   return (
                     <tr
                       key={app.name}
+                      onMouseEnter={() => setHoveredApp(app.name)}
+                      onMouseLeave={() => setHoveredApp(null)}
+                      title={`${app.name} • Live ${liveEntry ? `${liveEntry.elapsedMins}m` : formatMins(app.mins)} • Start: ${displayStart} • End: ${isCurrentlyBusy ? (liveEntry?.isForeground ? 'Running Live' : displayEnd) : app.closeTime}`}
                       className={
                         isCurrentlyBusy
                           ? 'border-l-4 border-l-emerald-600 bg-gradient-to-r from-emerald-100/90 via-emerald-50/80 to-teal-50/60 hover:from-emerald-100'
@@ -964,22 +1130,22 @@ export default function AdminLiveAppsPage() {
                           </span>
                           {isCurrentlyBusy && (
                             <span className="rounded-md bg-emerald-600/15 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-emerald-800 ring-1 ring-emerald-500/40">
-                              Busy Here Now
+                              {liveEntry?.isForeground ? `Live Screen (${liveEntry.elapsedMins}m)` : `Open Live (${liveEntry?.elapsedMins || 1}m)`}
                             </span>
                           )}
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono font-bold text-emerald-800">
-                        {app.openTime}
+                        {displayStart}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono font-bold text-stone-700">
-                        {isCurrentlyBusy ? (
+                        {isCurrentlyBusy && liveEntry?.isForeground ? (
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600/15 px-2 py-0.5 font-black text-emerald-800">
                             <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-ping" />
                             Running Live
                           </span>
                         ) : (
-                          app.closeTime
+                          displayEnd
                         )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono font-black text-red-600">
@@ -1002,7 +1168,7 @@ export default function AdminLiveAppsPage() {
                         {isCurrentlyBusy ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1 text-[10px] font-black text-white shadow-sm ring-2 ring-emerald-300">
                             <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
-                            LIVE OPEN • BUSY
+                            LIVE • {liveEntry?.elapsedMins || 1}m
                           </span>
                         ) : isLiveApp ? (
                           <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
