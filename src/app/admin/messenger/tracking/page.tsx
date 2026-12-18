@@ -354,22 +354,19 @@ export default function AdminMessengerTrackingPage() {
   }, [selectedUserId, ringingAlert, dateFilter, loadTelemetry]);
 
   useEffect(() => {
-    const now = new Date();
-    const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-      now.getDate()
-    ).padStart(2, '0')}`;
+    const todayLocal = new Date(Date.now() + 19800_000).toISOString().slice(0, 10);
     setDateFilter(todayLocal);
     loadTelemetry('', todayLocal);
   }, [loadTelemetry]);
 
-  // Low-bandwidth live auto-refresh every 30s when enabled & tab is visible
+  // Low-bandwidth live auto-refresh every 10s when enabled & tab is visible
   useEffect(() => {
     if (!liveAutoRefresh || !selectedUserId) return;
     const t = setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadTelemetry(selectedUserId, dateFilter);
       }
-    }, 30000);
+    }, 10000);
     return () => clearInterval(t);
   }, [liveAutoRefresh, selectedUserId, dateFilter, loadTelemetry]);
 
@@ -505,7 +502,7 @@ export default function AdminMessengerTrackingPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.6.5" />
+      <MessengerSubNav version="1.7.4" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:p-4">
@@ -605,7 +602,7 @@ export default function AdminMessengerTrackingPage() {
             }`}
           >
             <Radio className={`h-3.5 w-3.5 shrink-0 ${liveAutoRefresh ? 'animate-pulse text-emerald-600' : ''}`} />
-            <span className="truncate">{liveAutoRefresh ? 'Live 30s' : 'Paused'}</span>
+            <span className="truncate">{liveAutoRefresh ? 'Live 10s' : 'Paused'}</span>
           </button>
 
           <Link

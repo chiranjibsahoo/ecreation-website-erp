@@ -56,7 +56,7 @@ import org.json.JSONObject;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.7.3";
+    private static final String APP_VERSION = "1.7.4";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync_v2";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
@@ -66,11 +66,12 @@ public class BackgroundSyncService extends Service {
     private static final int FOREGROUND_NOTIF_ID = 1001;
     private static final long ACTIVE_CHECK_INTERVAL_MS = 10000L;  // Check live app & messages every 10s when awake
     private static final long IDLE_CHECK_INTERVAL_MS = 30000L;    // Check messages every 30s when locked
-    private static final long GPS_MOVE_MIN_INTERVAL_MS = 60000L;  // Upload moving road trip waypoint every 60s
-    private static final long STATIONARY_HEARTBEAT_MS = 600000L;  // Upload every 10m when stationary/locked
-    private static final float MOVE_THRESHOLD_METERS = 35f;       // Moving if >= 35m from last uploaded GPS fix
+    private static final long GPS_MOVE_MIN_INTERVAL_MS = 20000L;  // Upload moving road trip waypoint every 20s
+    private static final long STATIONARY_HEARTBEAT_MS = 180000L;  // Upload every 3m when stationary/locked
+    private static final float MOVE_THRESHOLD_METERS = 20f;       // Moving if >= 20m from last uploaded GPS fix
 
     private volatile boolean running = false;
+    private volatile boolean locationListenerRegistered = false;
     private Thread workerThread;
     private String lastNotifiedAlertId = "";
     private String lastNotifiedMsgId = "";
@@ -294,6 +295,7 @@ public class BackgroundSyncService extends Service {
     }
 
     private void registerLocationUpdates() {
+        if (locationListenerRegistered) return;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
@@ -304,6 +306,7 @@ public class BackgroundSyncService extends Service {
             if (lm == null) return;
 
             passiveListener = new BgLocationListener(this);
+            locationListenerRegistered = true;
             new Handler(Looper.getMainLooper()).post(new RegisterLocTask(lm, passiveListener));
         } catch (Exception ignored) {
         }
@@ -326,10 +329,14 @@ public class BackgroundSyncService extends Service {
         public void run() {
             try {
                 if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 45000L, 15f, listener);
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 15000L, 10f, listener);
                 }
                 if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 45000L, 25f, listener);
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 20000L, 15f, listener);
+                }
+                try {
+                    lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 15000L, 10f, listener);
+                } catch (Exception ignored2) {
                 }
             } catch (Exception ignored) {
             }
@@ -496,6 +503,9 @@ public class BackgroundSyncService extends Service {
     }
 
     private void pushLiveGpsSmart(String cookie, boolean force) {
+        if (!locationListenerRegistered) {
+            registerLocationUpdates();
+        }
         Location loc = getBestLocation();
         long now = System.currentTimeMillis();
 
