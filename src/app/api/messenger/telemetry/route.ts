@@ -114,24 +114,38 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Multi-user Social Activity Report Mode (daily | weekly | monthly | total)
+    // Multi-user Social Activity Report Mode (today | yesterday | weekly | monthly | total | custom date)
     if (mode === 'report') {
-      let sinceIso: string | undefined;
-      // Use IST (UTC+05:30) date boundary so early-morning IST matches device local calendar day
       const istNow = new Date(Date.now() + 19800_000);
-      if (range === 'daily') {
-        sinceIso = istNow.toISOString().slice(0, 10);
+      const istTodayIso = istNow.toISOString().slice(0, 10);
+      let singleDate =
+        dateFilter && /^\d{4}-\d{2}-\d{2}$/.test(dateFilter) ? dateFilter : '';
+      let sinceIso: string | undefined;
+
+      if (singleDate) {
+        sinceIso = singleDate;
+      } else if (range === 'daily' || range === 'today') {
+        singleDate = istTodayIso;
+        sinceIso = singleDate;
+      } else if (range === 'yesterday') {
+        singleDate = new Date(istNow.getTime() - 86400_000).toISOString().slice(0, 10);
+        sinceIso = singleDate;
       } else if (range === 'weekly') {
-        const d = new Date(istNow.getTime() - 6 * 86400_000);
-        sinceIso = d.toISOString().slice(0, 10);
+        sinceIso = new Date(istNow.getTime() - 6 * 86400_000).toISOString().slice(0, 10);
       } else if (range === 'monthly') {
-        const d = new Date(istNow.getTime() - 29 * 86400_000);
-        sinceIso = d.toISOString().slice(0, 10);
+        sinceIso = new Date(istNow.getTime() - 29 * 86400_000).toISOString().slice(0, 10);
       }
-      const activities = await listAllDailyActivities(sinceIso, 500);
+
+      const rawActivities = await listAllDailyActivities(sinceIso, 500);
+      const activities = singleDate
+        ? rawActivities.filter((a) => a.activity_date === singleDate)
+        : rawActivities;
+
       return NextResponse.json({
-        range,
+        range: singleDate && dateFilter ? 'custom' : range,
+        activeDate: singleDate,
         sinceDate: sinceIso || 'all',
+        untilDate: singleDate || istTodayIso,
         users: registeredUsers,
         activities,
         storageHealth

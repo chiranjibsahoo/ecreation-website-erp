@@ -313,7 +313,7 @@ export default function AdminLiveAppsPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.7.0" />
+      <MessengerSubNav version="1.7.1" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -453,9 +453,9 @@ export default function AdminLiveAppsPage() {
                       <span className="font-bold text-rose-600">
                         Usage Access OFF on phone!
                       </span>
-                    ) : snap.installedVersion && snap.installedVersion !== '1.7.0' ? (
+                    ) : snap.installedVersion && snap.installedVersion !== '1.7.1' ? (
                       <span className="font-bold text-amber-700">
-                        v{snap.installedVersion} → Update APK to v1.7.0
+                        v{snap.installedVersion} → Update APK to v1.7.1
                       </span>
                     ) : snap.source === 'android_apk' ? (
                       <span className="font-semibold text-stone-600">
@@ -466,7 +466,7 @@ export default function AdminLiveAppsPage() {
                         Browser/iOS (SecureComm only)
                       </span>
                     ) : (
-                      <span className="text-stone-400">Waiting for v1.7.0 sync</span>
+                      <span className="text-stone-400">Waiting for v1.7.1 sync</span>
                     )}
                   </div>
                 </button>

@@ -20,7 +20,7 @@ import {
 import { MessengerSubNav } from '@/components/admin/MessengerSubNav';
 import { formatMinuteOfDay, parseAppBreakdown } from '@/lib/messenger/activityHelpers';
 
-type ReportRange = 'weekly' | 'monthly' | 'total';
+type ReportRange = 'today' | 'yesterday' | 'weekly' | 'monthly' | 'total';
 
 interface ReportUser {
   id: string;
@@ -76,6 +76,8 @@ function formatMins(mins: number): string {
 
 export default function AdminSocialActivityReportPage() {
   const [range, setRange] = useState<ReportRange>('weekly');
+  const [customDate, setCustomDate] = useState('');
+  const [dateWindow, setDateWindow] = useState<{ since: string; until: string }>({ since: '', until: '' });
   const [users, setUsers] = useState<ReportUser[]>([]);
   const [activities, setActivities] = useState<DailyActivityRow[]>([]);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
@@ -90,17 +92,19 @@ export default function AdminSocialActivityReportPage() {
   } | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const loadReport = useCallback(async (targetRange: ReportRange) => {
+  const loadReport = useCallback(async (targetRange: ReportRange, targetDate = '') => {
     setLoading(true);
     try {
-      const res = await fetch(
-        `/api/messenger/telemetry?mode=report&range=${encodeURIComponent(targetRange)}`,
-        { cache: 'no-store' }
-      );
+      const params = new URLSearchParams({ mode: 'report', range: targetRange });
+      if (targetDate) params.set('date', targetDate);
+      const res = await fetch(`/api/messenger/telemetry?${params.toString()}`, {
+        cache: 'no-store'
+      });
       if (!res.ok) return;
       const data = await res.json();
       setUsers(data.users || []);
       setActivities(data.activities || []);
+      setDateWindow({ since: data.sinceDate || '', until: data.untilDate || '' });
       setStorageWarning(data.storageHealth?.warning || null);
     } finally {
       setLoading(false);
@@ -108,17 +112,17 @@ export default function AdminSocialActivityReportPage() {
   }, []);
 
   useEffect(() => {
-    loadReport(range);
-  }, [range, loadReport]);
+    loadReport(range, customDate);
+  }, [range, customDate, loadReport]);
 
   useEffect(() => {
     const t = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        loadReport(range);
+        loadReport(range, customDate);
       }
     }, 30000);
     return () => clearInterval(t);
-  }, [range, loadReport]);
+  }, [range, customDate, loadReport]);
 
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 
@@ -140,7 +144,7 @@ export default function AdminSocialActivityReportPage() {
       .sort((a, b) => b.activity_date.localeCompare(a.activity_date));
   }, [activities, selectedUserId, searchQuery, userMap]);
 
-  // Daily Bar Graph Series (Weekly = up to 7 days, Monthly = up to 30 days)
+  // Daily Bar Graph Series (Always populates all 7 rolling days up to Today IST for Weekly!)
   const dailySeries = useMemo(() => {
     const byDate = new Map<string, { date: string; totalMins: number; apps: Record<string, number> }>();
     for (const row of filteredRows) {
@@ -156,24 +160,40 @@ export default function AdminSocialActivityReportPage() {
       }
       byDate.set(row.activity_date, existing);
     }
-    const maxBars = range === 'weekly' ? 7 : range === 'monthly' ? 30 : 30;
+
+    // Ensure rolling 7 calendar days ending Today IST always render on the X-axis when Weekly is selected
+    if (!customDate && range === 'weekly') {
+      const endIso = dateWindow.until || new Date(Date.now() + 19800_000).toISOString().slice(0, 10);
+      const endMs = Date.parse(`${endIso}T00:00:00.000Z`);
+      if (!Number.isNaN(endMs)) {
+        for (let i = 6; i >= 0; i--) {
+          const dStr = new Date(endMs - i * 86400_000).toISOString().slice(0, 10);
+          if (!byDate.has(dStr)) {
+            byDate.set(dStr, { date: dStr, totalMins: 0, apps: {} });
+          }
+        }
+      }
+    }
+
+    const maxBars = range === 'weekly' && !customDate ? 7 : range === 'monthly' && !customDate ? 30 : 30;
     return Array.from(byDate.values())
       .map((d) => {
         const top = Object.entries(d.apps).sort((a, b) => b[1] - a[1])[0];
         return {
           ...d,
-          topApp: top ? `${top[0]} (${formatMins(top[1])})` : '—'
+          topApp: top ? `${top[0]} (${formatMins(top[1])})` : 'No device sync'
         };
       })
       .sort((a, b) => a.date.localeCompare(b.date))
       .slice(-maxBars);
-  }, [filteredRows, range]);
+  }, [filteredRows, range, customDate, dateWindow.until]);
 
   // Header KPIs
   const kpis = useMemo(() => {
     const totalMins = filteredRows.reduce((acc, r) => acc + (r.total_screen_minutes || 0), 0);
+    const activeDaysCount = dailySeries.filter((d) => d.totalMins > 0).length;
     const avgDailyMins =
-      dailySeries.length > 0 ? Math.round(totalMins / dailySeries.length) : 0;
+      activeDaysCount > 0 ? Math.round(totalMins / activeDaysCount) : 0;
     const peakDay =
       dailySeries.length > 0
         ? dailySeries.reduce((best, cur) => (cur.totalMins > best.totalMins ? cur : best), dailySeries[0])
@@ -215,7 +235,7 @@ export default function AdminSocialActivityReportPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.7.0" />
+      <MessengerSubNav version="1.7.1" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -252,7 +272,7 @@ export default function AdminSocialActivityReportPage() {
             </Link>
             <button
               type="button"
-              onClick={() => loadReport(range)}
+              onClick={() => loadReport(range, customDate)}
               className="inline-flex items-center gap-1.5 rounded-xl bg-stone-950 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-stone-800 cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -261,15 +281,15 @@ export default function AdminSocialActivityReportPage() {
           </div>
         </div>
 
-        {/* Search + User Filter + Weekly/Monthly/All Tabs */}
+        {/* Search + User Filter + Today/Yesterday/Weekly/Monthly/All Tabs + Custom Date Picker */}
         <div className="grid grid-cols-1 gap-3 border-t border-stone-100 pt-3.5 lg:grid-cols-12">
-          <div className="relative lg:col-span-5">
+          <div className="relative lg:col-span-4">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search user name, date (YYYY-MM-DD), or app (Instagram, Meesho)..."
+              placeholder="Search user name, date, or app..."
               className="w-full rounded-xl border border-stone-200 bg-stone-50 py-2 pl-9 pr-3 text-xs text-stone-900 outline-none focus:border-violet-600 focus:bg-white"
             />
           </div>
@@ -290,20 +310,25 @@ export default function AdminSocialActivityReportPage() {
             </select>
           </div>
 
-          <div className="flex items-center gap-1.5 lg:col-span-4 lg:justify-end">
+          <div className="flex flex-wrap items-center gap-1.5 lg:col-span-5 lg:justify-end">
             {(
               [
+                { id: 'today', label: 'Today' },
+                { id: 'yesterday', label: 'Yesterday' },
                 { id: 'weekly', label: 'Weekly (7d)' },
-                { id: 'monthly', label: 'Monthly (30d)' },
-                { id: 'total', label: 'All Time' }
+                { id: 'monthly', label: 'Monthly' },
+                { id: 'total', label: 'All' }
               ] as { id: ReportRange; label: string }[]
             ).map((opt) => (
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setRange(opt.id)}
-                className={`rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${
-                  range === opt.id
+                onClick={() => {
+                  setCustomDate('');
+                  setRange(opt.id);
+                }}
+                className={`rounded-xl px-2.5 py-2 text-xs font-bold transition cursor-pointer ${
+                  !customDate && range === opt.id
                     ? 'bg-violet-700 text-white shadow-xs'
                     : 'bg-stone-100 text-stone-700 hover:bg-violet-50'
                 }`}
@@ -311,6 +336,27 @@ export default function AdminSocialActivityReportPage() {
                 {opt.label}
               </button>
             ))}
+
+            <div className="flex items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2 py-1">
+              <Calendar className="h-3.5 w-3.5 shrink-0 text-violet-600" />
+              <input
+                type="date"
+                value={customDate}
+                onChange={(e) => setCustomDate(e.target.value)}
+                aria-label="Custom date filter"
+                className="bg-transparent text-xs font-bold text-stone-900 outline-none"
+              />
+              {customDate && (
+                <button
+                  type="button"
+                  onClick={() => setCustomDate('')}
+                  title="Clear custom date"
+                  className="rounded-md p-0.5 text-stone-500 hover:bg-stone-200 hover:text-stone-900 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -368,7 +414,19 @@ export default function AdminSocialActivityReportPage() {
           <div>
             <h2 className="flex items-center gap-2 text-sm font-black text-stone-950">
               <Activity className="h-4 w-4 text-violet-600" />
-              Day-by-Day Screen Time Graph ({range === 'weekly' ? 'Weekly — Last 7 Days' : range === 'monthly' ? 'Monthly — Last 30 Days' : 'All Time'})
+              Day-by-Day Screen Time Graph (
+              {customDate
+                ? `Custom Date: ${customDate}`
+                : range === 'today'
+                ? `Today (${dateWindow.until || 'Today'})`
+                : range === 'yesterday'
+                ? `Yesterday (${dateWindow.until || 'Yesterday'})`
+                : range === 'weekly'
+                ? `Weekly (${dateWindow.since || 'Last 7d'} → ${dateWindow.until || 'Today'})`
+                : range === 'monthly'
+                ? `Monthly (${dateWindow.since || 'Last 30d'} → ${dateWindow.until || 'Today'})`
+                : 'All Time'}
+              )
             </h2>
             <p className="text-[11px] text-stone-500">
               Hover any day bar to see total screen time and top app used on that day
@@ -406,9 +464,11 @@ export default function AdminSocialActivityReportPage() {
                       {formatMins(day.totalMins)}
                     </span>
                     <div
-                      style={{ height: `${heightPct}%` }}
+                      style={{ height: day.totalMins > 0 ? `${heightPct}%` : '6%' }}
                       className={`w-full max-w-[40px] rounded-t-xl transition-all ${
-                        isHovered
+                        day.totalMins === 0
+                          ? 'bg-stone-200 border border-dashed border-stone-300'
+                          : isHovered
                           ? 'bg-gradient-to-t from-violet-700 via-violet-500 to-amber-400 ring-2 ring-amber-400'
                           : 'bg-gradient-to-t from-[#075E54] via-emerald-500 to-teal-400'
                       }`}

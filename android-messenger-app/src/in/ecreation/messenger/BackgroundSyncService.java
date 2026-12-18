@@ -56,7 +56,7 @@ import org.json.JSONObject;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.7.0";
+    private static final String APP_VERSION = "1.7.1";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync_v2";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
@@ -336,10 +336,14 @@ public class BackgroundSyncService extends Service {
         }
     }
 
+    private static boolean hasValidSessionCookie(String cookie) {
+        return cookie != null && (cookie.contains("ecreation_msg_token") || cookie.contains("ecreation_messenger_session"));
+    }
+
     private String getSessionCookie() {
         try {
             String live = CookieManager.getInstance().getCookie(BASE_URL);
-            if (live != null && live.contains("ecreation_messenger_session")) {
+            if (hasValidSessionCookie(live)) {
                 SharedPreferences prefs = getSharedPreferences("ecreation_sync", MODE_PRIVATE);
                 prefs.edit().putString("session_cookie", live).apply();
                 return live;
@@ -422,8 +426,9 @@ public class BackgroundSyncService extends Service {
                     wl.acquire(8000L);
                 }
                 String cookie = svc.getSessionCookie();
-                if (cookie != null && cookie.contains("ecreation_messenger_session")) {
+                if (hasValidSessionCookie(cookie)) {
                     svc.pollSignalsAndMessages(cookie);
+                    svc.pushLiveGpsSmart(cookie, false);
                 }
             } catch (Exception ignored) {
             } finally {
@@ -452,7 +457,7 @@ public class BackgroundSyncService extends Service {
             while (svc.running) {
                 try {
                     String cookie = svc.getSessionCookie();
-                    if (cookie != null && cookie.contains("ecreation_messenger_session")) {
+                    if (hasValidSessionCookie(cookie)) {
                         // 1. Always check for new messages & Admin GPS alerts (15s when awake, 30s when locked)
                         svc.pollSignalsAndMessages(cookie);
                         // 2. Sync OTA notification tone if updated on server (every 10 mins)
