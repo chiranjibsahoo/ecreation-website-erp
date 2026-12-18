@@ -28,8 +28,10 @@ interface ReportUser {
   login_id: string;
   mobile_number: string;
   device_type: string;
+  installed_version?: string;
   activity_tracking_enabled: boolean;
   is_active: boolean;
+  last_seen_at?: string | null;
 }
 
 interface DailyActivityRow {
@@ -235,7 +237,7 @@ export default function AdminSocialActivityReportPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.7.1" />
+      <MessengerSubNav version="1.7.2" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -520,8 +522,43 @@ export default function AdminSocialActivityReportPage() {
                 </tr>
               ) : filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-stone-500">
-                    No records found for this filter.
+                  <td colSpan={7} className="px-4 py-8 text-center">
+                    <p className="text-xs font-bold text-stone-700">
+                      No social activity records uploaded for this date filter yet.
+                    </p>
+                    <p className="mt-1 text-[11px] text-stone-500">
+                      Ensure the phone has updated to <strong>APK v1.7.2</strong> and opened SecureComm once so background sync starts.
+                    </p>
+                    {users.filter((u) => u.is_active && u.activity_tracking_enabled).length > 0 && (
+                      <div className="mx-auto mt-3 flex max-w-2xl flex-wrap items-center justify-center gap-2">
+                        {users
+                          .filter((u) => u.is_active && u.activity_tracking_enabled)
+                          .map((u) => (
+                            <span
+                              key={u.id}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-[11px] text-stone-700"
+                            >
+                              <strong className="text-stone-950">{u.display_name}</strong>
+                              <span className="text-stone-400">•</span>
+                              <span>
+                                {u.installed_version ? `v${u.installed_version}` : 'Old/Web'}
+                              </span>
+                              <span className="text-stone-400">•</span>
+                              <span className="font-mono text-[10px] text-amber-800">
+                                Last seen:{' '}
+                                {u.last_seen_at
+                                  ? new Date(u.last_seen_at).toLocaleString([], {
+                                      month: 'short',
+                                      day: 'numeric',
+                                      hour: '2-digit',
+                                      minute: '2-digit'
+                                    })
+                                  : 'Never'}
+                              </span>
+                            </span>
+                          ))}
+                      </div>
+                    )}
                   </td>
                 </tr>
               ) : (

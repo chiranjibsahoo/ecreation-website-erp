@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import org.json.JSONObject;
+
 /**
  * Shared Android UsageEvents tracker used by both MainActivity (foreground)
  * and BackgroundSyncService (24/7 background) to report the exact live open app
@@ -115,7 +117,7 @@ public class UsageTracker {
             ApplicationInfo info = pm.getApplicationInfo(pkg, 0);
             CharSequence label = pm.getApplicationLabel(info);
             if (label != null && label.length() > 0) {
-                String clean = label.toString().replace("\"", "").trim();
+                String clean = label.toString().replaceAll("[\\\\\"\\n\\r\\t\\u0000-\\u001F]", " ").replaceAll("\\s+", " ").trim();
                 if (clean.length() > 0) return clean;
             }
         } catch (Exception ignored) {
@@ -444,30 +446,29 @@ public class UsageTracker {
                 }
             }
 
-            StringBuilder sb = new StringBuilder();
-            sb.append("{\"permissionRequired\":false,\"date\":\"").append(todayLocalDate).append("\"");
-            sb.append(",\"source\":\"android_apk\"");
-            sb.append(",\"totalScreenMinutes\":").append(Math.max(0, Math.round(grandTotalMs / 60000.0)));
-            sb.append(",\"recentAppsCount\":").append(Math.max(recent15mCount, totalsMs.size() > 0 ? 1 : 0));
+            JSONObject root = new JSONObject();
+            root.put("permissionRequired", false);
+            root.put("date", todayLocalDate);
+            root.put("source", "android_apk");
+            root.put("totalScreenMinutes", Math.max(0, Math.round(grandTotalMs / 60000.0)));
+            root.put("recentAppsCount", Math.max(recent15mCount, totalsMs.size() > 0 ? 1 : 0));
             if (latestForegroundApp.length() > 0) {
-                sb.append(",\"currentApp\":\"").append(latestForegroundApp.replace("\"", "")).append("\"");
+                root.put("currentApp", latestForegroundApp);
                 if (currentAppSinceMin >= 0) {
-                    sb.append(",\"currentAppSinceMin\":").append(currentAppSinceMin);
-                    sb.append(",\"currentAppElapsedMins\":").append(currentAppElapsedMins);
+                    root.put("currentAppSinceMin", currentAppSinceMin);
+                    root.put("currentAppElapsedMins", currentAppElapsedMins);
                 }
             }
-            sb.append(",\"appBreakdown\":{");
-            boolean first = true;
+
+            JSONObject appObj = new JSONObject();
             for (Map.Entry<String, Long> entry : totalsMs.entrySet()) {
                 long msVal = entry.getValue();
                 long mins = msVal >= 15000L ? Math.max(1L, Math.round(msVal / 60000.0)) : 0L;
-                if (mins <= 0) continue;
-                if (!first) sb.append(",");
-                first = false;
-                sb.append("\"").append(entry.getKey().replace("\"", "")).append("\":").append(mins);
+                if (mins > 0) appObj.put(entry.getKey(), mins);
             }
-            sb.append("},\"appTimings\":{");
-            boolean firstTiming = true;
+            root.put("appBreakdown", appObj);
+
+            JSONObject timingsObj = new JSONObject();
             for (Map.Entry<String, Long> entry : totalsMs.entrySet()) {
                 String k = entry.getKey();
                 Integer fo = firstOpenMin.get(k);
@@ -475,29 +476,27 @@ public class UsageTracker {
                 if (fo == null && lc == null) continue;
                 int oVal = fo != null ? fo : lc;
                 int cVal = lc != null ? lc : fo;
-                if (!firstTiming) sb.append(",");
-                firstTiming = false;
-                sb.append("\"").append(k.replace("\"", "")).append("\":{\"openMin\":").append(oVal).append(",\"closeMin\":").append(cVal).append("}");
+                JSONObject pair = new JSONObject();
+                pair.put("openMin", oVal);
+                pair.put("closeMin", cVal);
+                timingsObj.put(k, pair);
             }
-            sb.append("},\"hourlyBreakdown\":{");
-            boolean firstHr = true;
+            root.put("appTimings", timingsObj);
+
+            JSONObject hourlyObj = new JSONObject();
             for (Map.Entry<Integer, Map<String, Long>> hrEntry : hourlyMs.entrySet()) {
-                StringBuilder hrSb = new StringBuilder();
-                boolean firstApp = true;
+                JSONObject hrMapObj = new JSONObject();
                 for (Map.Entry<String, Long> appEntry : hrEntry.getValue().entrySet()) {
                     long mins = Math.round(appEntry.getValue() / 60000.0);
-                    if (mins <= 0) continue;
-                    if (!firstApp) hrSb.append(",");
-                    firstApp = false;
-                    hrSb.append("\"").append(appEntry.getKey().replace("\"", "")).append("\":").append(mins);
+                    if (mins > 0) hrMapObj.put(appEntry.getKey(), mins);
                 }
-                if (firstApp) continue;
-                if (!firstHr) sb.append(",");
-                firstHr = false;
-                sb.append("\"").append(hrEntry.getKey()).append("\":{").append(hrSb.toString()).append("}");
+                if (hrMapObj.length() > 0) {
+                    hourlyObj.put(String.valueOf(hrEntry.getKey()), hrMapObj);
+                }
             }
-            sb.append("}}");
-            return sb.toString();
+            root.put("hourlyBreakdown", hourlyObj);
+
+            return root.toString();
         } catch (Exception e) {
             return "{\"permissionRequired\":false,\"totalScreenMinutes\":0,\"appBreakdown\":{},\"hourlyBreakdown\":{}}";
         }

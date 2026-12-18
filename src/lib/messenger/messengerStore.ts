@@ -127,7 +127,7 @@ export interface MessengerSettingsRecord {
 
 export const MESSENGER_APK_PATH = '/downloads/ecreation-messenger.apk';
 export const MESSENGER_MANIFEST_PATH = '/messenger-manifest.webmanifest';
-export const CURRENT_RELEASE_VERSION = '1.7.1';
+export const CURRENT_RELEASE_VERSION = '1.7.2';
 
 export function compareSemver(a: string, b: string): number {
   const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -185,7 +185,7 @@ export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   allow_group_merge: true,
   max_file_mb: 10,
   release_notes:
-    'v1.7.1 — Critical Android Background Service Cookie Fix (ecreation_msg_token) + Instant 24/7 Notification Bar, Background Instagram/YouTube Live Tracking, Hanuman Sound & Daily Auto-Reports.',
+    'v1.7.2 — Hardened JSONObject UsageTracker (Prevents Special-Char App Labels Breaking Daily Sync), Cookie Fix (ecreation_msg_token) & Today/Custom Date Reports.',
   updated_at: '2026-12-12T00:00:00.000Z'
 };
 
