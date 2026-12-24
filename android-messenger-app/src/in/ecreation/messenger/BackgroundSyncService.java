@@ -56,7 +56,7 @@ import org.json.JSONObject;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.7.6";
+    private static final String APP_VERSION = "1.7.7";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync_v2";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
@@ -66,9 +66,9 @@ public class BackgroundSyncService extends Service {
     private static final int FOREGROUND_NOTIF_ID = 1001;
     private static final long ACTIVE_CHECK_INTERVAL_MS = 10000L;  // Check live app & messages every 10s when awake
     private static final long IDLE_CHECK_INTERVAL_MS = 30000L;    // Check messages every 30s when locked
-    private static final long GPS_MOVE_MIN_INTERVAL_MS = 20000L;  // Upload moving road trip waypoint every 20s
-    private static final long STATIONARY_HEARTBEAT_MS = 180000L;  // Upload every 3m when stationary/locked
-    private static final float MOVE_THRESHOLD_METERS = 20f;       // Moving if >= 20m from last uploaded GPS fix
+    private static final long GPS_MOVE_MIN_INTERVAL_MS = 15000L;  // Upload moving road trip waypoint every 15s
+    private static final long STATIONARY_HEARTBEAT_MS = 120000L;  // Upload every 2m when stationary/locked
+    private static final float MOVE_THRESHOLD_METERS = 15f;       // Moving if >= 15m from last uploaded GPS fix
 
     private volatile boolean running = false;
     private volatile boolean locationListenerRegistered = false;
@@ -326,16 +326,23 @@ public class BackgroundSyncService extends Service {
         private final LocationListener listener;
         RegisterLocTask(LocationManager l, LocationListener ll) { this.lm = l; this.listener = ll; }
         @Override
+        @SuppressWarnings("deprecation")
         public void run() {
             try {
+                try {
+                    if (lm.getAllProviders().contains("fused") && lm.isProviderEnabled("fused")) {
+                        lm.requestLocationUpdates("fused", 12000L, 10f, listener);
+                    }
+                } catch (Exception ignoredFused) {
+                }
                 if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 15000L, 10f, listener);
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 12000L, 10f, listener);
                 }
                 if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 20000L, 15f, listener);
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 15000L, 15f, listener);
                 }
                 try {
-                    lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 15000L, 10f, listener);
+                    lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 12000L, 10f, listener);
                 } catch (Exception ignored2) {
                 }
             } catch (Exception ignored) {
@@ -373,6 +380,7 @@ public class BackgroundSyncService extends Service {
             if (lm == null) return best;
 
             String[] providers = new String[] {
+                    "fused",
                     LocationManager.GPS_PROVIDER,
                     LocationManager.NETWORK_PROVIDER,
                     LocationManager.PASSIVE_PROVIDER
@@ -390,6 +398,44 @@ public class BackgroundSyncService extends Service {
         } catch (Exception ignored) {
         }
         return best;
+    }
+
+    private void nudgeActiveLocationIfStale(Location currentBest, long nowMs) {
+        if (currentBest != null && (nowMs - currentBest.getTime()) <= 20000L) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                boolean coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                if (!fine && !coarse) return;
+            }
+            LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null || passiveListener == null) return;
+            new Handler(Looper.getMainLooper()).post(new SingleFixTask(lm, passiveListener));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static class SingleFixTask implements Runnable {
+        private final LocationManager lm;
+        private final LocationListener listener;
+        SingleFixTask(LocationManager l, LocationListener ll) { this.lm = l; this.listener = ll; }
+        @Override
+        @SuppressWarnings("deprecation")
+        public void run() {
+            try {
+                if (lm.getAllProviders().contains("fused") && lm.isProviderEnabled("fused")) {
+                    lm.requestSingleUpdate("fused", listener, Looper.getMainLooper());
+                    return;
+                }
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    lm.requestSingleUpdate(LocationManager.NETWORK_PROVIDER, listener, Looper.getMainLooper());
+                }
+                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    lm.requestSingleUpdate(LocationManager.GPS_PROVIDER, listener, Looper.getMainLooper());
+                }
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private int getBatteryPct() {
@@ -508,6 +554,8 @@ public class BackgroundSyncService extends Service {
         }
         Location loc = getBestLocation();
         long now = System.currentTimeMillis();
+        nudgeActiveLocationIfStale(loc, now);
+        loc = getBestLocation();
 
         boolean needGps = false;
         if (loc != null) {

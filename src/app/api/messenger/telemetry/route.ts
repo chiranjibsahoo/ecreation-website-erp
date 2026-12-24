@@ -169,7 +169,7 @@ export async function GET(req: NextRequest) {
     }
 
     const [gpsLogs, dailyActivities] = await Promise.all([
-      listGpsLogs(targetId, dateFilter, 800),
+      listGpsLogs(targetId, dateFilter, 1500),
       listDailyActivities(targetId, 14)
     ]);
 

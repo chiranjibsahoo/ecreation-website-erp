@@ -100,17 +100,21 @@ export function LiveRouteTrailMap({ deviceName, pointsDesc, stops }: LiveRouteTr
   }, [pointsDesc]);
 
   const [cursorIdx, setCursorIdx] = useState<number>(0);
+  const [followLive, setFollowLive] = useState<boolean>(true);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<1 | 2 | 4>(1);
   const [showStops, setShowStops] = useState(true);
   const [mapReady, setMapReady] = useState(false);
 
-  // Snap to latest live point whenever new points arrive (unless actively playing replay)
+  const latestPointId = ascPoints[ascPoints.length - 1]?.id || '';
+  const latestPointRecordedAt = ascPoints[ascPoints.length - 1]?.recorded_at || '';
+
+  // Snap to latest live point whenever a new coordinate arrives (works even at 800/1500 cap!)
   useEffect(() => {
-    if (!isPlaying && ascPoints.length > 0) {
+    if (!isPlaying && followLive && ascPoints.length > 0) {
       setCursorIdx(ascPoints.length - 1);
     }
-  }, [ascPoints.length, isPlaying]);
+  }, [latestPointId, latestPointRecordedAt, ascPoints.length, isPlaying, followLive]);
 
   // Animated vehicle replay loop
   useEffect(() => {
@@ -308,6 +312,11 @@ export function LiveRouteTrailMap({ deviceName, pointsDesc, stops }: LiveRouteTr
 
   const handleRecenterVehicle = () => {
     const map = mapRef.current;
+    setIsPlaying(false);
+    setFollowLive(true);
+    if (ascPoints.length > 0) {
+      setCursorIdx(ascPoints.length - 1);
+    }
     if (!map || !currentPt) return;
     map.setView([currentPt.lat, currentPt.lng], 16, { animate: true });
   };
@@ -348,6 +357,7 @@ export function LiveRouteTrailMap({ deviceName, pointsDesc, stops }: LiveRouteTr
                   if (!isPlaying && safeIdx >= ascPoints.length - 1) {
                     setCursorIdx(0);
                   }
+                  setFollowLive(false);
                   setIsPlaying((p) => !p);
                 }}
                 title={isPlaying ? 'Pause Route Replay' : 'Play Moving Route Replay'}
@@ -391,6 +401,7 @@ export function LiveRouteTrailMap({ deviceName, pointsDesc, stops }: LiveRouteTr
                 type="button"
                 onClick={() => {
                   setIsPlaying(false);
+                  setFollowLive(false);
                   setCursorIdx((i) => Math.max(0, i - 1));
                 }}
                 className="rounded-lg bg-white p-1.5 text-stone-700 ring-1 ring-stone-200 hover:bg-stone-100 cursor-pointer"
@@ -402,7 +413,11 @@ export function LiveRouteTrailMap({ deviceName, pointsDesc, stops }: LiveRouteTr
                 type="button"
                 onClick={() => {
                   setIsPlaying(false);
-                  setCursorIdx((i) => Math.min(ascPoints.length - 1, i + 1));
+                  setCursorIdx((i) => {
+                    const next = Math.min(ascPoints.length - 1, i + 1);
+                    if (next >= ascPoints.length - 1) setFollowLive(true);
+                    return next;
+                  });
                 }}
                 className="rounded-lg bg-white p-1.5 text-stone-700 ring-1 ring-stone-200 hover:bg-stone-100 cursor-pointer"
                 title="Next GPS point"
@@ -429,8 +444,10 @@ export function LiveRouteTrailMap({ deviceName, pointsDesc, stops }: LiveRouteTr
             max={ascPoints.length - 1}
             value={safeIdx}
             onChange={(e) => {
+              const idx = Number(e.target.value);
               setIsPlaying(false);
-              setCursorIdx(Number(e.target.value));
+              setFollowLive(idx >= ascPoints.length - 1);
+              setCursorIdx(idx);
             }}
             className="w-full accent-emerald-600 cursor-pointer"
           />

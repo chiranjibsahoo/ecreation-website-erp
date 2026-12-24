@@ -127,7 +127,7 @@ export interface MessengerSettingsRecord {
 
 export const MESSENGER_APK_PATH = '/downloads/ecreation-messenger.apk';
 export const MESSENGER_MANIFEST_PATH = '/messenger-manifest.webmanifest';
-export const CURRENT_RELEASE_VERSION = '1.7.6';
+export const CURRENT_RELEASE_VERSION = '1.7.7';
 
 export function compareSemver(a: string, b: string): number {
   const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -185,7 +185,7 @@ export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   allow_group_merge: true,
   max_file_mb: 10,
   release_notes:
-    'v1.7.6 — Multi-App Simultaneous Live Green (All 3+ Active Apps Together) + Auto-Clear Within 2 Mins / On Swipe-Close / Lock / Home Idle.',
+    'v1.7.7 — Live GPS Fused Provider + Active Wake-Fix for Locked Auto Travel + Instant 10s Live Tracking Auto-Follow.',
   updated_at: '2026-12-12T00:00:00.000Z'
 };
 

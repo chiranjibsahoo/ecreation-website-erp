@@ -291,6 +291,7 @@ export default function AdminMessengerTrackingPage() {
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [liveAutoRefresh, setLiveAutoRefresh] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [ringingAlert, setRingingAlert] = useState(false);
   const [alertFeedback, setAlertFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -312,6 +313,15 @@ export default function AdminMessengerTrackingPage() {
       }
       setDailyActivities(data.dailyActivities || []);
       setStorageWarning(data.storageHealth?.warning || null);
+      setLastSyncedAt(
+        new Date().toLocaleTimeString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: false,
+        })
+      );
     } finally {
       setLoading(false);
     }
@@ -359,15 +369,22 @@ export default function AdminMessengerTrackingPage() {
     loadTelemetry('', todayLocal);
   }, [loadTelemetry]);
 
-  // Low-bandwidth live auto-refresh every 10s when enabled & tab is visible
+  // Low-bandwidth live auto-refresh every 10s when enabled & tab is visible + instant wake sync
   useEffect(() => {
     if (!liveAutoRefresh || !selectedUserId) return;
-    const t = setInterval(() => {
+    const syncNow = () => {
       if (document.visibilityState === 'visible') {
         loadTelemetry(selectedUserId, dateFilter);
       }
-    }, 10000);
-    return () => clearInterval(t);
+    };
+    const t = setInterval(syncNow, 10000);
+    document.addEventListener('visibilitychange', syncNow);
+    window.addEventListener('focus', syncNow);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', syncNow);
+      window.removeEventListener('focus', syncNow);
+    };
   }, [liveAutoRefresh, selectedUserId, dateFilter, loadTelemetry]);
 
   const selectedUser = users.find((u) => u.id === selectedUserId) || null;
@@ -502,7 +519,7 @@ export default function AdminMessengerTrackingPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.7.6" />
+      <MessengerSubNav version="1.7.7" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:p-4">
@@ -602,7 +619,7 @@ export default function AdminMessengerTrackingPage() {
             }`}
           >
             <Radio className={`h-3.5 w-3.5 shrink-0 ${liveAutoRefresh ? 'animate-pulse text-emerald-600' : ''}`} />
-            <span className="truncate">{liveAutoRefresh ? 'Live 10s' : 'Paused'}</span>
+            <span className="truncate">{liveAutoRefresh ? (lastSyncedAt ? `Live 10s • Synced ${lastSyncedAt}` : 'Live 10s') : 'Paused'}</span>
           </button>
 
           <Link
@@ -715,7 +732,7 @@ export default function AdminMessengerTrackingPage() {
                 <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => setMapLayer('route')}
+                    onClick={() => { setMapLayer('route'); setSelectedStopId(null); }}
                     className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-black transition cursor-pointer ${
                       mapLayer === 'route'
                         ? 'bg-emerald-600 text-white shadow-2xs'
