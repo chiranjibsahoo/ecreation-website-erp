@@ -277,7 +277,7 @@ export default function AdminKovaControlPage() {
 
   return (
     <div className="space-y-6">
-      <MessengerSubNav version="1.7.7" />
+      <MessengerSubNav version="1.7.8" />
 
       {/* Header Banner */}
       <div className="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">

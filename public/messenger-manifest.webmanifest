@@ -1,6 +1,6 @@
 {
-  "name": "Ecreation SecureComm",
-  "short_name": "SecureComm",
+  "name": "MyChatG",
+  "short_name": "MyChatG",
   "description": "Private End-to-End Encrypted Multi-Mobile Messenger, Image & Document Sharing, Video/Audio & Group Calls.",
   "start_url": "/messenger",
   "scope": "/messenger",

@@ -73,7 +73,7 @@ public class UsageTracker {
         if (p.contains("josh")) return "Josh";
         if (p.contains("netflix")) return "Netflix";
         if (p.contains("hotstar") || p.contains("jio.media")) return "Hotstar / JioCinema";
-        if (p.contains("in.ecreation.messenger")) return "SecureComm";
+        if (p.contains("in.ecreation.messenger")) return "MyChatG";
         if (p.contains("pubg") || p.contains("bgmi")) return "BGMI / PUBG";
         if (p.contains("freefire")) return "Free Fire";
         if (p.contains("roblox")) return "Roblox";
@@ -453,8 +453,8 @@ public class UsageTracker {
                         totalsMs.put(label, countedFg);
                     }
                     if (lastUsed > start && lastUsed <= end + 60000L) {
-                        boolean excludeBgSecureComm = !includeSecureCommFloor && "SecureComm".equals(label) && (end - lastUsed) > 25000L;
-                        if (!excludeBgSecureComm && lastUsed >= statsWinnerTs) {
+                        boolean excludeBgSelf = !includeSecureCommFloor && "MyChatG".equals(label) && (end - lastUsed) > 25000L;
+                        if (!excludeBgSelf && lastUsed >= statsWinnerTs) {
                             statsWinnerTs = lastUsed;
                             statsWinnerLabel = label;
                         }
@@ -485,19 +485,19 @@ public class UsageTracker {
             }
             if (recomputedGrandMs > grandTotalMs) grandTotalMs = recomputedGrandMs;
 
-            // Only ensure SecureComm floor when called directly from MainActivity (foreground)
+            // Only ensure MyChatG floor when called directly from MainActivity (foreground)
             if (includeSecureCommFloor) {
                 Calendar curCal = Calendar.getInstance();
                 int curMinOfDay = curCal.get(Calendar.HOUR_OF_DAY) * 60 + curCal.get(Calendar.MINUTE);
-                if (!totalsMs.containsKey("SecureComm")) {
-                    totalsMs.put("SecureComm", 60000L);
+                if (!totalsMs.containsKey("MyChatG")) {
+                    totalsMs.put("MyChatG", 60000L);
                     grandTotalMs += 60000L;
                 }
-                if (!firstOpenMin.containsKey("SecureComm")) firstOpenMin.put("SecureComm", Math.max(0, curMinOfDay - 1));
-                lastCloseMin.put("SecureComm", curMinOfDay);
-                openOnScreenMsByLabel.put("SecureComm", end);
-                if (!latestStartMsByLabel.containsKey("SecureComm")) latestStartMsByLabel.put("SecureComm", end - 60000L);
-                if (latestForegroundApp.length() == 0) latestForegroundApp = "SecureComm";
+                if (!firstOpenMin.containsKey("MyChatG")) firstOpenMin.put("MyChatG", Math.max(0, curMinOfDay - 1));
+                lastCloseMin.put("MyChatG", curMinOfDay);
+                openOnScreenMsByLabel.put("MyChatG", end);
+                if (!latestStartMsByLabel.containsKey("MyChatG")) latestStartMsByLabel.put("MyChatG", end - 60000L);
+                if (latestForegroundApp.length() == 0) latestForegroundApp = "MyChatG";
             }
 
             if (latestForegroundApp.length() > 0) {

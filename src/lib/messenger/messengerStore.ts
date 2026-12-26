@@ -127,7 +127,7 @@ export interface MessengerSettingsRecord {
 
 export const MESSENGER_APK_PATH = '/downloads/ecreation-messenger.apk';
 export const MESSENGER_MANIFEST_PATH = '/messenger-manifest.webmanifest';
-export const CURRENT_RELEASE_VERSION = '1.7.7';
+export const CURRENT_RELEASE_VERSION = '1.7.8';
 
 export function compareSemver(a: string, b: string): number {
   const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -173,7 +173,7 @@ export function attachDeviceVersion(rawOs: string, version: string): string {
 
 export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   id: 'default',
-  app_name: 'Ecreation SecureComm',
+  app_name: 'MyChatG',
   app_version: CURRENT_RELEASE_VERSION,
   max_devices: 10,
   strict_group_isolation: true,
@@ -185,7 +185,7 @@ export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   allow_group_merge: true,
   max_file_mb: 10,
   release_notes:
-    'v1.7.7 — Live GPS Fused Provider + Active Wake-Fix for Locked Auto Travel + Instant 10s Live Tracking Auto-Follow.',
+    'v1.7.8 — Rebranded App Header, Home Icon & Notifications to MyChatG + Live GPS & Kova Guard.',
   updated_at: '2026-12-12T00:00:00.000Z'
 };
 
@@ -1014,11 +1014,13 @@ export async function loadMessengerSettings(): Promise<MessengerSettingsRecord> 
   }
   if (!loaded) loaded = readLocalDb().settings;
 
-  // Auto-upgrade stored app_version whenever a newer code/APK release is deployed (write directly to avoid recursion)
-  if (compareSemver(CURRENT_RELEASE_VERSION, loaded.app_version) > 0) {
+  // Auto-upgrade stored app_version & migrate legacy app_name whenever a newer release is deployed
+  const hasLegacyName = !loaded.app_name || /securecomm/i.test(loaded.app_name);
+  if (compareSemver(CURRENT_RELEASE_VERSION, loaded.app_version) > 0 || hasLegacyName) {
     loaded = {
       ...loaded,
-      app_version: CURRENT_RELEASE_VERSION,
+      app_name: hasLegacyName ? 'MyChatG' : loaded.app_name,
+      app_version: compareSemver(CURRENT_RELEASE_VERSION, loaded.app_version) > 0 ? CURRENT_RELEASE_VERSION : loaded.app_version,
       release_notes: DEFAULT_MESSENGER_SETTINGS.release_notes,
       updated_at: new Date().toISOString()
     };

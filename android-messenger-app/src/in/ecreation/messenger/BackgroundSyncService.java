@@ -50,13 +50,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * 24/7 Native Android Foreground Service for Ecreation SecureComm (v1.7.0).
+ * 24/7 Native Android Foreground Service for MyChatG.
  * Keeps Last Seen, Live GPS Location (+ Offline Road Queue), Admin GPS Alert Siren,
  * Live App Detection & 1st-Message Hanuman Chalisa Alerts running reliably 24/7.
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.7.7";
+    private static final String APP_VERSION = "1.7.8";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync_v2";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
@@ -104,7 +104,7 @@ public class BackgroundSyncService extends Service {
                 prefs.edit().putString("session_cookie", cookie).apply();
             }
             if ("poll_now".equals(intent.getStringExtra("action"))) {
-                new Thread(new ImmediatePollTask(this), "SecureCommWakePoll").start();
+                new Thread(new ImmediatePollTask(this), "MyChatGWakePoll").start();
             }
         }
         startForegroundSafe();
@@ -120,7 +120,7 @@ public class BackgroundSyncService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        // Keep background message & GPS alerts alive even if user swipes SecureComm off from Recents!
+        // Keep background message & GPS alerts alive even if user swipes MyChatG off from Recents!
         try {
             Intent restart = new Intent(getApplicationContext(), BackgroundSyncService.class);
             restart.setPackage(getPackageName());
@@ -163,10 +163,10 @@ public class BackgroundSyncService extends Service {
             try { nm.deleteNotificationChannel("ecreation_bg_sync"); } catch (Exception ignored) {}
             NotificationChannel bg = new NotificationChannel(
                     SYNC_CHANNEL_ID,
-                    "SecureComm Live Connection",
+                    "MyChatG Live Connection",
                     NotificationManager.IMPORTANCE_DEFAULT
             );
-            bg.setDescription("Keeps SecureComm connected for instant messages, live YouTube/app monitor & safety tracking");
+            bg.setDescription("Keeps MyChatG connected for instant messages, live YouTube/app monitor & safety tracking");
             bg.setSound(null, null);
             bg.enableVibration(false);
             bg.setShowBadge(false);
@@ -223,7 +223,7 @@ public class BackgroundSyncService extends Service {
             // Dedicated high-priority devotional Hanuman Chalisa channel (OS-whitelisted custom sound on Notification volume even in Doze!)
             NotificationChannel msgCh = new NotificationChannel(
                     MSG_CHANNEL_ID,
-                    "SecureComm Jai Hanuman Alerts",
+                    "MyChatG Jai Hanuman Alerts",
                     NotificationManager.IMPORTANCE_HIGH
             );
             msgCh.setDescription("Instant heads-up message banners with Jai Jai Hanuman Gosai devotional chant even when locked or closed");
@@ -237,10 +237,10 @@ public class BackgroundSyncService extends Service {
 
             NotificationChannel otaCh = new NotificationChannel(
                     MSG_OTA_CHANNEL_ID,
-                    "SecureComm Custom OTA Alerts",
+                    "MyChatG Custom OTA Alerts",
                     NotificationManager.IMPORTANCE_HIGH
             );
-            otaCh.setDescription("OTA updated SecureComm message alerts");
+            otaCh.setDescription("OTA updated MyChatG message alerts");
             otaCh.enableVibration(true);
             otaCh.setVibrationPattern(new long[] { 0, 220, 120, 220 });
             otaCh.enableLights(true);
@@ -266,7 +266,7 @@ public class BackgroundSyncService extends Service {
 
             Notification n = b
                     .setSmallIcon(android.R.drawable.ic_lock_lock)
-                    .setContentTitle("Ecreation SecureComm")
+                    .setContentTitle("MyChatG")
                     .setContentText("Connected • Encrypted messages & live protection active")
                     .setContentIntent(pi)
                     .setOngoing(true)
@@ -475,7 +475,7 @@ public class BackgroundSyncService extends Service {
             try {
                 PowerManager pm = (PowerManager) svc.getSystemService(Context.POWER_SERVICE);
                 if (pm != null) {
-                    wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SecureComm:DozePoll");
+                    wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyChatG:DozePoll");
                     wl.acquire(8000L);
                 }
                 String cookie = svc.getSessionCookie();
@@ -497,7 +497,7 @@ public class BackgroundSyncService extends Service {
     private void startWorkerIfNeeded() {
         if (running) return;
         running = true;
-        workerThread = new Thread(new SyncLoopTask(this), "SecureCommBgSync");
+        workerThread = new Thread(new SyncLoopTask(this), "MyChatGBgSync");
         workerThread.setDaemon(true);
         workerThread.start();
     }
@@ -770,12 +770,12 @@ public class BackgroundSyncService extends Service {
                         prefs.edit().putString("last_notified_msg_id", msgId).apply();
                     }
                     String previewLine = "image".equals(msgType)
-                            ? "Sent you a photo — Tap to open SecureComm"
+                            ? "Sent you a photo — Tap to open MyChatG"
                             : "document".equals(msgType)
-                            ? "Sent you a document — Tap to open SecureComm"
+                            ? "Sent you a document — Tap to open MyChatG"
                             : "New encrypted message — Tap to open & reply";
                     showMessageHeadsUpNotification(
-                            (sender != null && sender.length() > 0 ? sender : "SecureComm") + " sent a message",
+                            (sender != null && sender.length() > 0 ? sender : "MyChatG") + " sent a message",
                             previewLine,
                             2026,
                             shouldPlaySound
@@ -809,7 +809,7 @@ public class BackgroundSyncService extends Service {
             wakeScreenBriefly();
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
-                sirenLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SecureComm:GpsAlertSiren");
+                sirenLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyChatG:GpsAlertSiren");
                 sirenLock.acquire(10000L);
             }
 
@@ -874,7 +874,7 @@ public class BackgroundSyncService extends Service {
         }
         showGpsHeadsUpNotification(
                 "GPS Alert Ping from Admin",
-                "Admin requested your live location — tap to open SecureComm",
+                "Admin requested your live location — tap to open MyChatG",
                 3030
         );
     }
@@ -926,7 +926,7 @@ public class BackgroundSyncService extends Service {
             if (pm != null && !pm.isInteractive()) {
                 PowerManager.WakeLock wl = pm.newWakeLock(
                         PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                        "SecureComm:MsgWake"
+                        "MyChatG:MsgWake"
                 );
                 wl.acquire(4500L);
             }
@@ -1013,7 +1013,7 @@ public class BackgroundSyncService extends Service {
 
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
-                audioLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SecureComm:HanumanAudio");
+                audioLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyChatG:HanumanAudio");
                 audioLock.acquire(7000L);
             }
 

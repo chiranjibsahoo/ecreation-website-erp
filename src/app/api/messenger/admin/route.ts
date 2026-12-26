@@ -131,7 +131,7 @@ export async function POST(req: NextRequest) {
       }
 
       const updated = await saveMessengerSettings({
-        app_name: String(s.app_name || 'Ecreation SecureComm').trim(),
+        app_name: String(s.app_name || 'MyChatG').trim(),
         app_version: nextVersion,
         max_devices: Math.min(200, Math.max(3, Number(s.max_devices || 10))),
         strict_group_isolation: Boolean(s.strict_group_isolation ?? true),
@@ -151,8 +151,8 @@ export async function POST(req: NextRequest) {
         const activeIds = allUsers.filter((u) => u.is_active).map((u) => u.id);
         if (activeIds.length > 0) {
           await sendPushToUsers(activeIds, {
-            title: `SecureComm v${updated.app_version} Update Ready`,
-            body: updated.release_notes || 'New update released — open SecureComm to auto-sync.',
+            title: `MyChatG v${updated.app_version} Update Ready`,
+            body: updated.release_notes || 'New update released — open MyChatG to auto-sync.',
             url: `/messenger?ota=${encodeURIComponent(updated.app_version)}`,
             tag: `ecreation-ota-${updated.app_version}`
           });
@@ -179,8 +179,8 @@ export async function POST(req: NextRequest) {
       const targetIds = targets.map((u) => u.id);
       if (targetIds.length > 0) {
         await sendPushToUsers(targetIds, {
-          title: `Update Available: SecureComm v${settings.app_version}`,
-          body: 'Tap to auto-update your SecureComm app to the latest version.',
+          title: `Update Available: MyChatG v${settings.app_version}`,
+          body: 'Tap to auto-update your MyChatG app to the latest version.',
           url: `/messenger?ota=${encodeURIComponent(settings.app_version)}`,
           tag: `ecreation-ota-${settings.app_version}`
         });

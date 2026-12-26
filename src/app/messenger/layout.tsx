@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Ecreation SecureComm — Private Encrypted Messenger',
+  title: 'MyChatG — Private Encrypted Messenger',
   description: 'Authorized private end-to-end encrypted messaging, file sharing, and WebRTC calling.',
   manifest: '/messenger-manifest.webmanifest',
   icons: {
@@ -16,7 +16,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'SecureComm'
+    title: 'MyChatG'
   }
 };
 

@@ -42,14 +42,14 @@ const INITIAL_INDEXED_PROJECTS: IndexedProject[] = [
     name: 'Ecreation Website & Admin ERP',
     category: 'Company Website & ERP',
     whyBuilt: 'To showcase Ecreation IT Solution services, capture B2B client leads, automate SEO blogs, and centralize internal ERP operations.',
-    usedFor: 'Public client enquiries, AI chat support, CRM lead replies, CMS management, and SecureComm administration.',
+    usedFor: 'Public client enquiries, AI chat support, CRM lead replies, CMS management, and MyChatG administration.',
     liveUrl: 'https://ecreation.vercel.app/',
     status: 'active',
     addedAt: '2026-10-01'
   },
   {
     id: 'idx-securecomm',
-    name: 'Ecreation SecureComm Messenger',
+    name: 'MyChatG Messenger',
     category: 'Private E2EE Messenger',
     whyBuilt: 'To provide a private, zero-trust WhatsApp-style encrypted communication app with hardware device binding and admin control.',
     usedFor: 'Encrypted group/DM messaging, audio/video calling, live GPS safety tracking, and daily mobile screen-time reporting.',

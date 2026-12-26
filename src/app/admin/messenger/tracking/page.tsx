@@ -262,7 +262,7 @@ function getAppGuidanceProfile(appName: string): AppGuidanceProfile {
       'Hidden time spent across multiple smaller entertainment or gaming apps'
     ],
     guidanceTips: [
-      'Install the latest SecureComm APK so every individual app name appears separately instead of under "Other Apps"',
+      'Install the latest MyChatG APK so every individual app name appears separately instead of under "Other Apps"',
       'Check Android Digital Wellbeing on the device for per-app daily timers'
     ]
   };
@@ -346,7 +346,7 @@ export default function AdminMessengerTrackingPage() {
         ? 'Device is online — ringtone is playing now & fresh GPS will update in ~5s!'
         : data.pushSent > 0
         ? 'Lock-screen GPS Alert push sent! Phone will ring & update GPS as soon as opened.'
-        : 'GPS Alert queued! Phone will ring & update GPS immediately when SecureComm opens.';
+        : 'GPS Alert queued! Phone will ring & update GPS immediately when MyChatG opens.';
       setAlertFeedback({
         type: 'ok',
         text: `GPS Alert Ring sent to ${data.targetName}. ${statusHint}`
@@ -519,7 +519,7 @@ export default function AdminMessengerTrackingPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.7.7" />
+      <MessengerSubNav version="1.7.8" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:p-4">
@@ -1049,7 +1049,7 @@ export default function AdminMessengerTrackingPage() {
           ) : (
             <div className="rounded-xl border border-dashed border-stone-200 bg-stone-50 p-6 text-center text-xs text-stone-500 sm:p-8">
               {selectedUser?.gps_tracking_enabled
-                ? 'No GPS pings recorded yet. Once the approved device opens SecureComm with Location allowed, live map pins and stay durations will appear here.'
+                ? 'No GPS pings recorded yet. Once the approved device opens MyChatG with Location allowed, live map pins and stay durations will appear here.'
                 : 'Approve this device in "Mobiles & Desktops" to automatically enable GPS & Social Activity tracking.'}
             </div>
           )}
@@ -1285,7 +1285,7 @@ export default function AdminMessengerTrackingPage() {
                         </div>
                       ) : (
                         <p className="mt-1 text-[11px] text-amber-900">
-                          No individual app names yet — update the phone to the latest SecureComm APK so Android automatically sends each app&apos;s exact name (e.g., Roblox, BGMI, Spotify, Chrome, Gallery) instead of grouping under &ldquo;Other Apps&rdquo;.
+                          No individual app names yet — update the phone to the latest MyChatG APK so Android automatically sends each app&apos;s exact name (e.g., Roblox, BGMI, Spotify, Chrome, Gallery) instead of grouping under &ldquo;Other Apps&rdquo;.
                         </p>
                       )}
                     </div>

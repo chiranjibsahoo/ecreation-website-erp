@@ -61,7 +61,7 @@ interface MessengerSettings {
 
 export default function AdminMessengerSettingsPage() {
   const [settings, setSettings] = useState<MessengerSettings>({
-    app_name: 'Ecreation SecureComm',
+    app_name: 'MyChatG',
     app_version: '1.1.0',
     max_devices: 10,
     strict_group_isolation: true,
@@ -210,7 +210,7 @@ export default function AdminMessengerSettingsPage() {
             </div>
             <div className="flex flex-wrap items-baseline gap-2.5">
               <h2 className="text-2xl font-black tracking-tight text-white">
-                SecureComm v{latestRelease}
+                MyChatG v{latestRelease}
               </h2>
               <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200">
                 Auto-Sync Enabled

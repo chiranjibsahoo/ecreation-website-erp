@@ -30,7 +30,7 @@ export function MessengerSubNav({ version }: { version?: string }) {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <h1 className="truncate text-sm font-black text-stone-950 sm:text-lg">
-                SecureComm Control Center
+                MyChatG Control Center
               </h1>
               {version && (
                 <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 sm:text-[11px]">

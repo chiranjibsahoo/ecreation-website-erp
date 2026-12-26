@@ -53,7 +53,7 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.7.7";
+    private static final String APP_VERSION = "1.7.8";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
@@ -143,7 +143,7 @@ public class MainActivity extends Activity {
                     "Incoming Calls & Secure Messages",
                     NotificationManager.IMPORTANCE_HIGH
             );
-            channel.setDescription("Instant call ring alerts and private messages from Ecreation SecureComm");
+            channel.setDescription("Instant call ring alerts and private messages from MyChatG");
             channel.enableVibration(true);
             NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) {
@@ -188,7 +188,7 @@ public class MainActivity extends Activity {
 
                 NotificationChannel msgCh = new NotificationChannel(
                         MSG_CHANNEL_ID,
-                        "SecureComm Jai Hanuman Alerts",
+                        "MyChatG Jai Hanuman Alerts",
                         NotificationManager.IMPORTANCE_HIGH
                 );
                 msgCh.setDescription("Instant heads-up message alerts with Jai Jai Hanuman Gosai chant even when locked or closed");
@@ -202,10 +202,10 @@ public class MainActivity extends Activity {
 
                 NotificationChannel otaCh = new NotificationChannel(
                         MSG_OTA_CHANNEL_ID,
-                        "SecureComm Custom OTA Alerts",
+                        "MyChatG Custom OTA Alerts",
                         NotificationManager.IMPORTANCE_HIGH
                 );
-                otaCh.setDescription("OTA updated SecureComm message alerts");
+                otaCh.setDescription("OTA updated MyChatG message alerts");
                 otaCh.enableVibration(true);
                 otaCh.setVibrationPattern(new long[] { 0, 220, 120, 220 });
                 otaCh.enableLights(true);
@@ -409,7 +409,7 @@ public class MainActivity extends Activity {
             Notification notif = builder
                     .setSmallIcon(isGpsAlert ? android.R.drawable.ic_dialog_alert : android.R.drawable.sym_call_incoming)
                     .setContentTitle(isGpsAlert ? "GPS Alert Ping from Admin" : "Incoming " + callType + " Call")
-                    .setContentText(isGpsAlert ? "Admin requested your live location — tap to confirm" : (callerName + " is calling on Ecreation SecureComm — Tap to answer"))
+                    .setContentText(isGpsAlert ? "Admin requested your live location — tap to confirm" : (callerName + " is calling on MyChatG — Tap to answer"))
                     .setContentIntent(pending)
                     .setAutoCancel(true)
                     .build();
@@ -526,7 +526,7 @@ public class MainActivity extends Activity {
 
             Notification notif = builder
                     .setSmallIcon(android.R.drawable.ic_dialog_email)
-                    .setContentTitle(title != null && title.length() > 0 ? title : "Ecreation SecureComm")
+                    .setContentTitle(title != null && title.length() > 0 ? title : "MyChatG")
                     .setContentText(body != null && body.length() > 0 ? body : "New encrypted message received")
                     .setContentIntent(pending)
                     .setAutoCancel(true)
@@ -583,7 +583,7 @@ public class MainActivity extends Activity {
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (request.isForMainFrame()) {
                 String html = "<html><body style='font-family:sans-serif;background:#EFEAE2;color:#111B21;text-align:center;padding:56px 24px;'>"
-                        + "<div style='display:inline-block;padding:14px 20px;border-radius:16px;background:#075E54;color:#FFF;font-weight:900;font-size:18px;margin-bottom:16px;'>SecureComm</div>"
+                        + "<div style='display:inline-block;padding:14px 20px;border-radius:16px;background:#075E54;color:#FFF;font-weight:900;font-size:18px;margin-bottom:16px;'>MyChatG</div>"
                         + "<h2>Offline Mode Active</h2>"
                         + "<p style='color:#54656F;font-size:14px;'>No internet connection right now. Reconnect Wi-Fi or Mobile Data and tap Retry to sync offline messages.</p>"
                         + "<button onclick=\"window.location.href='" + APP_URL + "'\" style='margin-top:20px;padding:12px 28px;border:none;border-radius:12px;background:#00A884;color:#FFF;font-weight:700;font-size:14px;'>Reconnect &amp; Sync</button>"
@@ -704,7 +704,7 @@ public class MainActivity extends Activity {
         if (p.contains("josh")) return "Josh";
         if (p.contains("netflix")) return "Netflix";
         if (p.contains("hotstar") || p.contains("jio.media")) return "Hotstar / JioCinema";
-        if (p.contains("in.ecreation.messenger")) return "SecureComm";
+        if (p.contains("in.ecreation.messenger")) return "MyChatG";
         if (p.contains("pubg") || p.contains("bgmi")) return "BGMI / PUBG";
         if (p.contains("freefire")) return "Free Fire";
         if (p.contains("roblox")) return "Roblox";

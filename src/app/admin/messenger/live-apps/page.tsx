@@ -45,7 +45,7 @@ interface DailyActivityRow {
 const SLICE_PALETTE = [
   '#EC4899', // pink - Instagram
   '#EF4444', // red - YouTube
-  '#10B981', // emerald - WhatsApp / SecureComm
+  '#10B981', // emerald - WhatsApp / MyChatG
   '#3B82F6', // blue - Facebook
   '#8B5CF6', // violet - Meesho / Games
   '#F59E0B', // amber - Snapchat
@@ -80,7 +80,7 @@ function getAppHexColor(name: string, fallbackIdx: number): string {
   if (n.includes('meesho')) return '#9333EA';
   if (n.includes('snapchat')) return '#F59E0B';
   if (n.includes('chrome') || n.includes('browser')) return '#0EA5E9';
-  if (n.includes('securecomm')) return '#059669';
+  if (n.includes('securecomm') || n.includes('mychatg')) return '#059669';
   if (n.includes('telegram')) return '#06B6D4';
   return SLICE_PALETTE[fallbackIdx % SLICE_PALETTE.length];
 }
@@ -314,7 +314,7 @@ export default function AdminLiveAppsPage() {
   const filteredTableApps = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const base = q ? appSlices.filter((s) => s.name.toLowerCase().includes(q)) : appSlices;
-    // Pin ALL currently LIVE OPEN apps to the top rows so Admin sees SecureComm + YouTube + Instagram immediately!
+    // Pin ALL currently LIVE OPEN apps to the top rows so Admin sees MyChatG + YouTube + Instagram immediately!
     if (isRecentlySynced && liveAppNamesSet.size > 0) {
       const liveRows: typeof base = [];
       const otherRows: typeof base = [];
@@ -390,7 +390,7 @@ export default function AdminLiveAppsPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.7.7" />
+      <MessengerSubNav version="1.7.8" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -555,9 +555,9 @@ export default function AdminLiveAppsPage() {
                       <span className="font-bold text-rose-600">
                         Usage Access OFF on phone!
                       </span>
-                    ) : snap.installedVersion && snap.installedVersion !== '1.7.7' ? (
+                    ) : snap.installedVersion && snap.installedVersion !== '1.7.8' ? (
                       <span className="font-bold text-amber-700">
-                        v{snap.installedVersion} → Update APK to v1.7.7
+                        v{snap.installedVersion} → Update APK to v1.7.8
                       </span>
                     ) : snap.source === 'android_apk' ? (
                       <span className="font-semibold text-stone-600">
@@ -565,10 +565,10 @@ export default function AdminLiveAppsPage() {
                       </span>
                     ) : snap.source === 'web_pwa' ? (
                       <span className="font-semibold text-amber-700">
-                        Browser/iOS (SecureComm only)
+                        Browser/iOS (MyChatG only)
                       </span>
                     ) : (
-                      <span className="text-stone-400">Waiting for v1.7.7 sync</span>
+                      <span className="text-stone-400">Waiting for v1.7.8 sync</span>
                     )}
                   </div>
                 </button>
@@ -586,7 +586,7 @@ export default function AdminLiveAppsPage() {
               Usage Access Permission is OFF on {selectedUser?.display_name || 'this phone'}!
             </p>
             <p className="mt-0.5 text-rose-900">
-              Isliye Android Instagram, Snapchat, YouTube jaise dusre apps report nahi kar paa raha hai. Phone me SecureComm khol kar yellow <strong>&ldquo;Enable Now →&rdquo;</strong> button (Usage Access) ON kar dein — 15 second me saare apps live aane lagenge!
+              Isliye Android Instagram, Snapchat, YouTube jaise dusre apps report nahi kar paa raha hai. Phone me MyChatG khol kar yellow <strong>&ldquo;Enable Now →&rdquo;</strong> button (Usage Access) ON kar dein — 15 second me saare apps live aane lagenge!
             </p>
           </div>
         </div>
@@ -637,7 +637,7 @@ export default function AdminLiveAppsPage() {
             {formatMins(totalTodayMins)}
           </p>
           <p className="mt-0.5 text-[11px] text-stone-500">
-            {todayRow?.source === 'android_apk' ? 'Android APK (All Apps)' : todayRow ? 'iOS/Web (SecureComm)' : 'Today'}
+            {todayRow?.source === 'android_apk' ? 'Android APK (All Apps)' : todayRow ? 'iOS/Web (MyChatG)' : 'Today'}
           </p>
         </div>
 
@@ -688,7 +688,7 @@ export default function AdminLiveAppsPage() {
                 </span>
               ) : (
                 <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
-                  iOS / Web • SecureComm Only
+                  iOS / Web • MyChatG Only
                 </span>
               )}
             </div>

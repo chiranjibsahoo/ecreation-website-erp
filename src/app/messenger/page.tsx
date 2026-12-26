@@ -406,7 +406,7 @@ function RemoteVideoTile({ entry }: { entry: RemoteStreamEntry }) {
   );
 }
 
-const MIN_NATIVE_APK_VERSION = '1.7.7';
+const MIN_NATIVE_APK_VERSION = '1.7.8';
 const IDLE_ALERT_MS = 90_000; // Consider open tab idle after 90s of no touch/typing
 const MAX_VOICE_SECONDS = 30;
 const MAX_VOICE_BYTES = 350 * 1024; // 350 KB security & bandwidth cap
@@ -428,7 +428,7 @@ export default function SecureMessengerPage() {
   const [groups, setGroups] = useState<PrivateGroup[]>([]);
   const [peers, setPeers] = useState<PeerDevice[]>([]);
   const [settings, setSettings] = useState<MessengerSettings>({
-    app_name: 'Ecreation SecureComm',
+    app_name: 'MyChatG',
     app_version: '1.0.0',
     e2ee_enabled: true,
     allow_audio_call: true,
@@ -1064,7 +1064,7 @@ export default function SecureMessengerPage() {
         ) {
           setUpdateAvailable({
             version: data.version,
-            notes: data.releaseNotes || 'Auto-updating SecureComm...'
+            notes: data.releaseNotes || 'Auto-updating MyChatG...'
           });
           // Auto-apply OTA update silently without requiring APK reinstall (skip if currently on a call)
           if (!activeCall && !incomingCall) {
@@ -1473,7 +1473,7 @@ export default function SecureMessengerPage() {
               appBreakdown: parsed.appBreakdown || {},
               hourlyBreakdown: parsed.hourlyBreakdown || undefined,
               appTimings: parsed.appTimings || undefined,
-              currentApp: parsed.currentApp || 'SecureComm',
+              currentApp: parsed.currentApp || 'MyChatG',
               currentAppSinceMin: parsed.currentAppSinceMin,
               currentAppElapsedMins: parsed.currentAppElapsedMins,
               source: 'android_apk'
@@ -1485,7 +1485,7 @@ export default function SecureMessengerPage() {
         }
       }
 
-      // Web / iOS PWA fallback: ONLY report SecureComm when actually visible in foreground & NOT Android APK!
+      // Web / iOS PWA fallback: ONLY report MyChatG when actually visible in foreground & NOT Android APK!
       if (typeof window !== 'undefined' && window.MessengerBridge) return;
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       const minsToSync = Math.max(1, webActiveMins);
@@ -1496,9 +1496,9 @@ export default function SecureMessengerPage() {
         dailyActivity: {
           date: todayIso,
           totalScreenMinutes: minsToSync,
-          appBreakdown: { 'SecureComm': minsToSync },
-          appTimings: { 'SecureComm': { openMin, closeMin: nowMin } },
-          currentApp: 'SecureComm',
+          appBreakdown: { 'MyChatG': minsToSync },
+          appTimings: { 'MyChatG': { openMin, closeMin: nowMin } },
+          currentApp: 'MyChatG',
           source: 'web_pwa'
         }
       });
@@ -3315,7 +3315,7 @@ export default function SecureMessengerPage() {
           <div className="min-w-0 flex-1">
             <p className="font-black">App Activity Permission Required</p>
             <p className="truncate text-[11px] font-medium text-slate-900">
-              Tap Enable &amp; turn ON Usage Access for Ecreation SecureComm so all apps track live.
+              Tap Enable &amp; turn ON Usage Access for MyChatG so all apps track live.
             </p>
           </div>
           <button

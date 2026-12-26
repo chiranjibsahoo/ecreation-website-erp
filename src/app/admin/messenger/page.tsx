@@ -93,7 +93,7 @@ export default function AdminMessengerOverviewPage() {
 
       {loading && !data ? (
         <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center text-sm text-stone-500">
-          Loading SecureComm status...
+          Loading MyChatG status...
         </div>
       ) : data ? (
         <div className="space-y-6">
@@ -301,7 +301,7 @@ export default function AdminMessengerOverviewPage() {
         </div>
       ) : (
         <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-sm text-rose-700">
-          Unable to load SecureComm admin data. Please verify your admin session.
+          Unable to load MyChatG admin data. Please verify your admin session.
         </div>
       )}
     </div>

@@ -196,7 +196,7 @@ export async function POST(req: NextRequest) {
       if (callTargets.length > 0) {
         await sendPushToUsers(callTargets, {
           title: `Incoming ${callMode.toUpperCase()} Call`,
-          body: `${me.display_name} is calling on SecureComm — tap to answer!`,
+          body: `${me.display_name} is calling on MyChatG — tap to answer!`,
           url: '/messenger',
           tag: `call-${sig.call_id}`
         });

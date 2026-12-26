@@ -696,7 +696,7 @@ export default function AdminMessengerGpsReportPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.7.7" />
+      <MessengerSubNav version="1.7.8" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:p-4">
@@ -1116,7 +1116,7 @@ export default function AdminMessengerGpsReportPage() {
 
             {selectedSummary.trips.some((t) => !t.isLiveTransit) && (
               <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-[11px] text-amber-950">
-                <strong>Why some outside trips show &ldquo;Offline / Background GPS Blocked&rdquo;:</strong> On Android 11–14, if Location permission is set to <em>&ldquo;Only while using app&rdquo;</em> instead of <strong>&ldquo;Allow all the time&rdquo;</strong>, OS stops live GPS once SecureComm is minimized while travelling (e.g. Devli → Panchsheel Park). Update to <strong>APK v1.6.5</strong> and tap <strong>&ldquo;Allow All Time →&rdquo;</strong> on that mobile to record every 60s road waypoint + exact speed!
+                <strong>Why some outside trips show &ldquo;Offline / Background GPS Blocked&rdquo;:</strong> On Android 11–14, if Location permission is set to <em>&ldquo;Only while using app&rdquo;</em> instead of <strong>&ldquo;Allow all the time&rdquo;</strong>, OS stops live GPS once MyChatG is minimized while travelling (e.g. Devli → Panchsheel Park). Update to <strong>APK v1.6.5</strong> and tap <strong>&ldquo;Allow All Time →&rdquo;</strong> on that mobile to record every 60s road waypoint + exact speed!
               </div>
             )}
           </div>

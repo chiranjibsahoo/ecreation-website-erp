@@ -513,7 +513,7 @@ export async function PUT(req: NextRequest) {
     const nowIso = new Date().toISOString();
     const alertMsg =
       (body.message || '').trim().slice(0, 180) ||
-      'Admin has sent a GPS Alert Ping. Please check your phone and keep SecureComm open for live location.';
+      'Admin has sent a GPS Alert Ping. Please check your phone and keep MyChatG open for live location.';
 
     const sig: MessengerSignalRecord = {
       id: `gps-alert-${crypto.randomUUID()}`,

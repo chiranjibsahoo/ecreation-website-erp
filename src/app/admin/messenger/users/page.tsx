@@ -286,7 +286,7 @@ CREATE TABLE IF NOT EXISTS public.messenger_signals (
 );
 CREATE TABLE IF NOT EXISTS public.messenger_settings (
   id TEXT PRIMARY KEY DEFAULT 'default',
-  app_name TEXT NOT NULL DEFAULT 'Ecreation SecureComm',
+  app_name TEXT NOT NULL DEFAULT 'MyChatG',
   app_version TEXT NOT NULL DEFAULT '1.1.0',
   max_devices INTEGER DEFAULT 10,
   strict_group_isolation BOOLEAN DEFAULT true,

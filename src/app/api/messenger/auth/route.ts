@@ -225,7 +225,7 @@ export async function POST(req: NextRequest) {
           loginId: user.login_id,
           message: alreadyBoundToOther
             ? `This account is already bound to "${user.bound_device_model || 'another device'}". Your new device (${deviceModel}) has been sent to Admin for transfer approval.`
-            : `Device detected (${deviceModel}) and mapped to ${user.display_name}. Waiting for Admin approval to unlock SecureComm.`
+            : `Device detected (${deviceModel}) and mapped to ${user.display_name}. Waiting for Admin approval to unlock MyChatG.`
         },
         { status: 202 }
       );

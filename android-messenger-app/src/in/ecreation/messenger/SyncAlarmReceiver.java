@@ -7,7 +7,7 @@ import android.os.Build;
 
 /**
  * Wakes BackgroundSyncService even during Android Doze / locked-screen sleep
- * so new SecureComm messages trigger top heads-up notifications & devotional tone.
+ * so new MyChatG messages trigger top heads-up notifications & devotional tone.
  */
 public class SyncAlarmReceiver extends BroadcastReceiver {
     @Override

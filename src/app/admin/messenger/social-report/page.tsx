@@ -65,7 +65,7 @@ function getAppHexColor(name: string, idx: number): string {
   if (n.includes('meesho')) return '#9333EA';
   if (n.includes('snapchat')) return '#F59E0B';
   if (n.includes('chrome') || n.includes('browser')) return '#0EA5E9';
-  if (n.includes('securecomm')) return '#059669';
+  if (n.includes('securecomm') || n.includes('mychatg')) return '#059669';
   return SLICE_PALETTE[idx % SLICE_PALETTE.length];
 }
 
@@ -237,7 +237,7 @@ export default function AdminSocialActivityReportPage() {
 
   return (
     <div className="mx-auto w-full max-w-6xl overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6">
-      <MessengerSubNav version="1.7.7" />
+      <MessengerSubNav version="1.7.8" />
 
       {storageWarning && (
         <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
@@ -527,7 +527,7 @@ export default function AdminSocialActivityReportPage() {
                       No social activity records uploaded for this date filter yet.
                     </p>
                     <p className="mt-1 text-[11px] text-stone-500">
-                      Ensure the phone has updated to <strong>APK v1.7.2</strong> and opened SecureComm once so background sync starts.
+                      Ensure the phone has updated to <strong>APK v1.7.2</strong> and opened MyChatG once so background sync starts.
                     </p>
                     {users.filter((u) => u.is_active && u.activity_tracking_enabled).length > 0 && (
                       <div className="mx-auto mt-3 flex max-w-2xl flex-wrap items-center justify-center gap-2">

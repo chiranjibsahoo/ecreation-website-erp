@@ -1,4 +1,4 @@
-// Ecreation SecureComm Service Worker v1.6.5 — 1st-Message Idle Alert + Lock-Screen Push + Auto-OTA Cache
+// MyChatG Service Worker v1.7.8 — 1st-Message Idle Alert + Lock-Screen Push + Auto-OTA Cache
 const PWA_CACHE = 'ecreation-securecomm-pwa-v1.6.5';
 const PRECACHE_ASSETS = [
   '/messenger-manifest.webmanifest',
@@ -37,7 +37,7 @@ self.addEventListener('message', (event) => {
 
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'Ecreation SecureComm',
+    title: 'MyChatG',
     body: 'New encrypted message received — tap to open.',
     url: '/messenger',
     tag: 'ecreation-msg'
