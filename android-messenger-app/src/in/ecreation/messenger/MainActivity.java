@@ -53,7 +53,7 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.7.8";
+    private static final String APP_VERSION = "1.7.9";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
@@ -942,6 +942,11 @@ public class MainActivity extends Activity {
             CookieManager.getInstance().flush();
             String cookie = CookieManager.getInstance().getCookie("https://ecreation.vercel.app");
             if (cookie == null || (!cookie.contains("ecreation_msg_token") && !cookie.contains("ecreation_messenger_session"))) return;
+            getSharedPreferences("ecreation_sync", MODE_PRIVATE)
+                    .edit()
+                    .putString("session_cookie", cookie)
+                    .apply();
+            SyncAlarmReceiver.scheduleNextAlarm(this);
             Intent svc = new Intent(this, BackgroundSyncService.class);
             svc.putExtra("cookie", cookie);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

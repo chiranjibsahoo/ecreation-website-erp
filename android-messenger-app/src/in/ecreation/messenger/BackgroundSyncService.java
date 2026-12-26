@@ -20,6 +20,10 @@ import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -56,7 +60,7 @@ import org.json.JSONObject;
  */
 public class BackgroundSyncService extends Service {
     private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.7.8";
+    private static final String APP_VERSION = "1.7.9";
     private static final String SYNC_CHANNEL_ID = "ecreation_bg_sync_v2";
     private static final String ALERT_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
@@ -83,6 +87,8 @@ public class BackgroundSyncService extends Service {
     private String lastUploadedCurrentApp = "";
     private int loopCycleCount = 0;
     private LocationListener passiveListener;
+    private ConnectivityManager.NetworkCallback netCallback;
+    private volatile long lastImmediateTriggerMs = 0L;
 
     @Override
     public void onCreate() {
@@ -93,6 +99,7 @@ public class BackgroundSyncService extends Service {
         createChannels();
         startForegroundSafe();
         registerLocationUpdates();
+        registerNetworkCallback();
     }
 
     @Override
@@ -122,17 +129,15 @@ public class BackgroundSyncService extends Service {
     public void onTaskRemoved(Intent rootIntent) {
         // Keep background message & GPS alerts alive even if user swipes MyChatG off from Recents!
         try {
-            Intent restart = new Intent(getApplicationContext(), BackgroundSyncService.class);
-            restart.setPackage(getPackageName());
+            SyncAlarmReceiver.scheduleNextAlarm(getApplicationContext());
+            Intent restart = new Intent(getApplicationContext(), SyncAlarmReceiver.class);
             int pFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                     ? PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE
                     : PendingIntent.FLAG_ONE_SHOT;
-            PendingIntent pi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? PendingIntent.getForegroundService(getApplicationContext(), 7788, restart, pFlags)
-                    : PendingIntent.getService(getApplicationContext(), 7788, restart, pFlags);
+            PendingIntent pi = PendingIntent.getBroadcast(getApplicationContext(), 7788, restart, pFlags);
             AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
             if (am != null) {
-                am.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 2500L, pi);
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 2500L, pi);
             }
         } catch (Exception ignored) {
         }
@@ -142,8 +147,16 @@ public class BackgroundSyncService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        locationListenerRegistered = false;
         if (workerThread != null) {
             workerThread.interrupt();
+        }
+        try {
+            if (netCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) cm.unregisterNetworkCallback(netCallback);
+            }
+        } catch (Exception ignored) {
         }
         try {
             if (passiveListener != null) {
@@ -152,6 +165,8 @@ public class BackgroundSyncService extends Service {
             }
         } catch (Exception ignored) {
         }
+        // Re-arm SyncAlarmReceiver on service kill so OEM force-stop recovery works
+        SyncAlarmReceiver.scheduleNextAlarm(getApplicationContext());
         super.onDestroy();
     }
 
@@ -277,15 +292,28 @@ public class BackgroundSyncService extends Service {
                         || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
                 boolean hasBgLoc = Build.VERSION.SDK_INT < 29
                         || checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
-                int fgsType = (hasFineOrCoarse && (Build.VERSION.SDK_INT < 34 || hasBgLoc))
-                        ? (ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION | ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-                        : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+                int fgsType;
+                if (Build.VERSION.SDK_INT >= 34) {
+                    // On Android 14+, omit DATA_SYNC when LOCATION or REMOTE_MESSAGING applies so OS never stops FGS at 6-hour DATA_SYNC cap!
+                    fgsType = (hasFineOrCoarse && hasBgLoc)
+                            ? ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                            : ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING;
+                } else {
+                    fgsType = hasFineOrCoarse
+                            ? (ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION | ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                            : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+                }
                 try {
                     startForeground(FOREGROUND_NOTIF_ID, n, fgsType);
                 } catch (SecurityException se) {
-                    // Android 14 throws SecurityException starting LOCATION FGS from background without Allow-All-Time;
-                    // immediately fall back to DATA_SYNC so live notification & 3rd-party app tracking stay alive!
-                    startForeground(FOREGROUND_NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                    int fallbackType = Build.VERSION.SDK_INT >= 34
+                            ? ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
+                            : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+                    try {
+                        startForeground(FOREGROUND_NOTIF_ID, n, fallbackType);
+                    } catch (SecurityException se2) {
+                        startForeground(FOREGROUND_NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                    }
                 }
                 return;
             }
@@ -315,10 +343,46 @@ public class BackgroundSyncService extends Service {
     private static class BgLocationListener implements LocationListener {
         private final BackgroundSyncService svc;
         BgLocationListener(BackgroundSyncService s) { this.svc = s; }
-        @Override public void onLocationChanged(Location loc) { if (loc != null) svc.latestFix = loc; }
+        @Override public void onLocationChanged(Location loc) {
+            if (loc == null) return;
+            svc.latestFix = loc;
+            long now = System.currentTimeMillis();
+            boolean movedEnough = svc.lastUploadedFix == null || svc.lastUploadedFix.distanceTo(loc) >= MOVE_THRESHOLD_METERS;
+            if (movedEnough && (now - svc.lastUploadedAtMs) >= GPS_MOVE_MIN_INTERVAL_MS && (now - svc.lastImmediateTriggerMs) >= 12000L) {
+                svc.lastImmediateTriggerMs = now;
+                new Thread(new ImmediatePollTask(svc), "MyChatGMovePush").start();
+            }
+        }
         @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
         @Override public void onProviderEnabled(String provider) {}
         @Override public void onProviderDisabled(String provider) {}
+    }
+
+    private void registerNetworkCallback() {
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            netCallback = new NetReconnectCallback(this);
+            NetworkRequest req = new NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build();
+            cm.registerNetworkCallback(req, netCallback);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static class NetReconnectCallback extends ConnectivityManager.NetworkCallback {
+        private final BackgroundSyncService svc;
+        NetReconnectCallback(BackgroundSyncService s) { this.svc = s; }
+        @Override
+        public void onAvailable(Network network) {
+            long now = System.currentTimeMillis();
+            if ((now - svc.lastImmediateTriggerMs) >= 8000L) {
+                svc.lastImmediateTriggerMs = now;
+                new Thread(new ImmediatePollTask(svc), "MyChatGNetWake").start();
+            }
+        }
     }
 
     private static class RegisterLocTask implements Runnable {
@@ -448,22 +512,7 @@ public class BackgroundSyncService extends Service {
     }
 
     private void scheduleNextDozeWakeAlarm() {
-        try {
-            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-            if (am == null) return;
-            Intent i = new Intent(getApplicationContext(), SyncAlarmReceiver.class);
-            int pFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                    : PendingIntent.FLAG_UPDATE_CURRENT;
-            PendingIntent pi = PendingIntent.getBroadcast(getApplicationContext(), 8899, i, pFlags);
-            long triggerAt = SystemClock.elapsedRealtime() + 30000L;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
-            } else {
-                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
-            }
-        } catch (Exception ignored) {
-        }
+        SyncAlarmReceiver.scheduleNextAlarm(getApplicationContext());
     }
 
     private static class ImmediatePollTask implements Runnable {
@@ -549,7 +598,9 @@ public class BackgroundSyncService extends Service {
     }
 
     private void pushLiveGpsSmart(String cookie, boolean force) {
-        if (!locationListenerRegistered) {
+        // Re-verify location listeners periodically (~5 min) in case GPS toggle or Doze dropped them
+        if (!locationListenerRegistered || (loopCycleCount > 0 && loopCycleCount % 15 == 0)) {
+            locationListenerRegistered = false;
             registerLocationUpdates();
         }
         Location loc = getBestLocation();
@@ -686,6 +737,7 @@ public class BackgroundSyncService extends Service {
             int code = conn.getResponseCode();
             if (code >= 200 && code < 300) {
                 long doneMs = System.currentTimeMillis();
+                prefs.edit().putLong("last_any_sync_ms", doneMs).apply();
                 if (sentQueuedCount > 0) {
                     JSONArray remaining = new JSONArray();
                     for (int i = sentQueuedCount; i < queuedArr.length(); i++) {

@@ -16,6 +16,7 @@ public class BootReceiver extends BroadcastReceiver {
             SharedPreferences prefs = context.getSharedPreferences("ecreation_sync", Context.MODE_PRIVATE);
             String cookie = prefs.getString("session_cookie", "");
             if (cookie != null && (cookie.contains("ecreation_msg_token") || cookie.contains("ecreation_messenger_session"))) {
+                SyncAlarmReceiver.scheduleNextAlarm(context);
                 Intent svc = new Intent(context, BackgroundSyncService.class);
                 svc.putExtra("cookie", cookie);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
