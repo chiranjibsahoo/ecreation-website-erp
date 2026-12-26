@@ -102,7 +102,7 @@ export interface MessengerSignalRecord {
   from_user_id: string;
   from_user_name: string;
   to_user_id: string;
-  signal_type: 'ring' | 'accept' | 'reject' | 'end' | 'offer' | 'answer' | 'ice' | 'merge_invite' | 'gps_alert';
+  signal_type: 'ring' | 'accept' | 'reject' | 'end' | 'offer' | 'answer' | 'ice' | 'merge_invite' | 'gps_alert' | 'kova_answer' | 'kova_say' | 'kova_caller_text';
   call_mode: 'audio' | 'video' | 'group';
   payload: Record<string, unknown>;
   created_at: string;
@@ -1312,7 +1312,9 @@ export async function listAllDailyActivities(sinceDateIso?: string, limit = 500)
       }
       const { data, error } = await q;
       if (!error && Array.isArray(data)) {
-        return data as MessengerDailyActivityRecord[];
+        return (data as MessengerDailyActivityRecord[]).filter(
+          (a) => !String(a.user_id || '').startsWith('__kova_')
+        );
       }
     } catch {
       // fallback
@@ -1321,7 +1323,7 @@ export async function listAllDailyActivities(sinceDateIso?: string, limit = 500)
 
   const db = readLocalDb();
   return db.dailyActivities
-    .filter((a) => !sinceDateIso || a.activity_date >= sinceDateIso)
+    .filter((a) => !String(a.user_id || '').startsWith('__kova_') && (!sinceDateIso || a.activity_date >= sinceDateIso))
     .sort((a, b) => b.activity_date.localeCompare(a.activity_date))
     .slice(0, limit);
 }

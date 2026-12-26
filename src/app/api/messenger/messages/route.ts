@@ -15,6 +15,18 @@ import {
   type MessengerUserRecord
 } from '@/lib/messenger/messengerStore';
 import { sendPushToUsers } from '@/lib/messenger/webPushServer';
+import {
+  KOVA_AUTO_PREFIX,
+  buildSafeSecurityRefusal,
+  generateSafeKovaReply,
+  isKovaActiveNow
+} from '@/lib/messenger/kovaEngine';
+import {
+  appendKovaActivityLog,
+  canTriggerRoomAutoReply,
+  getKovaDeviceConfig,
+  loadKovaGlobalSettings
+} from '@/lib/messenger/kovaStore';
 
 function canAccessRoom(
   me: MessengerUserRecord,
@@ -219,7 +231,88 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    return NextResponse.json({ message: saved });
+    // Kova Auto-Reply & Security Firewall hook for Direct Messages (skipping Kova's own replies to prevent loops)
+    let kovaAutoReplyMsg: MessengerMessageRecord | null = null;
+    if (
+      roomId.startsWith('dm:') &&
+      recipientIds.length === 1 &&
+      messageType === 'text' &&
+      !body.startsWith(KOVA_AUTO_PREFIX) &&
+      !body.startsWith('[Kova]')
+    ) {
+      const targetId = recipientIds[0];
+      const targetUser = users.find((u) => u.id === targetId && u.is_active);
+      if (targetUser) {
+        const [kovaCfg, globalCfg] = await Promise.all([
+          getKovaDeviceConfig(targetId),
+          loadKovaGlobalSettings()
+        ]);
+        const effective = isKovaActiveNow(kovaCfg, globalCfg);
+        const isVip = (kovaCfg.vipBypassUserIds || []).includes(me.id);
+
+        if (
+          effective.allowed &&
+          kovaCfg.autoReplyChats &&
+          !isVip &&
+          canTriggerRoomAutoReply(roomId, targetId, 60_000)
+        ) {
+          let replyText = '';
+          let securityStatus: 'clean' | 'sensitive_blocked' | 'injection_blocked' = 'clean';
+          let threatFlags: string[] = [];
+          let loggedIncoming = '';
+
+          if (isEncrypted && body.startsWith('E2EE:')) {
+            // Respect Zero-Knowledge E2EE: never attempt to read ciphertext on server; return safe busy guard notice
+            loggedIncoming = '[End-to-End Encrypted Message]';
+            replyText = buildSafeSecurityRefusal(kovaCfg.tone, 'clean');
+          } else {
+            loggedIncoming = body.slice(0, 220);
+            const gen = generateSafeKovaReply({
+              ownerName: targetUser.display_name,
+              cfg: kovaCfg,
+              incomingText: body,
+              channel: 'chat',
+              callerName: me.display_name
+            });
+            replyText = gen.reply;
+            securityStatus = gen.security.status;
+            threatFlags = gen.security.flags;
+          }
+
+          const kovaMsg: MessengerMessageRecord = {
+            id: `msg-kova-${crypto.randomUUID()}`,
+            room_id: roomId,
+            sender_id: targetUser.id,
+            sender_name: `${targetUser.display_name} • Kova`,
+            body: `${KOVA_AUTO_PREFIX} ${replyText}`,
+            is_encrypted: false,
+            message_type: 'text',
+            file_name: '',
+            file_mime: '',
+            file_size: 0,
+            file_data: '',
+            created_at: new Date(Date.now() + 250).toISOString()
+          };
+          kovaAutoReplyMsg = await addMessengerMessage(kovaMsg);
+
+          await appendKovaActivityLog({
+            userId: targetUser.id,
+            userDisplayName: targetUser.display_name,
+            kind: securityStatus === 'clean' ? 'chat_reply' : 'security_block',
+            peerUserId: me.id,
+            peerName: me.display_name,
+            incomingText: loggedIncoming,
+            kovaReply: replyText,
+            transcript: [],
+            securityStatus,
+            threatFlags,
+            durationSeconds: 0
+          });
+        }
+      }
+    }
+
+    return NextResponse.json({ message: saved, kovaAutoReply: kovaAutoReplyMsg });
   } catch (err) {
     console.error('[POST /api/messenger/messages]', err);
     return NextResponse.json({ error: 'Failed to send message' }, { status: 500 });

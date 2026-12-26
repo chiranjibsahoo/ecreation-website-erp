@@ -28,7 +28,8 @@ import {
   Route,
   Activity,
   BarChart3,
-  FolderKanban
+  FolderKanban,
+  ShieldAlert
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Logo } from '@/components/common/Logo';
@@ -141,6 +142,7 @@ export default function AdminLayout({
         { label: 'GPS Activity Report', href: '/admin/messenger/gps-report', icon: Route },
         { label: 'Live Apps (Today)', href: '/admin/messenger/live-apps', icon: Activity },
         { label: 'Social Activity Report', href: '/admin/messenger/social-report', icon: BarChart3 },
+        { label: 'Kova Call Twin & Guard', href: '/admin/messenger/kova', icon: ShieldAlert },
         { label: 'Settings, Add-on & APK', href: '/admin/messenger/settings', icon: Sliders }
       ]
     },
@@ -148,6 +150,7 @@ export default function AdminLayout({
       heading: 'System Settings',
       items: [
         { label: 'Social & Mobile App', href: '/admin/settings', icon: Settings },
+        { label: 'Kova Security & Voice Twin', href: '/admin/messenger/kova', icon: ShieldAlert },
         { label: 'Email SMTP & Templates', href: '/admin/settings/email', icon: Mail }
       ]
     }

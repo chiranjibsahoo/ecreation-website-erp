@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, BarChart3, ExternalLink, Lock, MapPin, MessageSquareLock, Route, ShieldCheck, Sliders, Smartphone } from 'lucide-react';
+import { Activity, BarChart3, ExternalLink, Lock, MapPin, MessageSquareLock, Route, ShieldAlert, ShieldCheck, Sliders, Smartphone } from 'lucide-react';
 
 const TABS = [
   { label: 'Overview', href: '/admin/messenger', icon: MessageSquareLock },
@@ -13,6 +13,7 @@ const TABS = [
   { label: 'GPS Activity Report', href: '/admin/messenger/gps-report', icon: Route },
   { label: 'Live Apps (Today)', href: '/admin/messenger/live-apps', icon: Activity },
   { label: 'Social Activity Report', href: '/admin/messenger/social-report', icon: BarChart3 },
+  { label: 'Kova Call Twin & Guard', href: '/admin/messenger/kova', icon: ShieldAlert },
   { label: 'Settings & APK/PWA', href: '/admin/messenger/settings', icon: Sliders }
 ];
 

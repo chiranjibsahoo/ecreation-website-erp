@@ -40,6 +40,13 @@ import {
   X
 } from 'lucide-react';
 import { decryptE2eeText, encryptE2eeText } from '@/lib/messenger/e2eeClient';
+import {
+  KovaCallSessionOverlay,
+  KovaSettingsModal,
+  speakKovaVoice,
+  type KovaClientState,
+  type KovaLiveCallSession
+} from '@/components/messenger/KovaDrawerModal';
 
 interface PeerDevice {
   id: string;
@@ -108,7 +115,7 @@ interface SignalRecord {
   from_user_id: string;
   from_user_name: string;
   to_user_id: string;
-  signal_type: 'ring' | 'accept' | 'reject' | 'end' | 'offer' | 'answer' | 'ice' | 'merge_invite' | 'gps_alert';
+  signal_type: 'ring' | 'accept' | 'reject' | 'end' | 'offer' | 'answer' | 'ice' | 'merge_invite' | 'gps_alert' | 'kova_answer' | 'kova_say' | 'kova_caller_text';
   call_mode: 'audio' | 'video' | 'group';
   payload: Record<string, unknown>;
   created_at: string;
@@ -295,12 +302,22 @@ function getReadTimeLabel(readBy?: string[]): string {
  */
 function parseMessageDecorations(rawText: string): {
   isForwarded: boolean;
+  isKovaAuto: boolean;
   replyTo: { senderName: string; snippet: string } | null;
   cleanBody: string;
 } {
   let text = rawText || '';
   let isForwarded = false;
+  let isKovaAuto = false;
   let replyTo: { senderName: string; snippet: string } | null = null;
+
+  if (text.startsWith('[KOVA_AUTO] ')) {
+    isKovaAuto = true;
+    text = text.slice(12);
+  } else if (text === '[KOVA_AUTO]') {
+    isKovaAuto = true;
+    text = '';
+  }
 
   if (text.startsWith('[FWD]\n')) {
     isForwarded = true;
@@ -319,7 +336,7 @@ function parseMessageDecorations(rawText: string): {
     text = replyMatch[3] || '';
   }
 
-  return { isForwarded, replyTo, cleanBody: text };
+  return { isForwarded, isKovaAuto, replyTo, cleanBody: text };
 }
 
 /**
@@ -496,6 +513,20 @@ export default function SecureMessengerPage() {
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [screenSharing, setScreenSharing] = useState(false);
   const [showMergePicker, setShowMergePicker] = useState(false);
+
+  // Kova Personal Call & Chat Guard State
+  const [kovaState, setKovaState] = useState<KovaClientState>({
+    assigned: false,
+    effectiveActive: false,
+    effectiveReason: ''
+  });
+  const [kovaModalOpen, setKovaModalOpen] = useState(false);
+  const [kovaCallSession, setKovaCallSession] = useState<KovaLiveCallSession | null>(null);
+  const [kovaCountdown, setKovaCountdown] = useState<number | null>(null);
+  const kovaCallRef = useRef<KovaLiveCallSession | null>(null);
+  const kovaStateRef = useRef<KovaClientState>(kovaState);
+  kovaStateRef.current = kovaState;
+  kovaCallRef.current = kovaCallSession;
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -1700,6 +1731,207 @@ export default function SecureMessengerPage() {
     }
   };
 
+  const loadKovaState = useCallback(async () => {
+    if (!myUserId) return;
+    try {
+      const res = await fetch('/api/messenger/kova', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as KovaClientState;
+      setKovaState(data);
+    } catch {
+      // ignore offline hiccup
+    }
+  }, [myUserId]);
+
+  useEffect(() => {
+    if (!myUserId) return;
+    loadKovaState();
+    const t = setInterval(loadKovaState, 30_000);
+    return () => clearInterval(t);
+  }, [myUserId, loadKovaState]);
+
+  const startKovaCallScreen = useCallback(
+    async (call: IncomingCallState) => {
+      if (!me) return;
+      stopRingtone();
+      setIncomingCall(null);
+      setKovaCountdown(null);
+
+      const initialSession: KovaLiveCallSession = {
+        role: 'owner_guard',
+        callId: call.callId,
+        roomId: call.roomId,
+        peerId: call.fromUserId,
+        peerName: call.fromUserName,
+        mode: call.mode,
+        startedAtMs: Date.now(),
+        intentTag: 'Screening Call',
+        securityFlagged: false,
+        transcript: []
+      };
+      setKovaCallSession(initialSession);
+
+      try {
+        const res = await fetch('/api/messenger/kova', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'call_turn',
+            callerId: call.fromUserId,
+            callerName: call.fromUserName,
+            callerText: '',
+            durationSeconds: 0,
+            transcript: []
+          })
+        });
+        const data = await res.json();
+        const greeting =
+          typeof data.reply === 'string' && data.reply
+            ? data.reply
+            : `Namaste, main Kova bol raha hoon — ${me.display_name} abhi busy hain. Koi message hai toh bata dijiye.`;
+        const line = { speaker: 'kova' as const, text: greeting, at: new Date().toISOString() };
+        setKovaCallSession((prev) =>
+          prev && prev.callId === call.callId ? { ...prev, transcript: [line] } : prev
+        );
+        await sendSignal(call.fromUserId, 'kova_answer', call.callId, call.roomId, call.mode, {
+          text: greeting,
+          intentTag: data.intentTag || 'Call Greeting',
+          ownerName: me.display_name
+        });
+      } catch {
+        // ignore network hiccup
+      }
+    },
+    [me, sendSignal, stopRingtone]
+  );
+
+  const handleEndKovaCall = useCallback(async () => {
+    const sess = kovaCallRef.current;
+    if (!sess) return;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setKovaCallSession(null);
+
+    if (sess.role === 'owner_guard') {
+      const durationSec = Math.max(1, Math.round((Date.now() - sess.startedAtMs) / 1000));
+      await fetch('/api/messenger/kova', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'call_turn',
+          callerId: sess.peerId,
+          callerName: sess.peerName,
+          callerText:
+            sess.transcript.filter((t) => t.speaker === 'caller').slice(-1)[0]?.text || '',
+          durationSeconds: durationSec,
+          transcript: sess.transcript,
+          finalizeLog: true
+        })
+      }).catch(() => {});
+      loadKovaState();
+    }
+    await sendSignal(sess.peerId, 'end', sess.callId, sess.roomId, sess.mode);
+    if (activeCall && activeCall.callId === sess.callId) {
+      cleanupCall(false);
+    }
+    showToast('Kova call session saved.');
+  }, [activeCall, cleanupCall, loadKovaState, sendSignal, showToast]);
+
+  const handleTakeOverKovaCall = useCallback(async () => {
+    const sess = kovaCallRef.current;
+    if (!sess || !me) return;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    const durationSec = Math.max(1, Math.round((Date.now() - sess.startedAtMs) / 1000));
+    setKovaCallSession(null);
+
+    await fetch('/api/messenger/kova', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'call_turn',
+        callerId: sess.peerId,
+        callerName: sess.peerName,
+        callerText: '[Owner Took Over Live Call]',
+        durationSeconds: durationSec,
+        transcript: sess.transcript,
+        finalizeLog: true
+      })
+    }).catch(() => {});
+    loadKovaState();
+
+    try {
+      await ensureLocalMedia(sess.mode !== 'audio', facingMode);
+      setActiveCall({
+        callId: sess.callId,
+        roomId: sess.roomId,
+        mode: sess.mode,
+        status: `Taking over live call with ${sess.peerName}...`,
+        participants: [me.display_name, sess.peerName]
+      });
+      await sendSignal(sess.peerId, 'accept', sess.callId, sess.roomId, sess.mode, {
+        accepter: me.display_name
+      });
+    } catch {
+      showToast('Could not access microphone to take over call.');
+      cleanupCall(false);
+    }
+  }, [cleanupCall, ensureLocalMedia, facingMode, loadKovaState, me, sendSignal, showToast]);
+
+  const handleSendCallerText = useCallback(
+    async (text: string) => {
+      const sess = kovaCallRef.current;
+      if (!sess || !me) return;
+      const line = { speaker: 'caller' as const, text, at: new Date().toISOString() };
+      setKovaCallSession((prev) =>
+        prev && prev.callId === sess.callId
+          ? { ...prev, transcript: [...prev.transcript, line] }
+          : prev
+      );
+      await sendSignal(sess.peerId, 'kova_caller_text', sess.callId, sess.roomId, sess.mode, {
+        text
+      });
+    },
+    [me, sendSignal]
+  );
+
+  // Auto-attend countdown when Incoming Call arrives while Kova Guard is Active
+  useEffect(() => {
+    if (!incomingCall || activeCall || kovaCallSession) {
+      setKovaCountdown(null);
+      return;
+    }
+    const ks = kovaState;
+    const cfg = ks.config;
+    const isVip = (cfg?.vipBypassUserIds || []).includes(incomingCall.fromUserId);
+    if (!ks.assigned || !ks.effectiveActive || !cfg?.autoAttendCalls || isVip) {
+      setKovaCountdown(null);
+      return;
+    }
+
+    const totalDelay = Math.max(0, Math.min(30, cfg.ringDelaySeconds ?? 8));
+    if (totalDelay === 0) {
+      startKovaCallScreen(incomingCall);
+      return;
+    }
+
+    let rem = totalDelay;
+    setKovaCountdown(rem);
+    const tick = setInterval(() => {
+      rem -= 1;
+      if (rem <= 0) {
+        clearInterval(tick);
+        setKovaCountdown(null);
+        startKovaCallScreen(incomingCall);
+      } else {
+        setKovaCountdown(rem);
+      }
+    }, 1000);
+    return () => clearInterval(tick);
+  }, [incomingCall, activeCall, kovaCallSession, kovaState, startKovaCallScreen]);
+
   const acceptIncomingCall = async () => {
     if (!incomingCall || !me) return;
     stopRingtone();
@@ -1980,6 +2212,9 @@ export default function SecureMessengerPage() {
               triggerIncomingCallAlert(sig.from_user_name, sig.call_mode);
             }
           } else if (sig.signal_type === 'accept' && activeCall && sig.call_id === activeCall.callId) {
+            if (kovaCallRef.current?.callId === sig.call_id) {
+              setKovaCallSession(null);
+            }
             const pc = getOrCreatePeerConnection(
               sig.from_user_id,
               sig.from_user_name,
@@ -2039,7 +2274,98 @@ export default function SecureMessengerPage() {
               showToast(`${sig.from_user_name} declined the call.`);
               cleanupCall(false);
             }
+          } else if (sig.signal_type === 'kova_answer' && activeCall && sig.call_id === activeCall.callId) {
+            const greeting = String(sig.payload.text || '');
+            const intentTag = String(sig.payload.intentTag || 'Voice Guard Active');
+            const ownerName = String(sig.payload.ownerName || sig.from_user_name);
+            const firstLine = greeting
+              ? [{ speaker: 'kova' as const, text: greeting, at: sig.created_at }]
+              : [];
+            setKovaCallSession({
+              role: 'caller_talking',
+              callId: sig.call_id,
+              roomId: sig.room_id,
+              peerId: sig.from_user_id,
+              peerName: ownerName,
+              mode: sig.call_mode,
+              startedAtMs: Date.now(),
+              intentTag,
+              securityFlagged: false,
+              transcript: firstLine
+            });
+            if (greeting) speakKovaVoice(greeting);
+          } else if (sig.signal_type === 'kova_say' && kovaCallRef.current?.callId === sig.call_id) {
+            const spoken = String(sig.payload.text || '');
+            const intentTag = String(sig.payload.intentTag || 'Replying');
+            const flagged = String(sig.payload.securityStatus || 'clean') !== 'clean';
+            if (spoken) {
+              speakKovaVoice(spoken);
+              setKovaCallSession((prev) =>
+                prev && prev.callId === sig.call_id
+                  ? {
+                      ...prev,
+                      intentTag,
+                      securityFlagged: prev.securityFlagged || flagged,
+                      transcript: [
+                        ...prev.transcript,
+                        { speaker: 'kova', text: spoken, at: sig.created_at }
+                      ]
+                    }
+                  : prev
+              );
+            }
+          } else if (sig.signal_type === 'kova_caller_text' && kovaCallRef.current?.callId === sig.call_id) {
+            const callerText = String(sig.payload.text || '').trim();
+            const currentSess = kovaCallRef.current;
+            if (callerText && currentSess) {
+              const callerLine = { speaker: 'caller' as const, text: callerText, at: sig.created_at };
+              const nextTranscript = [...currentSess.transcript, callerLine];
+              setKovaCallSession((prev) =>
+                prev && prev.callId === sig.call_id ? { ...prev, transcript: nextTranscript } : prev
+              );
+              const res = await fetch('/api/messenger/kova', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'call_turn',
+                  callerId: sig.from_user_id,
+                  callerName: currentSess.peerName,
+                  callerText,
+                  durationSeconds: Math.round((Date.now() - currentSess.startedAtMs) / 1000),
+                  transcript: nextTranscript
+                })
+              });
+              if (res.ok) {
+                const data = await res.json();
+                const kovaReply = String(data.reply || '');
+                const flagged = String(data.securityStatus || 'clean') !== 'clean';
+                setKovaCallSession((prev) =>
+                  prev && prev.callId === sig.call_id
+                    ? {
+                        ...prev,
+                        intentTag: data.intentTag || prev.intentTag,
+                        securityFlagged: prev.securityFlagged || flagged,
+                        transcript: [
+                          ...prev.transcript,
+                          { speaker: 'kova', text: kovaReply, at: new Date().toISOString() }
+                        ]
+                      }
+                    : prev
+                );
+                await sendSignal(sig.from_user_id, 'kova_say', sig.call_id, sig.room_id, sig.call_mode, {
+                  text: kovaReply,
+                  intentTag: data.intentTag,
+                  securityStatus: data.securityStatus
+                });
+              }
+            }
           } else if (sig.signal_type === 'end') {
+            if (kovaCallRef.current?.callId === sig.call_id) {
+              if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+              }
+              setKovaCallSession(null);
+            }
             if (incomingCall && sig.call_id === incomingCall.callId) {
               stopRingtone();
               setIncomingCall(null);
@@ -2062,13 +2388,14 @@ export default function SecureMessengerPage() {
       }
     };
 
-    const intervalMs = activeCall || incomingCall ? 1500 : 3500;
+    const intervalMs = activeCall || incomingCall || kovaCallSession ? 1500 : 3500;
     const timer = setInterval(poll, intervalMs);
     return () => clearInterval(timer);
   }, [
     myUserId,
     activeCall,
     incomingCall,
+    kovaCallSession,
     remoteStreams.length,
     getOrCreatePeerConnection,
     sendSignal,
@@ -2847,6 +3174,27 @@ export default function SecureMessengerPage() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {kovaState.assigned && (
+            <button
+              type="button"
+              onClick={() => setKovaModalOpen(true)}
+              title="Kova Personal Call & Chat Twin"
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-black shadow-xs transition cursor-pointer ${
+                kovaState.config?.killSwitchLocked
+                  ? 'bg-rose-500 text-white'
+                  : kovaState.effectiveActive
+                  ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+                  : 'bg-white/15 text-white hover:bg-white/25'
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  kovaState.effectiveActive ? 'bg-slate-950 animate-ping' : 'bg-white/70'
+                }`}
+              />
+              <span>Kova{kovaState.effectiveActive ? ' ON' : ''}</span>
+            </button>
+          )}
           {needsUsageAccess && (
             <button
               onClick={() => window.MessengerBridge?.openUsageAccessSettings?.()}
@@ -3288,7 +3636,7 @@ export default function SecureMessengerPage() {
             {messages.map((msg) => {
               const isMine = msg.sender_id === me.id;
               const rawDisplay = msg.decryptedBody || msg.body || '';
-              const { isForwarded, replyTo, cleanBody } = parseMessageDecorations(rawDisplay);
+              const { isForwarded, isKovaAuto, replyTo, cleanBody } = parseMessageDecorations(rawDisplay);
               const readTimeLabel = getReadTimeLabel(msg.read_by);
               const replyPreviewText =
                 cleanBody ||
@@ -3307,6 +3655,12 @@ export default function SecureMessengerPage() {
                         : 'rounded-tl-sm bg-white text-slate-900'
                     }`}
                   >
+                    {isKovaAuto && (
+                      <div className="mb-1 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800 border border-emerald-200">
+                        <ShieldCheck className="h-3 w-3" />
+                        <span>Kova Guard Auto-Reply</span>
+                      </div>
+                    )}
                     {isForwarded && (
                       <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold italic text-slate-500">
                         <Forward className="h-3 w-3" />
@@ -3667,6 +4021,20 @@ export default function SecureMessengerPage() {
             </div>
             <h2 className="mt-6 text-2xl font-bold">{incomingCall.fromUserName}</h2>
             <p className="mt-1 text-sm text-emerald-200/80">Calling via {settings.app_name}...</p>
+            {kovaCountdown !== null && (
+              <div className="mt-4 inline-flex flex-col items-center gap-2 rounded-2xl border border-emerald-400/40 bg-emerald-500/15 px-4 py-2.5">
+                <span className="text-xs font-bold text-emerald-200">
+                  Kova will attend for you in {kovaCountdown}s...
+                </span>
+                <button
+                  type="button"
+                  onClick={() => startKovaCallScreen(incomingCall)}
+                  className="rounded-xl bg-emerald-400 px-3 py-1 text-[11px] font-black text-slate-950 cursor-pointer"
+                >
+                  Let Kova Answer Now
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-12">
@@ -3971,6 +4339,22 @@ export default function SecureMessengerPage() {
             </button>
           </div>
         </div>
+      )}
+      {/* Kova Personal Twin Settings Modal & Live Call Screening Overlay */}
+      <KovaSettingsModal
+        open={kovaModalOpen}
+        onClose={() => setKovaModalOpen(false)}
+        kovaState={kovaState}
+        onUpdated={loadKovaState}
+        showToast={showToast}
+      />
+      {kovaCallSession && (
+        <KovaCallSessionOverlay
+          session={kovaCallSession}
+          onTakeOver={handleTakeOverKovaCall}
+          onEndCall={handleEndKovaCall}
+          onSendCallerText={handleSendCallerText}
+        />
       )}
     </div>
   );
