@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateAndPublishAutoBlog } from '@/lib/blog/blogEngine';
+import { purgeExpiredKovaLogs } from '@/lib/messenger/kovaStore';
 
-// Scheduled Vercel Cron endpoint (runs every 3 days via vercel.json)
+// Scheduled Vercel Cron endpoint (runs daily via vercel.json — zero extra cron cost)
 export async function GET(req: NextRequest) {
   try {
     const cronSecret = process.env.CRON_SECRET;
@@ -12,8 +13,11 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const result = await generateAndPublishAutoBlog(false);
-    return NextResponse.json({ success: true, ...result });
+    const [result, kovaPurge] = await Promise.all([
+      generateAndPublishAutoBlog(false),
+      purgeExpiredKovaLogs().catch(() => ({ keptCount: 0, purgedCount: 0 }))
+    ]);
+    return NextResponse.json({ success: true, ...result, kovaPurge });
   } catch (err) {
     console.error('[Cron Auto-Blog Error]', err);
     return NextResponse.json({ error: 'Auto-blog cron execution failed' }, { status: 500 });

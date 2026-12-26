@@ -1731,10 +1731,12 @@ export default function SecureMessengerPage() {
     }
   };
 
-  const loadKovaState = useCallback(async () => {
+  const loadKovaState = useCallback(async (summaryOnly = false) => {
     if (!myUserId) return;
     try {
-      const res = await fetch('/api/messenger/kova', { cache: 'no-store' });
+      const res = await fetch(`/api/messenger/kova${summaryOnly ? '?summaryOnly=1' : ''}`, {
+        cache: 'no-store'
+      });
       if (!res.ok) return;
       const data = (await res.json()) as KovaClientState;
       setKovaState(data);
@@ -1743,11 +1745,10 @@ export default function SecureMessengerPage() {
     }
   }, [myUserId]);
 
+  // Low-bandwidth sync: fetch lightweight summary ONCE on login; updates arrive via signal kovaHint
   useEffect(() => {
     if (!myUserId) return;
-    loadKovaState();
-    const t = setInterval(loadKovaState, 30_000);
-    return () => clearInterval(t);
+    loadKovaState(true);
   }, [myUserId, loadKovaState]);
 
   const startKovaCallScreen = useCallback(
@@ -2103,6 +2104,17 @@ export default function SecureMessengerPage() {
         }
         if (Array.isArray(data.groups)) {
           setGroups(data.groups);
+        }
+        if (data.kovaHint && typeof data.kovaHint === 'object') {
+          const h = data.kovaHint as { assigned?: boolean; active?: boolean; locked?: boolean; updatedAt?: string };
+          const prevK = kovaStateRef.current;
+          if (
+            Boolean(h.assigned) !== Boolean(prevK.assigned) ||
+            Boolean(h.active) !== Boolean(prevK.effectiveActive) ||
+            (h.updatedAt && h.updatedAt !== prevK.config?.updatedAt)
+          ) {
+            loadKovaState(true);
+          }
         }
         if (data.unreadCounts && typeof data.unreadCounts === 'object') {
           const filtered = { ...(data.unreadCounts as Record<string, number>) };
@@ -3177,7 +3189,10 @@ export default function SecureMessengerPage() {
           {kovaState.assigned && (
             <button
               type="button"
-              onClick={() => setKovaModalOpen(true)}
+              onClick={() => {
+                loadKovaState(false);
+                setKovaModalOpen(true);
+              }}
               title="Kova Personal Call & Chat Twin"
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] font-black shadow-xs transition cursor-pointer ${
                 kovaState.config?.killSwitchLocked

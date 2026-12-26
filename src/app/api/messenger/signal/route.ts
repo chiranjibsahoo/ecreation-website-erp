@@ -15,6 +15,8 @@ import {
   type MessengerSignalRecord
 } from '@/lib/messenger/messengerStore';
 import { sendPushToUsers } from '@/lib/messenger/webPushServer';
+import { isKovaActiveNow } from '@/lib/messenger/kovaEngine';
+import { getKovaDeviceConfig, loadKovaGlobalSettings } from '@/lib/messenger/kovaStore';
 
 export async function GET(req: NextRequest) {
   try {
@@ -75,10 +77,13 @@ export async function GET(req: NextRequest) {
       ...myGroups.map((g) => `grp:${g.id}`),
       ...peers.map((p) => `dm:${[me.id, p.id].sort().join(':')}`)
     ];
-    const { counts: unreadCounts, latestUnread } = await getUnreadCountsAndMarkDelivered(
-      me.id,
-      allowedRoomIds
-    );
+    const [{ counts: unreadCounts, latestUnread }, kovaCfg, kovaGlobal] = await Promise.all([
+      getUnreadCountsAndMarkDelivered(me.id, allowedRoomIds),
+      getKovaDeviceConfig(me.id),
+      loadKovaGlobalSettings()
+    ]);
+
+    const kovaEffective = isKovaActiveNow(kovaCfg, kovaGlobal);
 
     return NextResponse.json({
       signals,
@@ -86,6 +91,12 @@ export async function GET(req: NextRequest) {
       groups: myGroups,
       unreadCounts,
       latestUnread,
+      kovaHint: {
+        assigned: Boolean(kovaCfg.assignedByAdmin),
+        active: kovaEffective.allowed,
+        locked: Boolean(kovaCfg.killSwitchLocked),
+        updatedAt: kovaCfg.updatedAt || kovaGlobal.updatedAt || ''
+      },
       serverTime: new Date().toISOString()
     });
   } catch (err) {

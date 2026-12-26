@@ -12,16 +12,23 @@ import {
   type KovaTone
 } from '@/lib/messenger/kovaEngine';
 import {
+  KOVA_RETENTION_DAYS,
   appendKovaActivityLog,
   deleteKovaActivityLogs,
   getKovaDeviceConfig,
   listKovaActivityLogs,
   loadAllKovaDeviceConfigs,
   loadKovaGlobalSettings,
+  purgeExpiredKovaLogs,
   removeKovaDevicePermanent,
   saveKovaGlobalSettings,
   upsertKovaDeviceConfig
 } from '@/lib/messenger/kovaStore';
+
+const ADMIN_SEC_HEADERS = {
+  'Cache-Control': 'no-store, private',
+  'X-Content-Type-Options': 'nosniff'
+};
 
 async function requireAdmin(): Promise<boolean> {
   const cookieStore = await cookies();
@@ -75,12 +82,16 @@ export async function GET() {
       blockedAttempts: devices.reduce((acc, d) => acc + (d.config.blockedPromptAttempts || 0), 0)
     };
 
-    return NextResponse.json({
-      globalSettings,
-      devices,
-      logs: logs.slice(0, 120),
-      stats
-    });
+    return NextResponse.json(
+      {
+        globalSettings,
+        retentionDays: KOVA_RETENTION_DAYS,
+        devices,
+        logs: logs.slice(0, 120),
+        stats
+      },
+      { headers: ADMIN_SEC_HEADERS }
+    );
   } catch (err) {
     console.error('[GET /api/messenger/kova/admin]', err);
     return NextResponse.json({ error: 'Failed to load Kova admin controls.' }, { status: 500 });
@@ -197,6 +208,11 @@ export async function POST(req: NextRequest) {
         clearAll: Boolean(body.clearAll)
       });
       return NextResponse.json({ ok: true, deletedCount });
+    }
+
+    if (action === 'purge_expired') {
+      const result = await purgeExpiredKovaLogs();
+      return NextResponse.json({ ok: true, ...result }, { headers: ADMIN_SEC_HEADERS });
     }
 
     if (action === 'security_test') {

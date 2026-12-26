@@ -289,6 +289,9 @@ export default function AdminKovaControlPage() {
             <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
               Anti-OTP &amp; Cyber Firewall Armed
             </span>
+            <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+              Free-Tier Optimized • 30-Day Auto-Purge
+            </span>
           </div>
           <p className="mt-1 text-xs text-stone-600">
             Assign Kova to selected family mobiles (Karan, Archana, Self), manage ON/OFF, active schedules, kill-switch lock, security checks &amp; reports.
@@ -893,17 +896,29 @@ export default function AdminKovaControlPage() {
               Click any entry to inspect call transcripts. You can delete individual rows or clear all logs anytime.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              if (window.confirm('Clear ALL Kova activity & security logs permanently?')) {
-                postAdmin({ action: 'delete_activity', clearAll: true }, 'All Kova activity logs deleted.');
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                postAdmin({ action: 'purge_expired' }, 'Expired (>30 days) Kova records purged cleanly.')
               }
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
-          >
-            <Trash2 className="h-3.5 w-3.5" /> Clear All Activity
-          </button>
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-bold text-stone-700 hover:bg-stone-100 cursor-pointer"
+            >
+              Purge Expired (&gt;30d)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm('Clear ALL Kova activity & security logs permanently?')) {
+                  postAdmin({ action: 'delete_activity', clearAll: true }, 'All Kova activity logs deleted.');
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Clear All Activity
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 text-xs">
@@ -946,95 +961,131 @@ export default function AdminKovaControlPage() {
 
         {filteredLogs.length === 0 ? (
           <div className="rounded-xl border border-dashed border-stone-200 p-8 text-center text-xs text-stone-500">
-            No Kova activity records matching your filter yet. Assign Kova to a mobile and turn it ON to begin logging.
+            No Kova activity records matching your filter yet. Assign Kova to a mobile and turn it ON to begin logging. Records automatically purge after 30 days.
           </div>
         ) : (
-          <div className="divide-y divide-stone-100">
-            {filteredLogs.map((log) => {
-              const isBlocked = log.securityStatus !== 'clean' || log.kind === 'security_block';
-              const isExpanded = expandedLogId === log.id;
-              return (
-                <div key={log.id} className="py-3 space-y-2 text-xs">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div
-                      className="flex-1 min-w-0 cursor-pointer space-y-1"
-                      onClick={() => setExpandedLogId(isExpanded ? null : log.id)}
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-stone-950">{log.userDisplayName}</span>
-                        <span className="text-stone-400">• Peer:</span>
-                        <span className="font-semibold text-stone-800">{log.peerName}</span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                            isBlocked
-                              ? 'bg-rose-100 text-rose-800'
-                              : log.kind === 'call_attend'
-                              ? 'bg-indigo-100 text-indigo-800'
-                              : log.kind === 'chat_reply'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-stone-100 text-stone-700'
-                          }`}
-                        >
-                          {log.kind.replace('_', ' ')}
-                        </span>
-                        {log.durationSeconds > 0 && (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-stone-500">
-                            <Volume2 className="h-3 w-3" /> {log.durationSeconds}s
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[820px] text-left text-xs">
+              <thead>
+                <tr className="border-b border-stone-200 text-[11px] uppercase text-stone-500">
+                  <th className="py-2.5 pr-3">Device / Member</th>
+                  <th className="py-2.5 px-3">Caller / Peer</th>
+                  <th className="py-2.5 px-3">What Was Asked</th>
+                  <th className="py-2.5 px-3">Agent Response (Training Audit)</th>
+                  <th className="py-2.5 px-3">Security &amp; Auto-Delete</th>
+                  <th className="py-2.5 pl-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {filteredLogs.map((log) => {
+                  const isBlocked = log.securityStatus !== 'clean' || log.kind === 'security_block';
+                  const isExpanded = expandedLogId === log.id;
+                  const ageDays = Math.max(
+                    0,
+                    Math.floor((Date.now() - Date.parse(log.createdAt || '')) / 86400_000) || 0
+                  );
+                  const daysLeft = Math.max(1, 30 - ageDays);
+                  return (
+                    <React.Fragment key={log.id}>
+                      <tr className="hover:bg-stone-50/70 align-top">
+                        <td className="py-3 pr-3">
+                          <div className="font-bold text-stone-950">{log.userDisplayName}</div>
+                          <span
+                            className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              isBlocked
+                                ? 'bg-rose-100 text-rose-800'
+                                : log.kind === 'call_attend'
+                                ? 'bg-indigo-100 text-indigo-800'
+                                : log.kind === 'chat_reply'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-stone-100 text-stone-700'
+                            }`}
+                          >
+                            {log.kind.replace('_', ' ')}
                           </span>
-                        )}
-                      </div>
-                      <div className="text-stone-600">
-                        <strong className="text-stone-800">Input:</strong> {log.incomingText || '—'}
-                      </div>
-                      <div className="text-stone-600">
-                        <strong className="text-stone-800">Kova Response:</strong> {log.kovaReply || '—'}
-                      </div>
-                      {log.threatFlags && log.threatFlags.length > 0 && (
-                        <div className="text-[11px] font-bold text-rose-700">
-                          Security Flags: {log.threatFlags.join(', ')}
-                        </div>
+                          {log.durationSeconds > 0 && (
+                            <span className="ml-1.5 inline-flex items-center gap-0.5 text-[11px] text-stone-500">
+                              <Volume2 className="h-3 w-3" /> {log.durationSeconds}s
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 font-semibold text-stone-800">{log.peerName}</td>
+                        <td className="py-3 px-3 max-w-[220px] text-stone-700">
+                          {log.incomingText || '—'}
+                        </td>
+                        <td className="py-3 px-3 max-w-[260px] text-stone-800">
+                          {log.kovaReply || '—'}
+                          {log.threatFlags && log.threatFlags.length > 0 && (
+                            <div className="mt-1 text-[10px] font-bold text-rose-700">
+                              Flags: {log.threatFlags.join(', ')}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <div
+                            className={`text-[11px] font-bold ${
+                              isBlocked ? 'text-rose-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {isBlocked ? 'Threat Blocked' : 'Clean & Safe'}
+                          </div>
+                          <div className="text-[10px] text-stone-400">
+                            {new Date(log.createdAt).toLocaleString('en-IN', {
+                              timeZone: 'Asia/Kolkata',
+                              day: '2-digit',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            })}{' '}
+                            • {daysLeft}d left
+                          </div>
+                        </td>
+                        <td className="py-3 pl-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            {log.transcript && log.transcript.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedLogId(isExpanded ? null : log.id)}
+                                className="rounded-lg border border-stone-200 px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-100 cursor-pointer"
+                              >
+                                {isExpanded ? 'Hide Call' : 'Transcript'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                postAdmin({ action: 'delete_activity', logId: log.id }, 'Activity log deleted.')
+                              }
+                              title="Delete log entry"
+                              className="rounded-lg p-1.5 text-stone-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                      {isExpanded && log.transcript && log.transcript.length > 0 && (
+                        <tr>
+                          <td colSpan={6} className="bg-stone-50 px-4 py-3">
+                            <div className="space-y-1">
+                              <div className="text-[10px] font-bold uppercase text-stone-500">
+                                Call Transcript (Auto-Redacted &amp; Purges After 30 Days)
+                              </div>
+                              {log.transcript.map((t, idx) => (
+                                <div key={idx} className="text-xs">
+                                  <strong className="capitalize text-stone-900">{t.speaker}: </strong>
+                                  <span className="text-stone-700">{t.text}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
                       )}
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="text-[11px] text-stone-400">
-                        {new Date(log.createdAt).toLocaleString('en-IN', {
-                          timeZone: 'Asia/Kolkata',
-                          day: '2-digit',
-                          month: 'short',
-                          hour: '2-digit',
-                          minute: '2-digit'
-                        })}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          postAdmin({ action: 'delete_activity', logId: log.id }, 'Activity log deleted.')
-                        }
-                        title="Delete log entry"
-                        className="rounded-lg p-1.5 text-stone-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {isExpanded && log.transcript && log.transcript.length > 0 && (
-                    <div className="rounded-xl bg-stone-50 border border-stone-200 p-3 space-y-1.5">
-                      <div className="text-[11px] font-bold uppercase text-stone-500">
-                        Call Transcript Log
-                      </div>
-                      {log.transcript.map((t, idx) => (
-                        <div key={idx} className="text-xs">
-                          <strong className="capitalize text-stone-900">{t.speaker}: </strong>
-                          <span className="text-stone-700">{t.text}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

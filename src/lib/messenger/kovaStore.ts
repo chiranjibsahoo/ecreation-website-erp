@@ -5,6 +5,7 @@ import { isSupabaseConfigured, createAdminSupabaseClient } from '@/lib/supabase/
 import {
   createDefaultDeviceConfig,
   createDefaultGlobalSettings,
+  maskSensitiveDataForLog,
   type KovaActivityLog,
   type KovaDeviceConfig,
   type KovaGlobalSettings
@@ -25,10 +26,14 @@ const VAULT_CONFIG_ID = '__kova_configs__:all';
 const VAULT_LOGS_ID = '__kova_logs__:recent';
 const VAULT_GLOBAL_ID = '__kova_global__:default';
 
-const MAX_LOG_ITEMS = 250;
+export const KOVA_RETENTION_DAYS = 30;
+const RETENTION_MS = KOVA_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+const MAX_LOG_ITEMS = 150;
 
-// In-memory room cooldown tracker (prevents bot-to-bot ping-pong or spam flooding)
+// In-memory rate limiters (Vercel Free tier bandwidth & flood protection)
 const roomCooldownMap = new Map<string, number>();
+const deviceHourlyCounter = new Map<string, { windowStartMs: number; count: number }>();
+const attackerStrikeMap = new Map<string, { windowStartMs: number; strikes: number }>();
 
 export function canTriggerRoomAutoReply(roomId: string, recipientId: string, cooldownMs = 60_000): boolean {
   const key = `${recipientId}::${roomId}`;
@@ -39,14 +44,62 @@ export function canTriggerRoomAutoReply(roomId: string, recipientId: string, coo
   return true;
 }
 
+export function canConsumeHourlyAutoReplyQuota(userId: string, maxPerHour: number): boolean {
+  const cap = Math.max(5, Math.min(120, maxPerHour || 25));
+  const now = Date.now();
+  const entry = deviceHourlyCounter.get(userId);
+  if (!entry || now - entry.windowStartMs > 3600_000) {
+    deviceHourlyCounter.set(userId, { windowStartMs: now, count: 1 });
+    return true;
+  }
+  if (entry.count >= cap) return false;
+  entry.count += 1;
+  return true;
+}
+
+export function isPeerBlockedByCircuitBreaker(userId: string, peerId: string): boolean {
+  if (!peerId) return false;
+  const entry = attackerStrikeMap.get(`${userId}::${peerId}`);
+  if (!entry) return false;
+  if (Date.now() - entry.windowStartMs > 3600_000) {
+    attackerStrikeMap.delete(`${userId}::${peerId}`);
+    return false;
+  }
+  return entry.strikes >= 3;
+}
+
+export function recordPeerSecurityStrike(userId: string, peerId: string): number {
+  if (!peerId) return 0;
+  const key = `${userId}::${peerId}`;
+  const now = Date.now();
+  const entry = attackerStrikeMap.get(key);
+  if (!entry || now - entry.windowStartMs > 3600_000) {
+    attackerStrikeMap.set(key, { windowStartMs: now, strikes: 1 });
+    return 1;
+  }
+  entry.strikes += 1;
+  return entry.strikes;
+}
+
+function pruneExpiredLogs(items: KovaActivityLog[]): { kept: KovaActivityLog[]; purgedCount: number } {
+  const cutoffMs = Date.now() - RETENTION_MS;
+  const kept = items.filter((item) => {
+    const t = Date.parse(item.createdAt);
+    return Number.isNaN(t) ? true : t >= cutoffMs;
+  });
+  return { kept, purgedCount: Math.max(0, items.length - kept.length) };
+}
+
 function readLocalVault(): KovaVaultSnapshot {
   try {
     if (fs.existsSync(KOVA_LOCAL_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(KOVA_LOCAL_FILE, 'utf8')) as Partial<KovaVaultSnapshot>;
+      const rawLogs = Array.isArray(parsed.logs) ? parsed.logs : [];
+      const { kept } = pruneExpiredLogs(rawLogs);
       return {
         global: { ...createDefaultGlobalSettings(), ...(parsed.global || {}) },
         configs: parsed.configs || {},
-        logs: Array.isArray(parsed.logs) ? parsed.logs : []
+        logs: kept
       };
     }
   } catch {
@@ -64,7 +117,7 @@ function writeLocalVault(snapshot: KovaVaultSnapshot) {
     if (!fs.existsSync(KOVA_DATA_DIR)) {
       fs.mkdirSync(KOVA_DATA_DIR, { recursive: true });
     }
-    fs.writeFileSync(KOVA_LOCAL_FILE, JSON.stringify(snapshot, null, 2), 'utf8');
+    fs.writeFileSync(KOVA_LOCAL_FILE, JSON.stringify(snapshot), 'utf8');
   } catch {
     // ignore read-only fs fallback
   }
@@ -198,26 +251,61 @@ export async function removeKovaDevicePermanent(userId: string): Promise<void> {
   writeLocalVault(local);
 }
 
-export async function listKovaActivityLogs(userId?: string): Promise<KovaActivityLog[]> {
+async function readRawAllLogs(): Promise<KovaActivityLog[]> {
   const remote = await readSupabaseRow(VAULT_LOGS_ID);
-  let items: KovaActivityLog[] = [];
   if (remote && Array.isArray(remote.items)) {
-    items = remote.items as KovaActivityLog[];
-  } else {
-    items = readLocalVault().logs;
+    return remote.items as KovaActivityLog[];
   }
-  const filtered = userId ? items.filter((l) => l.userId === userId) : items;
+  return readLocalVault().logs;
+}
+
+/**
+ * Purges logs older than 30 days from both Supabase & local backup to keep DB lean.
+ */
+export async function purgeExpiredKovaLogs(): Promise<{ keptCount: number; purgedCount: number }> {
+  const raw = await readRawAllLogs();
+  const { kept, purgedCount } = pruneExpiredLogs(raw);
+  if (purgedCount > 0) {
+    await writeSupabaseRow(VAULT_LOGS_ID, '__kova_logs__', 'recent', { items: kept });
+    const local = readLocalVault();
+    local.logs = kept;
+    writeLocalVault(local);
+  }
+  return { keptCount: kept.length, purgedCount };
+}
+
+export async function listKovaActivityLogs(userId?: string): Promise<KovaActivityLog[]> {
+  const raw = await readRawAllLogs();
+  const { kept, purgedCount } = pruneExpiredLogs(raw);
+  if (purgedCount > 0) {
+    // Persist cleanup asynchronously so old (>30d) rows vanish from cloud storage automatically
+    writeSupabaseRow(VAULT_LOGS_ID, '__kova_logs__', 'recent', { items: kept }).catch(() => {});
+  }
+  const filtered = userId ? kept.filter((l) => l.userId === userId) : kept;
   return [...filtered].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export async function appendKovaActivityLog(
   log: Omit<KovaActivityLog, 'id' | 'createdAt'> & { id?: string; createdAt?: string }
 ): Promise<KovaActivityLog> {
+  // Compact & redact sensitive numbers before saving to 30-day audit storage
+  const redactedTranscript = (log.transcript || []).slice(-12).map((line) => ({
+    ...line,
+    text: maskSensitiveDataForLog(line.text)
+  }));
+
   const entry: KovaActivityLog = {
     ...log,
     id: log.id || `kova-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    incomingText: maskSensitiveDataForLog(log.incomingText),
+    kovaReply: String(log.kovaReply || '').slice(0, 280),
+    transcript: redactedTranscript,
     createdAt: log.createdAt || new Date().toISOString()
   };
+
+  if (entry.securityStatus !== 'clean' && entry.peerUserId) {
+    recordPeerSecurityStrike(entry.userId, entry.peerUserId);
+  }
 
   const existing = await listKovaActivityLogs();
   const next = [entry, ...existing].slice(0, MAX_LOG_ITEMS);

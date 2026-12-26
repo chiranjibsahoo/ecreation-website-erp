@@ -23,8 +23,10 @@ import {
 } from '@/lib/messenger/kovaEngine';
 import {
   appendKovaActivityLog,
+  canConsumeHourlyAutoReplyQuota,
   canTriggerRoomAutoReply,
   getKovaDeviceConfig,
+  isPeerBlockedByCircuitBreaker,
   loadKovaGlobalSettings
 } from '@/lib/messenger/kovaStore';
 
@@ -249,12 +251,15 @@ export async function POST(req: NextRequest) {
         ]);
         const effective = isKovaActiveNow(kovaCfg, globalCfg);
         const isVip = (kovaCfg.vipBypassUserIds || []).includes(me.id);
+        const peerBlocked = isPeerBlockedByCircuitBreaker(targetId, me.id);
 
         if (
           effective.allowed &&
           kovaCfg.autoReplyChats &&
           !isVip &&
-          canTriggerRoomAutoReply(roomId, targetId, 60_000)
+          !peerBlocked &&
+          canTriggerRoomAutoReply(roomId, targetId, 60_000) &&
+          canConsumeHourlyAutoReplyQuota(targetId, globalCfg.maxAutoRepliesPerHour)
         ) {
           let replyText = '';
           let securityStatus: 'clean' | 'sensitive_blocked' | 'injection_blocked' = 'clean';

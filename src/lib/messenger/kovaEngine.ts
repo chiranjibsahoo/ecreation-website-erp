@@ -190,6 +190,20 @@ export function buildSafeSecurityRefusal(tone: KovaTone, status: KovaSecuritySta
 }
 
 /**
+ * Sanitizes incoming caller text before writing to 30-day audit logs so accidental
+ * OTPs, card digits, UPI IDs, or links are never stored raw in the database.
+ */
+export function maskSensitiveDataForLog(rawText: string): string {
+  const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  return clean
+    .replace(/\b\d{4,16}\b/g, '[REDACTED-NUM]')
+    .replace(/\b[a-z0-9._-]+@[a-z]{2,15}\b/gi, '[REDACTED-ID]')
+    .replace(/https?:\/\/\S+/gi, '[REDACTED-URL]')
+    .slice(0, 220);
+}
+
+/**
  * Verifies every outgoing string so no digits, links, UPI handles, or sensitive tokens can escape.
  */
 export function sanitizeKovaOutput(reply: string, tone: KovaTone): string {

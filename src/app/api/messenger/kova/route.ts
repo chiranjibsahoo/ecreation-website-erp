@@ -12,36 +12,48 @@ import {
 } from '@/lib/messenger/kovaEngine';
 import {
   appendKovaActivityLog,
+  canConsumeHourlyAutoReplyQuota,
   deleteKovaActivityLogs,
   getKovaDeviceConfig,
+  isPeerBlockedByCircuitBreaker,
   listKovaActivityLogs,
   loadKovaGlobalSettings,
   upsertKovaDeviceConfig
 } from '@/lib/messenger/kovaStore';
 
+const SECURE_HEADERS = {
+  'Cache-Control': 'no-store, private',
+  'X-Content-Type-Options': 'nosniff'
+};
+
+function secJson(data: unknown, status = 200) {
+  return NextResponse.json(data, { status, headers: SECURE_HEADERS });
+}
+
 const VALID_PRESETS: KovaPreset[] = ['meeting', 'driving', 'focus', 'sleeping', 'custom'];
 const VALID_TONES: KovaTone[] = ['warm_hinglish', 'respectful_family', 'crisp_english', 'formal_hindi'];
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const session = await getAuthenticatedMessengerUser();
     if (!session) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return secJson({ error: 'Unauthorized' }, 401);
     }
 
+    const summaryOnly = req.nextUrl.searchParams.get('summaryOnly') === '1';
     const [users, cfg, globalSettings, logs] = await Promise.all([
       listMessengerUsers(),
       getKovaDeviceConfig(session.userId),
       loadKovaGlobalSettings(),
-      listKovaActivityLogs(session.userId)
+      summaryOnly ? Promise.resolve([]) : listKovaActivityLogs(session.userId)
     ]);
     const me = users.find((u) => u.id === session.userId && u.is_active);
     if (!me) {
-      return NextResponse.json({ error: 'Device revoked' }, { status: 401 });
+      return secJson({ error: 'Device revoked' }, 401);
     }
 
     if (!cfg.assignedByAdmin) {
-      return NextResponse.json({
+      return secJson({
         assigned: false,
         effectiveActive: false,
         effectiveReason: 'Not assigned to this device by Admin'
@@ -49,17 +61,17 @@ export async function GET() {
     }
 
     const effective = isKovaActiveNow(cfg, globalSettings);
-    return NextResponse.json({
+    return secJson({
       assigned: true,
       effectiveActive: effective.allowed,
       effectiveReason: effective.reason,
       allowVoiceResponses: globalSettings.allowVoiceResponses,
       config: cfg,
-      logs: logs.slice(0, 30)
+      logs: summaryOnly ? [] : logs.slice(0, 20)
     });
   } catch (err) {
     console.error('[GET /api/messenger/kova]', err);
-    return NextResponse.json({ error: 'Failed to load Kova profile' }, { status: 500 });
+    return secJson({ error: 'Failed to load Kova profile' }, 500);
   }
 }
 
@@ -146,13 +158,27 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const callerId = String(body.callerId || '');
-      const callerName = String(body.callerName || 'Caller');
-      const callerText = String(body.callerText || '').trim();
+      const callerId = String(body.callerId || '').slice(0, 64);
+      const callerName = String(body.callerName || 'Caller').slice(0, 80);
+      const callerText = String(body.callerText || '').trim().slice(0, 500);
       const durationSeconds = Math.max(0, Math.round(Number(body.durationSeconds || 0)));
       const transcript = Array.isArray(body.transcript)
-        ? (body.transcript as KovaTranscriptLine[]).slice(-20)
+        ? (body.transcript as KovaTranscriptLine[]).slice(-12)
         : [];
+
+      if (isPeerBlockedByCircuitBreaker(me.id, callerId)) {
+        return secJson({
+          ok: true,
+          reply: 'Security lock active due to repeated sensitive requests. Call ended safely.',
+          intentTag: 'Circuit Breaker Blocked',
+          securityStatus: 'injection_blocked',
+          threatFlags: ['repeated_security_attempts'],
+          loggedId: null
+        });
+      }
+      if (!canConsumeHourlyAutoReplyQuota(me.id, globalSettings.maxAutoRepliesPerHour)) {
+        return secJson({ error: 'Hourly bandwidth quota reached for Kova responses.' }, 429);
+      }
 
       const { reply, security, intentTag } = generateSafeKovaReply({
         ownerName: me.display_name,

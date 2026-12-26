@@ -37,8 +37,12 @@ CREATE TABLE IF NOT EXISTS public.kova_activity_logs (
   security_status TEXT DEFAULT 'clean',
   threat_flags JSONB DEFAULT '[]'::jsonb,
   duration_seconds INTEGER DEFAULT 0,
-  created_at TIMESTAMPTZ DEFAULT now()
+  created_at TIMESTAMPTZ DEFAULT now(),
+  expires_at TIMESTAMPTZ DEFAULT (now() + interval '30 days')
 );
 
 CREATE INDEX IF NOT EXISTS idx_kova_logs_user_time
   ON public.kova_activity_logs (user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_kova_logs_expires
+  ON public.kova_activity_logs (expires_at);
