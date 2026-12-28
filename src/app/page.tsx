@@ -1,5 +1,6 @@
 import React from 'react';
 import { FullscreenVideoHero } from '@/components/home/FullscreenVideoHero';
+import { AiAutomationSlimBanner } from '@/components/home/AiAutomationSlimBanner';
 import { StatsSection } from '@/components/home/StatsSection';
 import { VisualPortfolioSlider } from '@/components/home/VisualPortfolioSlider';
 import { PrimaryLaunchOfferBanner, SecondaryComboOffersBanner } from '@/components/home/OfferBanners';
@@ -17,6 +18,7 @@ export default function HomePage() {
   return (
     <>
       <FullscreenVideoHero />
+      <AiAutomationSlimBanner />
       <StatsSection />
       <VisualPortfolioSlider />
       <PrimaryLaunchOfferBanner />
