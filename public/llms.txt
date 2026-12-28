@@ -1,0 +1,30 @@
+# Ecreation IT Solution (https://www.ecreate.in)
+> Enterprise Software Engineering, Custom ERP & CRM Systems, AI Automation Workflows, High-Speed Websites, Mobile Apps & Technical SEO.
+
+## Company Overview
+Ecreation IT Solution builds custom production software, multi-campus/factory ERP portals, AI sales chatbots, Next.js corporate platforms, and Android/iOS mobile applications for businesses across India and globally.
+
+- Website: https://www.ecreate.in
+- Official Email: contact@ecreate.in
+- Headquarters: Sector 62, Noida, Uttar Pradesh, India
+- Engagement Portal: https://www.ecreate.in/contact
+
+## Core Services
+- [Custom Software & Web Engineering](https://www.ecreate.in/services/custom-software-engineering): Next.js platforms, APIs, portals, SaaS backends.
+- [Enterprise ERP & CRM Software](https://www.ecreate.in/services/enterprise-erp-crm): GST billing, QR inventory traceability, payroll, RWA & school ERPs.
+- [AI Automation Workflows](https://www.ecreate.in/services/ai-automation-workflows): 24/7 AI lead qualification, OCR claims pipelines, safe AI call & chat guards.
+- [Cloud & DevOps Infrastructure](https://www.ecreate.in/services/cloud-devops-infrastructure): PostgreSQL RLS security, zero-downtime cloud deployments.
+- [Mobile App Development](https://www.ecreate.in/services/mobile-app-development): Native Android, iOS & offline-first PWA apps.
+- [All IT Services Directory](https://www.ecreate.in/services)
+
+## Live Case Studies & Portfolio
+- [Duragrit QR Inventory & Cashback ERP](https://www.ecreate.in/projects/duragrit-qr-erp)
+- [RWA Financial Dashboard](https://www.ecreate.in/projects/rwa-financial-dashboard)
+- [Study Tracker Lockon](https://www.ecreate.in/projects/study-tracker-lockon)
+- [NSFS Multi-Campus School ERP](https://www.ecreate.in/projects/nsfs-erp-system)
+- [Full Portfolio](https://www.ecreate.in/projects)
+
+## Engineering Blog & Feed
+- [Engineering Journal & Guides](https://www.ecreate.in/blog)
+- [RSS Feed](https://www.ecreate.in/feed.xml)
+- [XML Sitemap](https://www.ecreate.in/sitemap.xml)

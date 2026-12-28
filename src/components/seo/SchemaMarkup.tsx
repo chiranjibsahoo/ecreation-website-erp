@@ -2,18 +2,18 @@ import React from 'react';
 import { COMPANY_INFO } from '@/lib/data/seedData';
 
 interface SchemaMarkupProps {
-  type?: 'Organization' | 'WebSite' | 'Service' | 'Article';
+  type?: 'Organization' | 'WebSite' | 'Service' | 'Article' | 'FAQ';
   data?: Record<string, unknown>;
 }
 
 export const SchemaMarkup: React.FC<SchemaMarkupProps> = ({ type = 'Organization', data }) => {
   const organizationSchema = {
     '@context': 'https://schema.org',
-    '@type': 'ITServices',
+    '@type': 'ProfessionalService',
     name: COMPANY_INFO.name,
     legalName: COMPANY_INFO.name,
     url: COMPANY_INFO.website,
-    logo: `${COMPANY_INFO.website}/logo.png`,
+    logo: `${COMPANY_INFO.website}/favicon.svg`,
     description: COMPANY_INFO.tagline,
     email: COMPANY_INFO.email,
     foundingDate: COMPANY_INFO.founded,
@@ -30,12 +30,13 @@ export const SchemaMarkup: React.FC<SchemaMarkupProps> = ({ type = 'Organization
       latitude: '28.6280',
       longitude: '77.3649'
     },
+    areaServed: ['IN', 'US', 'GB', 'AE', 'Worldwide'],
     sameAs: [
       COMPANY_INFO.socials.linkedin,
       COMPANY_INFO.socials.github,
       COMPANY_INFO.socials.twitter
     ],
-    priceRange: '$$$$'
+    priceRange: '$$'
   };
 
   const websiteSchema = {
@@ -60,13 +61,31 @@ export const SchemaMarkup: React.FC<SchemaMarkupProps> = ({ type = 'Organization
       '@type': 'TechArticle',
       headline: String(data.title || ''),
       description: String(data.excerpt || ''),
+      mainEntityOfPage: data.slug ? `${COMPANY_INFO.website}/blog/${String(data.slug)}` : `${COMPANY_INFO.website}/blog`,
       author: {
         '@type': 'Person',
         name: (data.author as { name?: string })?.name || 'Ecreation IT Solution'
       },
-      publisher: organizationSchema,
+      publisher: {
+        '@type': 'Organization',
+        name: COMPANY_INFO.name,
+        url: COMPANY_INFO.website
+      },
       datePublished: String(data.publishedAt || ''),
-      dateModified: String(data.publishedAt || '')
+      dateModified: String(data.updatedAt || data.publishedAt || '')
+    };
+  } else if (type === 'FAQ' && data && Array.isArray(data.items)) {
+    schemaToRender = {
+      '@context': 'https://schema.org',
+      '@type': 'FAQPage',
+      mainEntity: (data.items as { q: string; a: string }[]).map((item) => ({
+        '@type': 'Question',
+        name: item.q,
+        acceptedAnswer: {
+          '@type': 'Answer',
+          text: item.a
+        }
+      }))
     };
   } else if (type === 'Service' && data) {
     schemaToRender = {

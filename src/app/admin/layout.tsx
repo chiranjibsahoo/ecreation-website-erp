@@ -62,16 +62,32 @@ export default function AdminLayout({
   };
 
   useEffect(() => {
-    const authStatus = localStorage.getItem('ecreation_admin_auth');
-    const storedEmail = localStorage.getItem('ecreation_admin_email');
-
-    if (authStatus === 'authenticated') {
-      setIsAuthenticated(true);
-      if (storedEmail) setUserEmail(storedEmail);
-    } else {
-      setIsAuthenticated(false);
-      router.push(`/login?redirect=${encodeURIComponent(pathname)}`);
-    }
+    let cancelled = false;
+    const verifyServerSession = async () => {
+      try {
+        const res = await fetch('/api/auth/login', { cache: 'no-store' });
+        if (!res.ok) {
+          throw new Error('Unauthorized');
+        }
+        const data = await res.json();
+        if (!cancelled && data?.authenticated) {
+          setIsAuthenticated(true);
+          setUserEmail(data.email || localStorage.getItem('ecreation_admin_email') || 'admin@ecreate.in');
+          return;
+        }
+      } catch {
+        // Invalid or spoofed session — force real login
+      }
+      if (!cancelled) {
+        localStorage.removeItem('ecreation_admin_auth');
+        setIsAuthenticated(false);
+        router.push(`/login?redirect=${encodeURIComponent(pathname)}`);
+      }
+    };
+    verifyServerSession();
+    return () => {
+      cancelled = true;
+    };
   }, [pathname, router]);
 
   useEffect(() => {

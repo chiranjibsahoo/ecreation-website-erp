@@ -14,14 +14,14 @@ export const metadata: Metadata = {
 export default function DisclaimerPage() {
   const sections = [
     {
-      title: '1. Original Content, Images, Videos, JavaScript & Source Code',
+      title: '1. Multi-Source Compilation, Original Content & Copyright-Free Commitment',
       content:
-        'All text copy, UI architecture, SVG illustrations, visual showcase graphics, promotional videos, JavaScript/TypeScript source code, CSS stylesheets, and interactive software components published on Ecreation IT Solution are either original bespoke works created in-house by our engineering and design teams, custom-generated visual assets, or open-source libraries used strictly under their respective permissive licenses (such as MIT and Apache 2.0). We do not knowingly copy, scrape, or republish any third-party copyrighted content, images, videos, or proprietary code.'
+        'All articles, engineering guides, UI/UX showcase previews, visual concepts, source code snippets, and interactive tools published on ecreate.in (Ecreation IT Solution) are crafted by our in-house engineering team or researched, curated, and synthesized from multiple open industry references, public technical documentation, and permissive open-source resources (such as MIT and Apache 2.0 libraries). We enforce a strict zero-plagiarism and copyright-free policy and do not claim exclusive copyright over third-party industry concepts or public references.'
     },
     {
-      title: '2. Zero Copyright Infringement, Fair Use & Good-Faith Takedown Policy (DMCA Safe Harbor)',
+      title: '2. Good-Faith Attribution & Immediate Copyright Notice Resolution (DMCA Policy)',
       content:
-        'Ecreation IT Solution fully respects global intellectual property and copyright laws. All visual previews, architectural mockups, and demonstrative portfolio screens are original illustrative works produced for showcasing our engineering capabilities. If any individual, brand, or rights holder believes in good faith that any text, image, video, icon, script, or code snippet on this website inadvertently resembles or overlaps with their protected intellectual property, please notify us directly at contact@ecreate.in with the exact page URL and proof of ownership. Upon receipt of a valid notice, we commit to reviewing and promptly removing, replacing, or attributing the material within 48 business hours in complete good faith, without requiring formal legal escalation or complaint.'
+        'Because educational software articles and illustrative showcase previews draw upon broader multi-source industry knowledge and custom illustrative compositions, if any creator, publisher, brand, or rights holder believes in good faith that any text, image, showcase graphic, icon, or reference on ecreate.in overlaps with or requires attribution or removal under applicable copyright rules, please email contact@ecreate.in with the exact page URL. Every valid request is reviewed and promptly updated, credited, or removed within 24–48 business hours in complete good faith.'
     },
     {
       title: '3. Third-Party Trademarks & Technical References',

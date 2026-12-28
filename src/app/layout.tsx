@@ -64,6 +64,12 @@ export const metadata: Metadata = {
     apple: '/icons/icon-192.png',
   },
   manifest: '/manifest.webmanifest',
+  alternates: {
+    canonical: '/',
+    types: {
+      'application/rss+xml': '/feed.xml'
+    }
+  },
   appleWebApp: {
     capable: true,
     title: 'Ecreation ERP',

@@ -69,22 +69,29 @@ export async function POST(req: NextRequest) {
       startedAt
     } = body;
 
-    if (!sessionId || !Array.isArray(messages)) {
+    if (!sessionId || !Array.isArray(messages) || String(sessionId).length > 80 || messages.length > 50) {
       return NextResponse.json(
-        { error: 'sessionId and messages array are required.' },
+        { error: 'Valid sessionId and bounded messages array are required.' },
         { status: 400 }
       );
     }
 
+    const sanitizedMessages = messages.slice(-40).map((m: Record<string, unknown>, idx: number) => ({
+      id: String(m?.id || `m-${idx}`).slice(0, 60),
+      sender: (m?.sender === 'bot' ? 'bot' : 'user') as 'bot' | 'user',
+      text: typeof m?.text === 'string' ? m.text.slice(0, 1200) : String(m?.text || '').slice(0, 1200),
+      time: String(m?.time || '').slice(0, 40)
+    }));
+
     const sessionRecord: StoredChatSession = {
-      sessionId: String(sessionId),
-      visitorName: String(visitorName || 'Website Visitor'),
-      visitorEmail: String(visitorEmail || ''),
-      visitorPhone: String(visitorPhone || ''),
-      serviceInterested: String(serviceInterested || 'General IT Consultation'),
+      sessionId: String(sessionId).slice(0, 80),
+      visitorName: String(visitorName || 'Website Visitor').slice(0, 80),
+      visitorEmail: String(visitorEmail || '').slice(0, 120),
+      visitorPhone: String(visitorPhone || '').slice(0, 30),
+      serviceInterested: String(serviceInterested || 'General IT Consultation').slice(0, 120),
       leadCaptured: Boolean(leadCaptured),
-      leadId: leadId ? String(leadId) : undefined,
-      messages,
+      leadId: leadId ? String(leadId).slice(0, 60) : undefined,
+      messages: sanitizedMessages,
       startedAt: startedAt || new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };

@@ -66,9 +66,9 @@ export const createAdminSupabaseClient = () => {
 };
 
 /**
- * Returns true when the request may access admin data:
- * - Supabase configured  → a valid Supabase Auth session cookie is required.
- * - Supabase NOT configured (local development) → allowed, so the demo admin keeps working.
+ * Returns true ONLY when the caller presents a cryptographically verified
+ * Admin session token cookie OR a live authenticated Supabase Auth user.
+ * Never bypasses auth even when Supabase env is missing.
  */
 export const isAdminRequest = async (): Promise<boolean> => {
   try {
@@ -81,7 +81,7 @@ export const isAdminRequest = async (): Promise<boolean> => {
     // continue to Supabase check
   }
 
-  if (!isSupabaseConfigured()) return true;
+  if (!isSupabaseConfigured()) return false;
   try {
     const supabase = await createServerSupabaseClient();
     const {

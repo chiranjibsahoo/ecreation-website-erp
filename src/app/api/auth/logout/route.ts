@@ -21,6 +21,10 @@ export async function POST() {
       path: '/',
       maxAge: 0
     });
+    res.cookies.set('ecreation_admin_auth', '', {
+      path: '/',
+      maxAge: 0
+    });
     return res;
   } catch {
     return NextResponse.json({ success: true });

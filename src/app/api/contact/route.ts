@@ -50,9 +50,17 @@ const FAKE_SEQUENTIAL_PHONES = new Set([
 
 const SPAM_CONTENT_PATTERNS = [
   /<script\b/i,
+  /<\/?\w+[^>]*>/i,
   /javascript:/i,
-  /\b(viagra|cialis|casino|porn|xxx|sex\s+cam|crypto\s+airdrop|bitcoin\s+doubler|buy\s+backlinks|adult\s+dating)\b/i
+  /\b(viagra|cialis|casino|porn|xxx|sex\s+cam|crypto\s+airdrop|bitcoin\s+doubler|buy\s+backlinks|adult\s+dating|telegram\s*@|whatsapp\s+group|earn\s+\$\d+\s+daily|seo\s+backlinks|guest\s+post\s+service)\b/i,
+  /(.)\1{5,}/
 ];
+
+function isValidHumanText(text: string): boolean {
+  if (!text) return true;
+  if (/https?:\/\//i.test(text)) return false;
+  return true;
+}
 
 function getClientIp(req: NextRequest): string {
   const fwd = req.headers.get('x-forwarded-for');
@@ -139,10 +147,32 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 6. Spam keyword, script injection, and link-flood check
+    // 6. Spam keyword, HTML/script injection, URL-in-name, and link-flood check
     const rawMsg = String(message || '').trim();
     const rawName = String(name || '').trim();
-    const combinedText = `${rawName} ${rawMsg}`;
+    const rawCompany = String(company || '').trim();
+    const combinedText = `${rawName} ${rawCompany} ${rawMsg}`;
+
+    if (!isValidHumanText(rawName) || !isValidHumanText(rawCompany)) {
+      return NextResponse.json(
+        { error: 'Please enter a valid name and company without URLs.' },
+        { status: 400 }
+      );
+    }
+
+    if (rawName && rawName.length < 2) {
+      return NextResponse.json(
+        { error: 'Please enter your full name (minimum 2 characters).' },
+        { status: 400 }
+      );
+    }
+
+    if (rawMsg && rawMsg.length < 8) {
+      return NextResponse.json(
+        { error: 'Please share a brief project requirement (at least 8 characters).' },
+        { status: 400 }
+      );
+    }
 
     if (SPAM_CONTENT_PATTERNS.some((rx) => rx.test(combinedText))) {
       return NextResponse.json(

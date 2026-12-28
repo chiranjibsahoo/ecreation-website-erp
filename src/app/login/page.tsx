@@ -34,12 +34,23 @@ function LoginForm() {
   const [errorMessage, setErrorMessage] = useState('');
   const [success, setSuccess] = useState(false);
 
-  // If already logged in, redirect immediately
+  // Verify real server session before redirecting away from /login (prevents stale-localStorage redirect loops)
   useEffect(() => {
-    const existingSession = localStorage.getItem('ecreation_admin_auth');
-    if (existingSession === 'authenticated') {
-      router.push(redirectUrl);
-    }
+    let cancelled = false;
+    fetch('/api/auth/login', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        if (data?.authenticated) {
+          router.push(redirectUrl);
+        } else {
+          localStorage.removeItem('ecreation_admin_auth');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [redirectUrl, router]);
 
   const handleLogin = async (e: React.FormEvent) => {
