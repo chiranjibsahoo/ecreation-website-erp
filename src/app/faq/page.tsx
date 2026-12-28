@@ -3,6 +3,7 @@ import { Metadata } from 'next';
 import Link from 'next/link';
 import { HelpCircle, CheckCircle2, ArrowRight, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { SchemaMarkup } from '@/components/seo/SchemaMarkup';
 
 export const metadata: Metadata = {
   title: 'FAQs & Help Center | Ecreation IT Solution',
@@ -39,6 +40,7 @@ export default function FaqPage() {
 
   return (
     <div className="pt-32 sm:pt-36 pb-24 bg-[#FAF8F5] dark:bg-stone-950">
+      <SchemaMarkup type="FAQ" data={{ items: faqs }} />
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
         {/* Header Card */}
         <div className="subsection-bordered-card rounded-3xl bg-gradient-to-r from-[#E3F1EB] via-[#EFF4EC] to-[#F5EFE0] p-7 sm:p-10 space-y-3">

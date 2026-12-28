@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Menu,
-  X,
   ArrowRight,
   Layers,
   Mail,
@@ -34,6 +33,7 @@ export const Navbar = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [servicesOpen, setServicesOpen] = useState(false);
+  const [mobileServicesOpen, setMobileServicesOpen] = useState(false);
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
@@ -133,14 +133,19 @@ export const Navbar = () => {
       <div
         className={`navbar-bordered-shell transition-all duration-300 ${
           scrolled
-            ? 'bg-gradient-to-r from-[#FFFDF9]/98 via-[#FAF3E3]/98 to-[#FFFDF9]/98 dark:from-stone-950/95 dark:via-stone-900/95 dark:to-stone-950/95 backdrop-blur-2xl py-3'
-            : 'bg-gradient-to-r from-[#FFFDF9] via-[#F9F1DF] to-[#FFFDF9] dark:from-stone-950 dark:via-stone-900 dark:to-stone-950 py-3.5'
+            ? 'bg-gradient-to-r from-[#FFFDF9]/98 via-[#FAF3E3]/98 to-[#FFFDF9]/98 dark:from-stone-950/95 dark:via-stone-900/95 dark:to-stone-950/95 backdrop-blur-xl py-2.5 sm:py-3'
+            : 'bg-gradient-to-r from-[#FFFDF9] via-[#F9F1DF] to-[#FFFDF9] dark:from-stone-950 dark:via-stone-900 dark:to-stone-950 py-3 sm:py-3.5'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
-          {/* Left: Brand Logo */}
-          <div className="flex items-center shrink-0 transition-transform duration-300 hover:scale-[1.04]">
-            <Logo size="md" theme="light" />
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 lg:gap-6">
+          {/* Left: Brand Logo (scales cleanly on 320px phones without squeezing menu controls) */}
+          <div className="flex items-center min-w-0 shrink transition-transform duration-300 hover:scale-[1.03]">
+            <div className="lg:hidden">
+              <Logo size="sm" theme="light" />
+            </div>
+            <div className="hidden lg:block">
+              <Logo size="md" theme="light" />
+            </div>
           </div>
 
           {/* Center: Clean & Refined Menu Bar with Sleek Gold Indicator Line (No Blobs/Circles) */}
@@ -343,17 +348,17 @@ export const Navbar = () => {
             </Link>
           </div>
 
-          {/* Mobile Controls */}
-          <div className="flex lg:hidden items-center gap-2">
+          {/* Mobile Controls — Compact Search + Arrow Dropdown Menu Trigger (Zero Word Clipping) */}
+          <div className="flex lg:hidden items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               onClick={() => setCommandOpen(true)}
-              className="h-9 w-9 rounded-xl border border-amber-500/35 bg-white flex items-center justify-center text-stone-700"
+              className="h-9 w-9 rounded-xl border border-amber-500/35 bg-white flex items-center justify-center text-stone-700 cursor-pointer"
               aria-label="Open search palette"
             >
               <Search className="h-4 w-4 text-amber-600" />
             </button>
 
-            <Link href="/contact#enquiry" className="hidden xs:inline-flex md:hidden">
+            <Link href="/contact#enquiry" className="hidden sm:inline-flex md:hidden">
               <Button
                 size="sm"
                 className="bg-stone-950 text-white border border-amber-500/50 font-bold rounded-xl px-3 h-9 text-xs"
@@ -364,19 +369,87 @@ export const Navbar = () => {
 
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger
-                className="h-9 w-9 rounded-xl border border-amber-500/40 bg-white flex items-center justify-center text-stone-900"
-                aria-label="Toggle navigation menu"
+                className="inline-flex items-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl border border-amber-500/45 bg-white text-xs font-extrabold text-stone-900 shadow-2xs hover:bg-amber-50 transition-colors cursor-pointer"
+                aria-label="Open navigation menu"
               >
-                {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+                <Menu className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                <span>Menu</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 text-amber-600 transition-transform duration-200 shrink-0 ${
+                    mobileOpen ? 'rotate-180' : ''
+                  }`}
+                />
               </SheetTrigger>
-              <SheetContent side="right" className="w-[90vw] max-w-sm p-5 sm:p-6 flex flex-col justify-between bg-[#FFFDF9] dark:bg-stone-950 text-stone-900 dark:text-white border-l border-amber-500/30 overflow-y-auto">
+              <SheetContent side="right" className="w-[88vw] max-w-sm p-5 sm:p-6 flex flex-col justify-between bg-[#FFFDF9] dark:bg-stone-950 text-stone-900 dark:text-white border-l border-amber-500/30 overflow-y-auto">
                 <div>
                   <SheetTitle className="text-left mb-5">
                     <Logo size="sm" theme="light" />
                   </SheetTitle>
 
                   <nav className="flex flex-col gap-1">
-                    {navLinks.map((link) => {
+                    {/* Home */}
+                    <Link
+                      href="/"
+                      onClick={() => setMobileOpen(false)}
+                      className={`px-3.5 py-2.5 rounded-xl text-sm font-extrabold flex items-center justify-between transition-colors ${
+                        isActive('/')
+                          ? 'bg-stone-950 text-amber-400'
+                          : 'text-stone-800 dark:text-stone-200 hover:bg-amber-50/80'
+                      }`}
+                    >
+                      <span>Home</span>
+                      <ArrowRight className="w-3.5 h-3.5 text-amber-600" />
+                    </Link>
+
+                    {/* Expandable Services Submenu with Arrow */}
+                    <div className="rounded-xl border border-amber-500/20 bg-white/70 dark:bg-stone-900/60 overflow-hidden my-1">
+                      <button
+                        type="button"
+                        onClick={() => setMobileServicesOpen((v) => !v)}
+                        className={`w-full px-3.5 py-2.5 text-sm font-extrabold flex items-center justify-between transition-colors cursor-pointer ${
+                          pathname.startsWith('/services')
+                            ? 'bg-stone-950 text-amber-400'
+                            : 'text-stone-800 dark:text-stone-200 hover:bg-amber-50/80'
+                        }`}
+                      >
+                        <span>Services</span>
+                        <ChevronDown
+                          className={`w-4 h-4 text-amber-600 transition-transform duration-200 ${
+                            mobileServicesOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+
+                      {mobileServicesOpen && (
+                        <div className="px-2 pb-2 pt-1 grid grid-cols-1 gap-1 border-t border-amber-500/15">
+                          <Link
+                            href="/services"
+                            onClick={() => setMobileOpen(false)}
+                            className="px-3 py-2 rounded-lg text-xs font-extrabold text-amber-800 dark:text-amber-300 bg-amber-50/90 dark:bg-amber-950/40 flex items-center justify-between"
+                          >
+                            <span>View All 15+ IT Services</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </Link>
+                          {serviceCategories.map((item) => {
+                            const Icon = item.icon;
+                            return (
+                              <Link
+                                key={item.title}
+                                href={item.href}
+                                onClick={() => setMobileOpen(false)}
+                                className="px-3 py-2 rounded-lg text-xs font-bold text-stone-700 dark:text-stone-300 hover:bg-amber-50/80 flex items-center gap-2.5"
+                              >
+                                <Icon className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                <span className="truncate">{item.title}</span>
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Portfolio, Blogs, Contact */}
+                    {navLinks.slice(1).map((link) => {
                       const active = isActive(link.href);
                       return (
                         <Link
@@ -394,28 +467,6 @@ export const Navbar = () => {
                         </Link>
                       );
                     })}
-
-                    <div className="my-2 border-t border-stone-200 dark:border-stone-800 pt-2">
-                      <div className="px-3.5 py-1 text-[10px] font-mono font-bold uppercase tracking-widest text-amber-700 dark:text-amber-400">
-                        Services
-                      </div>
-                      <div className="grid grid-cols-1 gap-1 mt-1">
-                        {serviceCategories.map((item) => {
-                          const Icon = item.icon;
-                          return (
-                            <Link
-                              key={item.title}
-                              href={item.href}
-                              onClick={() => setMobileOpen(false)}
-                              className="px-3.5 py-2 rounded-xl text-xs font-bold text-stone-700 dark:text-stone-300 hover:bg-amber-50/80 flex items-center gap-2.5"
-                            >
-                              <Icon className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                              <span className="truncate">{item.title}</span>
-                            </Link>
-                          );
-                        })}
-                      </div>
-                    </div>
 
                     <div className="my-1.5 border-t border-stone-200 dark:border-stone-800" />
 

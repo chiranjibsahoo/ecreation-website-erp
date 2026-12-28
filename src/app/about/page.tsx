@@ -31,26 +31,26 @@ export default function AboutPage() {
   ];
 
   return (
-    <div className="pt-28 pb-24 bg-background">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-20">
+    <div className="pt-28 pb-24 bg-background overflow-x-hidden">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-16 sm:space-y-20">
         {/* Header */}
         <div className="max-w-3xl space-y-4">
           <span className="text-xs font-bold uppercase tracking-widest text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-3 py-1 rounded-full border border-amber-200/80">
             About Ecreation IT Solution
           </span>
-          <h1 className="text-4xl sm:text-6xl font-extrabold tracking-tight text-foreground">
+          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-foreground">
             Bespoke Engineering for High-Growth Enterprises
           </h1>
-          <p className="text-muted-foreground text-lg leading-relaxed">
+          <p className="text-muted-foreground text-base sm:text-lg leading-relaxed">
             Founded with a conviction that enterprise software should be fast, secure, and intuitive, Ecreation IT Solution operates as a high-velocity engineering partner for ambitious companies worldwide.
           </p>
         </div>
 
         {/* Stats Grid */}
-        <div className="subsection-bordered-card grid grid-cols-2 md:grid-cols-4 gap-6 p-8 rounded-3xl bg-gradient-to-r from-[#E3F1EB] via-[#EFF4EC] to-[#F5EFE0] text-stone-950">
+        <div className="subsection-bordered-card grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-6 p-4 sm:p-8 rounded-3xl bg-gradient-to-r from-[#E3F1EB] via-[#EFF4EC] to-[#F5EFE0] text-stone-950">
           {COMPANY_INFO.stats.map((s) => (
-            <div key={s.label} className="subsection-bordered-item rounded-2xl bg-white/85 p-5 text-center space-y-1">
-              <span className="text-3xl sm:text-5xl font-black text-amber-700 block">
+            <div key={s.label} className="subsection-bordered-item rounded-2xl bg-white/85 p-3.5 sm:p-5 text-center space-y-1">
+              <span className="text-2xl sm:text-5xl font-black text-amber-700 block">
                 {s.value}
               </span>
               <p className="text-xs sm:text-sm text-stone-700 font-bold">{s.label}</p>

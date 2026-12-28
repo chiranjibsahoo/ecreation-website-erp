@@ -131,13 +131,15 @@
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
     overflow-x: hidden;
-    max-width: 100vw;
+    overflow-x: clip;
+    max-width: 100%;
   }
 
   body {
     @apply bg-background text-foreground;
     overflow-x: hidden;
-    max-width: 100vw;
+    overflow-x: clip;
+    max-width: 100%;
     min-height: 100dvh;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -217,11 +219,13 @@
 }
 
 /* Top Navbar Navigation Links & Clean Elegant Underline Animation */
-.nav-menu-clean {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 1.75rem;
+@layer components {
+  .nav-menu-clean {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 1.75rem;
+  }
 }
 
 .nav-item-clean {
@@ -401,6 +405,7 @@
   border-radius: 9999px;
   background: rgba(255, 253, 249, 0.92);
   backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border: 1.5px solid rgba(217, 119, 6, 0.38);
   box-shadow: 0 12px 32px rgba(20, 18, 16, 0.12);
   isolation: isolate;
