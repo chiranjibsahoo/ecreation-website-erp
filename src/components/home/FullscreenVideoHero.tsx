@@ -344,7 +344,7 @@ export const FullscreenVideoHero = () => {
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-300 shrink-0" />
                   <span className="ml-1.5 font-mono text-[10px] sm:text-[11px] text-stone-700 font-semibold truncate">
-                    ecreation.in // {active.id}
+                    ecreate.in // {active.id}
                   </span>
                 </div>
 

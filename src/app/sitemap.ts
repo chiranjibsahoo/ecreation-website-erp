@@ -1,8 +1,9 @@
 import { MetadataRoute } from 'next';
 import { SERVICES_DATA, PROJECTS_DATA, BLOG_POSTS_DATA } from '@/lib/data/seedData';
+import { getAllBlueprintSlugs } from '@/lib/blog/blogEngine';
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = (process.env.NEXT_PUBLIC_SITE_URL || 'https://ecreation.vercel.app').replace(/\/$/, '');
+  const baseUrl = (process.env.NEXT_PUBLIC_SITE_URL || 'https://www.ecreate.in').replace(/\/$/, '');
   const buildDate = new Date('2026-11-22T00:00:00.000Z');
   const allBlogs = BLOG_POSTS_DATA;
 
@@ -40,12 +41,19 @@ export default function sitemap(): MetadataRoute.Sitemap {
   }));
 
   // Dynamic technical blog articles (manual + auto-published)
-  const blogRoutes: MetadataRoute.Sitemap = allBlogs.map((post) => ({
-    url: `${baseUrl}/blog/${post.slug}`,
-    lastModified: new Date(post.publishedAt),
-    changeFrequency: 'monthly',
-    priority: 0.85,
-  }));
+  const blogSlugs = new Set<string>([
+    ...allBlogs.map((post) => post.slug),
+    ...getAllBlueprintSlugs()
+  ]);
+  const blogRoutes: MetadataRoute.Sitemap = Array.from(blogSlugs).map((slug) => {
+    const match = allBlogs.find((p) => p.slug === slug);
+    return {
+      url: `${baseUrl}/blog/${slug}`,
+      lastModified: match ? new Date(match.publishedAt) : buildDate,
+      changeFrequency: 'monthly',
+      priority: 0.85,
+    };
+  });
 
   return [...staticRoutes, ...serviceRoutes, ...projectRoutes, ...blogRoutes];
 }

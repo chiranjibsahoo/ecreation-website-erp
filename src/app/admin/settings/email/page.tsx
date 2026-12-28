@@ -97,7 +97,7 @@ export default function AdminEmailSettingsPage() {
     smtp_pass: '',
     from_name: 'Ecreation IT Solution Alerts',
     from_email: '',
-    admin_notify_emails: 'contact@ecreation.in',
+    admin_notify_emails: 'contact@ecreate.in',
     ...DEFAULT_TEMPLATE_VALUES
   });
 

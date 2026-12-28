@@ -43,7 +43,7 @@ const INITIAL_INDEXED_PROJECTS: IndexedProject[] = [
     category: 'Company Website & ERP',
     whyBuilt: 'To showcase Ecreation IT Solution services, capture B2B client leads, automate SEO blogs, and centralize internal ERP operations.',
     usedFor: 'Public client enquiries, AI chat support, CRM lead replies, CMS management, and MyChatG administration.',
-    liveUrl: 'https://ecreation.vercel.app/',
+    liveUrl: 'https://www.ecreate.in/',
     status: 'active',
     addedAt: '2026-10-01'
   },
@@ -53,7 +53,7 @@ const INITIAL_INDEXED_PROJECTS: IndexedProject[] = [
     category: 'Private E2EE Messenger',
     whyBuilt: 'To provide a private, zero-trust WhatsApp-style encrypted communication app with hardware device binding and admin control.',
     usedFor: 'Encrypted group/DM messaging, audio/video calling, live GPS safety tracking, and daily mobile screen-time reporting.',
-    liveUrl: 'https://ecreation.vercel.app/messenger',
+    liveUrl: 'https://www.ecreate.in/messenger',
     status: 'active',
     addedAt: '2026-12-05'
   },
@@ -123,7 +123,7 @@ const INITIAL_INDEXED_PROJECTS: IndexedProject[] = [
     category: 'Gaming & Interactive Web',
     whyBuilt: 'To offer an instant-play cross-platform catalog of 50+ lightweight HTML5/WebGL arcade and puzzle games.',
     usedFor: 'Casual gaming entertainment, live score leaderboards, daily challenges, and ad/reward engagement.',
-    liveUrl: 'https://ecreation.vercel.app/projects/game-tracker-suite',
+    liveUrl: 'https://www.ecreate.in/projects/game-tracker-suite',
     status: 'active',
     addedAt: '2026-05-12'
   }

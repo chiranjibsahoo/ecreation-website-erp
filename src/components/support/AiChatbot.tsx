@@ -716,7 +716,7 @@ export const AiChatbot = () => {
         text: 'Here are our official corporate contact and headquarters details:',
         bullets: [
           'Headquarters: Tech Hub, Sector 62, Noida, Uttar Pradesh, India (Serving clients across India, USA, UK & UAE)',
-          'Official Email & RFPs: contact@ecreation.in',
+          'Official Email & RFPs: contact@ecreate.in',
           'Response SLA: Dedicated Senior Solutions Architect responds within 4 business hours'
         ],
         ctaLink: { text: 'Open Contact & Discovery Page', href: '/contact#enquiry' },

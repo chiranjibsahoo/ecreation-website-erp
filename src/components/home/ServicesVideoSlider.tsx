@@ -254,7 +254,7 @@ export const ServicesVideoSlider = () => {
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />
               </div>
               <span className="font-mono text-xs text-stone-500 dark:text-stone-400 font-semibold hidden sm:inline">
-                ecreation.in // {active.id}-engine
+                ecreate.in // {active.id}-engine
               </span>
             </div>
 
@@ -441,7 +441,7 @@ export const ServicesVideoSlider = () => {
                     <div className="subsection-bordered-item bg-white/95 p-3 rounded-xl space-y-1">
                       <div className="flex items-center gap-1.5 text-[10px] font-mono text-stone-600">
                         <Globe className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>https://ecreation.in › enterprise-solutions</span>
+                        <span>https://www.ecreate.in › enterprise-solutions</span>
                         <span className="text-emerald-700 font-bold ml-auto">GOOGLE RANK #1</span>
                       </div>
                       <div className="text-xs font-bold text-stone-950">

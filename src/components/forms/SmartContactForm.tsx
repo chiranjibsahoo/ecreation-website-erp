@@ -135,11 +135,11 @@ export const SmartContactForm = () => {
             Submit Another Project Inquiry
           </Button>
           <a
-            href="mailto:contact@ecreation.in?subject=Priority%20Project%20Escalation"
+            href="mailto:contact@ecreate.in?subject=Priority%20Project%20Escalation"
             className="inline-flex"
           >
             <Button className="bg-stone-950 hover:bg-stone-900 text-white border border-amber-500/40 text-xs font-semibold">
-              Email: contact@ecreation.in
+              Email: contact@ecreate.in
             </Button>
           </a>
         </div>

@@ -30,7 +30,7 @@ export default function PrivacyPolicyPage() {
     {
       title: '4. GDPR & Indian DPDP Act Compliance',
       content:
-        'In accordance with the Digital Personal Data Protection (DPDP) Act and international GDPR standards, you have the right to access, update, export, or request permanent deletion of your personal data at any time by emailing our Data Protection Officer at contact@ecreation.in.'
+        'In accordance with the Digital Personal Data Protection (DPDP) Act and international GDPR standards, you have the right to access, update, export, or request permanent deletion of your personal data at any time by emailing our Data Protection Officer at contact@ecreate.in.'
     },
     {
       title: '5. Cookies & Session Storage',

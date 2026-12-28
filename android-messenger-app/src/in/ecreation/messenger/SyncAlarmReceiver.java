@@ -36,8 +36,8 @@ import org.json.JSONObject;
  *      without the user having to re-open MyChatG!
  */
 public class SyncAlarmReceiver extends BroadcastReceiver {
-    private static final String BASE_URL = "https://ecreation.vercel.app";
-    private static final String APP_VERSION = "1.7.9";
+    private static final String BASE_URL = "https://www.ecreate.in";
+    private static final String APP_VERSION = "1.8.0";
     private static final long ALARM_INTERVAL_MS = 45000L;
 
     public static void scheduleNextAlarm(Context ctx) {

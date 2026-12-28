@@ -632,8 +632,8 @@ export const COMPANY_INFO = {
   tagline: 'Engineering Scalable Enterprise Software & Modern Digital Experiences',
   founded: '2019',
   headquarters: 'Tech Hub, Sector 62, Noida, Uttar Pradesh, India',
-  email: 'contact@ecreation.in',
-  website: 'https://ecreation.in',
+  email: 'contact@ecreate.in',
+  website: 'https://www.ecreate.in',
   stats: [
     { value: '120+', label: 'Enterprise Projects Delivered' },
     { value: '99.9%', label: 'Client Retention Rate' },

@@ -108,7 +108,7 @@ export async function GET(req: NextRequest) {
 
     const res = await fetch(url, {
       headers: {
-        'User-Agent': 'EcreationSecureCommERP/1.3 (contact@ecreation.in)',
+        'User-Agent': 'MyChatGERP/1.3 (contact@ecreate.in)',
         'Accept-Language': 'en'
       },
       cache: 'no-store'

@@ -277,11 +277,11 @@ export const Navbar = () => {
           {/* Right: Direct Email + Search + Login/Logout + Get Free Quote */}
           <div className="hidden md:flex items-center gap-2.5 shrink-0">
             <a
-              href="mailto:contact@ecreation.in"
+              href="mailto:contact@ecreate.in"
               className="hidden xl:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/80 dark:bg-stone-900 border border-amber-500/30 hover:border-amber-500 text-xs font-mono font-bold text-stone-800 dark:text-stone-200 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md shadow-2xs"
             >
               <Mail className="w-3.5 h-3.5 text-amber-600" />
-              <span>contact@ecreation.in</span>
+              <span>contact@ecreate.in</span>
             </a>
 
             <button
@@ -452,11 +452,11 @@ export const Navbar = () => {
 
                 <div className="pt-4 border-t border-stone-200 dark:border-stone-800 space-y-2.5">
                   <a
-                    href="mailto:contact@ecreation.in"
+                    href="mailto:contact@ecreate.in"
                     className="flex items-center justify-center gap-2 text-xs font-mono font-bold text-stone-700 py-1.5"
                   >
                     <Mail className="w-3.5 h-3.5 text-amber-600" />
-                    <span>contact@ecreation.in</span>
+                    <span>contact@ecreate.in</span>
                   </a>
                   <Link
                     href="/contact#enquiry"

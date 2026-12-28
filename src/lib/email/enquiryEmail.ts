@@ -49,7 +49,7 @@ export const DEFAULT_EMAIL_SETTINGS: EmailSettingsConfig = {
   smtp_pass: '',
   from_name: 'Ecreation IT Solution Alerts',
   from_email: '',
-  admin_notify_emails: 'contact@ecreation.in',
+  admin_notify_emails: 'contact@ecreate.in',
   subject_template: 'New Enquiry [{{ref_id}}] - {{service}} from {{name}}',
   header_title: 'New Client Enquiry Received',
   header_subtitle: 'Ecreation IT Solution • Instant Lead Alert',
@@ -151,7 +151,7 @@ export function buildEnquiryEmailContent(
   settings: EmailSettingsConfig,
   lead: EnquiryEmailLead
 ): { subject: string; html: string; text: string } {
-  const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || 'https://ecreation.vercel.app').replace(/\/$/, '');
+  const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || 'https://www.ecreate.in').replace(/\/$/, '');
   const adminUrl = `${siteUrl}/admin/leads`;
   const formattedDate = new Date(lead.created_at || Date.now()).toLocaleString('en-IN', {
     dateStyle: 'medium',

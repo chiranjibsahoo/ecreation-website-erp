@@ -15,7 +15,7 @@ export function getVapidPublicKey(): string {
 function configureWebPush() {
   const pub = process.env.VAPID_PUBLIC_KEY || FALLBACK_VAPID_PUBLIC;
   const priv = process.env.VAPID_PRIVATE_KEY || FALLBACK_VAPID_PRIVATE;
-  webpush.setVapidDetails('mailto:contact@ecreation.in', pub, priv);
+  webpush.setVapidDetails('mailto:contact@ecreate.in', pub, priv);
 }
 
 /**

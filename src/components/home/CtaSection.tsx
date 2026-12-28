@@ -36,7 +36,7 @@ export const CtaSection = () => {
                 </Button>
               </Link>
               <a
-                href="mailto:contact@ecreation.in?subject=Project%20Consultation%20-%20Ecreation%20IT%20Solution"
+                href="mailto:contact@ecreate.in?subject=Project%20Consultation%20-%20Ecreation%20IT%20Solution"
                 className="w-full sm:w-auto"
               >
                 <Button
@@ -45,7 +45,7 @@ export const CtaSection = () => {
                   className="subsection-bordered-item w-full sm:w-auto h-13 px-7 rounded-xl font-bold bg-[#F5EFE0] text-stone-900 text-base"
                 >
                   <MessageSquare className="w-4 h-4 mr-2 text-amber-700" />
-                  Email: contact@ecreation.in
+                  Email: contact@ecreate.in
                 </Button>
               </a>
             </div>

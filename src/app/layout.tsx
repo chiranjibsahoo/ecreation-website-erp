@@ -18,7 +18,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://ecreation.in'),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://www.ecreate.in'),
   title: {
     default: 'Ecreation IT Solution | Website Design, Custom ERP, AI & Digital Marketing',
     template: '%s | Ecreation IT Solution'
@@ -35,7 +35,7 @@ export const metadata: Metadata = {
     'AI Workflow Automation',
     'Mobile App Engineering'
   ],
-  authors: [{ name: 'Ecreation IT Solution', url: 'https://ecreation.in' }],
+  authors: [{ name: 'Ecreation IT Solution', url: 'https://www.ecreate.in' }],
   creator: 'Ecreation IT Solution',
   publisher: 'Ecreation IT Solution',
   formatDetection: {
@@ -46,7 +46,7 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     locale: 'en_US',
-    url: 'https://ecreation.in',
+    url: 'https://www.ecreate.in',
     title: 'Ecreation IT Solution | Website Design, Custom ERP & Digital Growth',
     description:
       'Engineering luxury websites, custom ERP & office automation software, and high-ROI digital marketing.',

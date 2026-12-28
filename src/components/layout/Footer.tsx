@@ -156,7 +156,14 @@ export const Footer = () => {
         {/* Bottom Bar: Copyright on Left, Clearly Clickable Legal Menu Links on Right */}
         <div className="pt-7 flex flex-col lg:flex-row items-center justify-between gap-4 text-xs text-stone-800">
           <span className="font-bold text-stone-900">
-            © 2026 Ecreation IT Solution. All rights reserved.
+            Copyright © 2026{' '}
+            <a
+              href="https://www.ecreate.in"
+              className="text-amber-800 hover:text-amber-950 underline underline-offset-4 decoration-amber-600/70 transition-colors"
+            >
+              ecreate.in
+            </a>{' '}
+            — Ecreation IT Solution. All Rights Reserved.
           </span>
 
           <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] sm:text-xs">

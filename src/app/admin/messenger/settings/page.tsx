@@ -90,7 +90,7 @@ export default function AdminMessengerSettingsPage() {
   const [savedNotice, setSavedNotice] = useState('');
   const [copiedPwaLink, setCopiedPwaLink] = useState(false);
 
-  const pwaFullUrl = 'https://ecreation.vercel.app/messenger';
+  const pwaFullUrl = 'https://www.ecreate.in/messenger';
 
   const copyPwaUrl = () => {
     navigator.clipboard?.writeText(pwaFullUrl);

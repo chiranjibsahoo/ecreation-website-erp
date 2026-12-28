@@ -74,7 +74,7 @@ const PROMO_PRESETS = [
     flowPrompt:
       'High-end luxury tech agency promo reel (9:16), macro shots of MacBook and iPhone displaying ultra-fast gold-and-ivory corporate websites with 24/7 AI Sales Chatbot capturing live leads, dramatic studio lighting, sleek kinetic typography.',
     caption:
-      'Your website is your 24/7 salesperson. Get a blazing-fast Next.js luxury website with built-in AI Consultant Chatbot, SEO #1 architecture & mobile admin panel. Claim your Free Quote & 25% Launch Discount today at ecreation.vercel.app!',
+      'Your website is your 24/7 salesperson. Get a blazing-fast Next.js luxury website with built-in AI Consultant Chatbot, SEO #1 architecture & mobile admin panel. Claim your Free Quote & 25% Launch Discount today at ecreate.in!',
     hashtags: '#WebDesign #WebDevelopment #NextJS #AIChatbot #DigitalMarketing #EcreationITSolution'
   },
   {
@@ -84,7 +84,7 @@ const PROMO_PRESETS = [
     flowPrompt:
       'Futuristic 9:16 showcase video showing floating smartphones running high-speed EdTech, QR ERP, InsurTech, and short-video streaming apps with vibrant UI transitions, smooth 60fps animations, warm gold rim lighting.',
     caption:
-      'From Study Tracker Lockon & Duragrit QR ERP to 50+ live Games — Ecreation IT Solution engineers production-grade Android, iOS & Web platforms built for massive scale. DM or visit ecreation.vercel.app for a free architecture roadmap!',
+      'From Study Tracker Lockon & Duragrit QR ERP to 50+ live Games — Ecreation IT Solution engineers production-grade Android, iOS & Web platforms built for massive scale. DM or visit ecreate.in for a free architecture roadmap!',
     hashtags: '#MobileAppDevelopment #AndroidApp #Flutter #ReactNative #TechStartup #EcreationIT'
   }
 ];
@@ -217,7 +217,7 @@ export default function SocialStudioPage() {
   const handleNativeMobileShare = async () => {
     const fullText = `${title}\n\n${caption}\n\n${hashtags}`;
     if (typeof window !== 'undefined' && window.AndroidBridge?.shareContent) {
-      window.AndroidBridge.shareContent(title, fullText, mediaUrl || 'https://ecreation.vercel.app');
+      window.AndroidBridge.shareContent(title, fullText, mediaUrl || 'https://www.ecreate.in');
       return;
     }
     if (typeof navigator !== 'undefined' && navigator.share) {
@@ -225,7 +225,7 @@ export default function SocialStudioPage() {
         await navigator.share({
           title,
           text: fullText,
-          url: mediaUrl || 'https://ecreation.vercel.app'
+          url: mediaUrl || 'https://www.ecreate.in'
         });
         return;
       } catch {

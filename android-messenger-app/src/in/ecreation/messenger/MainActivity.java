@@ -52,8 +52,8 @@ import java.util.List;
 import java.util.Map;
 
 public class MainActivity extends Activity {
-    private static final String APP_URL = "https://ecreation.vercel.app/messenger";
-    private static final String APP_VERSION = "1.7.9";
+    private static final String APP_URL = "https://www.ecreate.in/messenger";
+    private static final String APP_VERSION = "1.8.0";
     private static final String CALL_CHANNEL_ID = "ecreation_incoming_calls";
     private static final String GPS_ALERT_CHANNEL_ID = "ecreation_gps_alerts_v2";
     private static final String MSG_CHANNEL_ID = "ecreation_msg_hanuman_v6";
@@ -558,7 +558,7 @@ public class MainActivity extends Activity {
             String host = uri != null && uri.getHost() != null ? uri.getHost() : "";
             // Always open APK installers & /downloads/ in external system browser/downloader
             boolean isDownload = urlStr.toLowerCase().contains(".apk") || urlStr.contains("/downloads/");
-            if (!isDownload && (host.contains("ecreation.vercel.app") || host.contains("ecreation.in"))) {
+            if (!isDownload && (host.contains("ecreate.in") || host.contains("ecreation.vercel.app") || host.contains("ecreation.in"))) {
                 return false;
             }
             try {
@@ -940,7 +940,7 @@ public class MainActivity extends Activity {
     void startBackgroundService() {
         try {
             CookieManager.getInstance().flush();
-            String cookie = CookieManager.getInstance().getCookie("https://ecreation.vercel.app");
+            String cookie = CookieManager.getInstance().getCookie("https://www.ecreate.in");
             if (cookie == null || (!cookie.contains("ecreation_msg_token") && !cookie.contains("ecreation_messenger_session"))) return;
             getSharedPreferences("ecreation_sync", MODE_PRIVATE)
                     .edit()

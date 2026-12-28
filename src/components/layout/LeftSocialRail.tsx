@@ -33,8 +33,8 @@ export const LeftSocialRail = () => {
       )
     },
     {
-      name: 'Email (contact@ecreation.in)',
-      url: 'mailto:contact@ecreation.in?subject=Project%20Inquiry%20-%20Ecreation%20IT',
+      name: 'Email (contact@ecreate.in)',
+      url: 'mailto:contact@ecreate.in?subject=Project%20Inquiry%20-%20Ecreation%20IT',
       icon: <Mail className="w-4 h-4 text-amber-600" />
     }
   ];

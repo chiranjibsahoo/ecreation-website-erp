@@ -35,7 +35,7 @@ export default function RefundPolicyPage() {
     {
       title: '5. How to Request a Cancellation or Billing Review',
       content:
-        'To request a billing review, scope adjustment, or cancellation, please email our accounts and project management desk at contact@ecreation.in with your Project Reference ID. Every request is acknowledged within 4 business hours and resolved within 5–7 working days.'
+        'To request a billing review, scope adjustment, or cancellation, please email our accounts and project management desk at contact@ecreate.in with your Project Reference ID. Every request is acknowledged within 4 business hours and resolved within 5–7 working days.'
     }
   ];
 

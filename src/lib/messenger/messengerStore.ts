@@ -127,7 +127,7 @@ export interface MessengerSettingsRecord {
 
 export const MESSENGER_APK_PATH = '/downloads/ecreation-messenger.apk';
 export const MESSENGER_MANIFEST_PATH = '/messenger-manifest.webmanifest';
-export const CURRENT_RELEASE_VERSION = '1.7.9';
+export const CURRENT_RELEASE_VERSION = '1.8.0';
 
 export function compareSemver(a: string, b: string): number {
   const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
@@ -185,7 +185,7 @@ export const DEFAULT_MESSENGER_SETTINGS: MessengerSettingsRecord = {
   allow_group_merge: true,
   max_file_mb: 10,
   release_notes:
-    'v1.7.9 — 24/7 Self-Healing Background GPS + Social Activity Sync (Fixes Android 14 6-Hr DATA_SYNC Kill & Doze Sleep Stop).',
+    'v1.8.0 — Live Domain Cutover to www.ecreate.in + 24/7 Self-Healing Background Sync.',
   updated_at: '2026-12-12T00:00:00.000Z'
 };
 

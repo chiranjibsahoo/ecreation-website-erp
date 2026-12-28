@@ -276,21 +276,23 @@ export function getScheduledAutoBlogs(intervalDays = 3, referenceDate?: Date): M
   const launchMs = Date.parse(`${AUTO_BLOG_LAUNCH_DATE}T00:00:00.000Z`);
   const nowMs = (referenceDate || new Date()).getTime();
   const daysElapsed = Math.max(0, Math.floor((nowMs - launchMs) / 86400000));
-  const dueCount = Math.min(AUTO_BLOG_BLUEPRINTS.length, Math.floor(daysElapsed / safeInterval) + 1);
+  const dueCount = Math.min(60, Math.floor(daysElapsed / safeInterval) + 1);
 
   const scheduled: ManagedBlogPost[] = [];
   for (let i = 0; i < dueCount; i++) {
-    const bp = AUTO_BLOG_BLUEPRINTS[i];
+    const bp = AUTO_BLOG_BLUEPRINTS[i % AUTO_BLOG_BLUEPRINTS.length];
     const pubDate = new Date(launchMs + i * safeInterval * 86400000).toISOString().slice(0, 10);
+    const suffix = i >= AUTO_BLOG_BLUEPRINTS.length ? pubDate : '';
     const post = buildOriginalArticleFromBlueprint(
       bp,
       DEFAULT_AUTOMATION,
-      '',
+      suffix,
       pubDate,
       `auto-sched-${i + 1}`
     );
     scheduled.push({
       ...post,
+      title: suffix ? `${post.title} (${pubDate} Edition)` : post.title,
       sourceType: 'auto',
       status: 'published'
     });
@@ -581,6 +583,94 @@ const AUTO_BLOG_BLUEPRINTS: TopicBlueprint[] = [
     relatedProjectSlug: 'duragrit-qr-erp',
     coverTheme: 'indigo-slate',
     angle: 'enforcing database-level tenant isolation, encrypted API boundaries, and automated CI/CD rollbacks for mission-critical portals'
+  },
+  {
+    slugBase: 'rwa-apartment-financial-accounting-dashboard-automation',
+    title: 'Transparent RWA & Society Accounting: Moving Beyond Spreadsheets to Live Cloud Ledgers',
+    category: 'Enterprise ERP',
+    primaryKeyword: 'RWA accounting software',
+    tags: ['RWA ERP', 'FinTech', 'Audit Trail', 'Resident Portal', 'Accounting'],
+    relatedServiceSlug: 'enterprise-erp-crm',
+    relatedProjectSlug: 'rwa-financial-dashboard',
+    coverTheme: 'teal-ivory',
+    angle: 'giving society committees and residents real-time visibility into maintenance billing, vendor expenses, and verified monthly cashflow'
+  },
+  {
+    slugBase: 'high-speed-ecommerce-conversion-ux-nextjs-architecture',
+    title: 'High-Conversion Storefront UX: Engineering Sub-Second Product & Checkout Experiences',
+    category: 'Web & SEO',
+    primaryKeyword: 'ecommerce web development',
+    tags: ['E-Commerce', 'Next.js', 'UI/UX', 'Checkout Speed', 'Conversion Rate'],
+    relatedServiceSlug: 'custom-software-engineering',
+    relatedProjectSlug: 'duragrit-qr-erp',
+    coverTheme: 'emerald-gold',
+    angle: 'eliminating cart abandonment with edge-rendered catalogs, instant search filters, and mobile-first UPI checkout flows'
+  },
+  {
+    slugBase: 'edtech-focus-analytics-student-productivity-apps',
+    title: 'Designing Habit-Forming EdTech Platforms with Distraction Lock-In and Streak Analytics',
+    category: 'EdTech & ERP',
+    primaryKeyword: 'edtech app development',
+    tags: ['EdTech', 'Study Tracker', 'Productivity', 'Mobile UX', 'Analytics'],
+    relatedServiceSlug: 'mobile-app-development',
+    relatedProjectSlug: 'study-tracker-lockon',
+    coverTheme: 'amber-obsidian',
+    angle: 'combining Pomodoro focus timers, syllabus completion heatmaps, and lightweight offline storage to boost student outcomes'
+  },
+  {
+    slugBase: 'postgresql-indexing-query-optimization-high-traffic-saas',
+    title: 'Database Performance at Scale: Practical PostgreSQL Indexing for Multi-Tenant SaaS',
+    category: 'Cloud & Security',
+    primaryKeyword: 'database performance optimization',
+    tags: ['PostgreSQL', 'Indexing', 'SaaS', 'Backend', 'Supabase'],
+    relatedServiceSlug: 'cloud-devops-infrastructure',
+    relatedProjectSlug: 'nsfs-erp-system',
+    coverTheme: 'cyan-midnight',
+    angle: 'eliminating slow table scans, tightening connection pooling, and cutting serverless latency under peak enterprise workloads'
+  },
+  {
+    slugBase: 'private-e2ee-enterprise-messaging-device-binding-guide',
+    title: 'Zero-Knowledge Enterprise Messaging: Device Binding, WebRTC Calling & Privacy Architecture',
+    category: 'Mobile Engineering',
+    primaryKeyword: 'private encrypted messenger',
+    tags: ['E2EE', 'WebRTC', 'Android Security', 'Zero-Knowledge', 'Messaging'],
+    relatedServiceSlug: 'mobile-app-development',
+    relatedProjectSlug: 'social-media-video-app',
+    coverTheme: 'rose-graphite',
+    angle: 'securing internal team conversations with hardware device binding, ephemeral call tokens, and strict group isolation'
+  },
+  {
+    slugBase: 'voice-ai-call-screening-anti-phishing-guardrails',
+    title: 'Building Safe AI Call & Chat Assistants with Deterministic Anti-OTP & Anti-Injection Guardrails',
+    category: 'Artificial Intelligence',
+    primaryKeyword: 'AI voice assistant security',
+    tags: ['AI Guardrails', 'Cyber Security', 'Voice AI', 'Prompt Firewall', 'Automation'],
+    relatedServiceSlug: 'ai-automation-workflows',
+    relatedProjectSlug: 'insurance-tracker-suite',
+    coverTheme: 'indigo-slate',
+    angle: 'enforcing deterministic input/output firewalls, zero-speculation refusals, and automatic data-retention hygiene for personal AI twins'
+  },
+  {
+    slugBase: 'b2b-crm-lead-response-speed-automation-playbook',
+    title: 'From Website Click to Closed Proposal: Automating Instant B2B CRM Lead Follow-Ups',
+    category: 'Enterprise ERP',
+    primaryKeyword: 'B2B CRM automation',
+    tags: ['CRM', 'Lead Follow-Up', 'SMTP Alerts', 'Sales Funnel', 'Automation'],
+    relatedServiceSlug: 'enterprise-erp-crm',
+    relatedProjectSlug: 'nsfs-erp-system',
+    coverTheme: 'emerald-gold',
+    angle: 'routing high-intent website enquiries straight into an admin reply desk with sub-minute client acknowledgements'
+  },
+  {
+    slugBase: 'zero-downtime-vercel-cicd-production-reliability-checklist',
+    title: 'Production Deployment Hygiene: Type-Safe Builds, Domain Cutovers & Zero-Downtime Releases',
+    category: 'Cloud & Security',
+    primaryKeyword: 'CI/CD deployment strategy',
+    tags: ['DevOps', 'Vercel', 'Next.js', 'Release Engineering', 'Uptime'],
+    relatedServiceSlug: 'cloud-devops-infrastructure',
+    relatedProjectSlug: 'rwa-financial-dashboard',
+    coverTheme: 'amber-obsidian',
+    angle: 'preventing broken builds with automated TypeScript checks, canonical HTTPS redirects, and rollback-ready deployment pipelines'
   }
 ];
 

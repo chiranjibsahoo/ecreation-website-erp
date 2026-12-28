@@ -41,7 +41,7 @@ export async function generateStaticParams() {
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const staticPool = [...getScheduledAutoBlogs(3, new Date('2026-12-31T00:00:00.000Z')), ...getSeedManagedBlogs()];
+  const staticPool = [...getScheduledAutoBlogs(3, new Date('2027-02-01T00:00:00.000Z')), ...getSeedManagedBlogs()];
   const staticPost = staticPool.find((p) => p.slug === slug);
   const post = staticPost || (await getBlogPostBySlug(slug));
   if (!post) return { title: 'Article Not Found | Ecreation IT Solution' };
@@ -108,7 +108,7 @@ function renderInlineRichText(text: string): React.ReactNode[] {
 export default async function BlogPostPage({ params }: PageProps) {
   const { slug } = await params;
   const seedBlogs = getSeedManagedBlogs();
-  const blueprintPool = getScheduledAutoBlogs(3, new Date('2026-12-31T00:00:00.000Z'));
+  const blueprintPool = getScheduledAutoBlogs(3, new Date('2027-02-01T00:00:00.000Z'));
   const post =
     blueprintPool.find((p) => p.slug === slug) ||
     seedBlogs.find((p) => p.slug === slug) ||
