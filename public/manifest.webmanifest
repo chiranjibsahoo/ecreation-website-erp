@@ -3,7 +3,7 @@
   "short_name": "Ecreation ERP",
   "description": "Mobile Admin ERP for Ecreation IT Solution — Live Enquiries, Reply CRM, Reports, Analytics & Google Flow Social Auto-Publisher.",
   "start_url": "/admin",
-  "scope": "/",
+  "scope": "/admin",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#FAF8F5",

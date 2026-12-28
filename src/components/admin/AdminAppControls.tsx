@@ -75,7 +75,7 @@ export const AdminAppControls: React.FC<AdminAppControlsProps> = ({ onManualSync
 
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker
-          .register('/sw.js')
+          .register('/sw.js', { scope: '/admin' })
           .then((reg) => {
             reg.addEventListener('updatefound', () => {
               const newWorker = reg.installing;

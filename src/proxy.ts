@@ -10,7 +10,12 @@ import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from '@/lib/auth/adminS
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
-  if (pathname.startsWith('/admin')) {
+  const isAdminProtectedRoute =
+    pathname.startsWith('/admin') ||
+    pathname === '/downloads/ecreation-admin.apk' ||
+    pathname === '/api/app-version';
+
+  if (isAdminProtectedRoute) {
     const token = request.cookies.get(ADMIN_SESSION_COOKIE)?.value;
     const hasSignedAdminCookie = verifyAdminSessionToken(token).valid;
     const hasSupabaseCookie = request.cookies
@@ -18,6 +23,12 @@ export function proxy(request: NextRequest) {
       .some((c) => c.name.startsWith('sb-') && c.name.includes('auth-token') && Boolean(c.value));
 
     if (!hasSignedAdminCookie && !hasSupabaseCookie) {
+      if (pathname.startsWith('/api/') || pathname.startsWith('/downloads/')) {
+        return NextResponse.json(
+          { error: 'Unauthorized: Admin ERP authentication required.' },
+          { status: 401, headers: { 'Cache-Control': 'no-store, private' } }
+        );
+      }
       const loginUrl = new URL('/login', request.url);
       loginUrl.searchParams.set('redirect', `${pathname}${search}`);
       const res = NextResponse.redirect(loginUrl);
@@ -27,12 +38,12 @@ export function proxy(request: NextRequest) {
   }
 
   const response = NextResponse.next();
-  if (pathname.startsWith('/admin') || pathname.startsWith('/api/')) {
+  if (pathname.startsWith('/admin') || pathname.startsWith('/api/') || pathname.startsWith('/downloads/')) {
     response.headers.set('Cache-Control', 'no-store, private');
   }
   return response;
 }
 
 export const config = {
-  matcher: ['/admin/:path*', '/api/:path*']
+  matcher: ['/admin/:path*', '/api/:path*', '/downloads/ecreation-admin.apk']
 };

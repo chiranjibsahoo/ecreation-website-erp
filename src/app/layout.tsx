@@ -64,17 +64,11 @@ export const metadata: Metadata = {
     shortcut: '/favicon.svg',
     apple: '/icons/icon-192.png',
   },
-  manifest: '/manifest.webmanifest',
   alternates: {
     canonical: '/',
     types: {
       'application/rss+xml': '/feed.xml'
     }
-  },
-  appleWebApp: {
-    capable: true,
-    title: 'Ecreation ERP',
-    statusBarStyle: 'black-translucent',
   },
   verification: {
     google: 'HY1ekKwDo2nWF7SfuRUnZKIrya-3O3M4dDBFo7vT5dA',
