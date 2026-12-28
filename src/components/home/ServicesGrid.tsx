@@ -74,7 +74,7 @@ export const ServicesGrid = () => {
           {SERVICES_DATA.map((service, idx) => {
             const imgSrc = getServiceImage(service.slug);
             return (
-              <FadeIn key={service.id} delay={idx * 0.08}>
+              <FadeIn key={service.id} delay={idx * 0.08} direction="pop" repeat>
                 <CardHover className="subsection-bordered-card group h-full bg-[#FAF8F5] dark:bg-stone-900 rounded-3xl overflow-hidden flex flex-col justify-between">
                   <div>
                     {/* Visual Image Header */}

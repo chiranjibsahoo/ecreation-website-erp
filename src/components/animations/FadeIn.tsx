@@ -6,9 +6,10 @@ import { motion, HTMLMotionProps } from 'motion/react';
 interface FadeInProps extends HTMLMotionProps<'div'> {
   children: React.ReactNode;
   delay?: number;
-  direction?: 'up' | 'down' | 'left' | 'right' | 'none';
+  direction?: 'up' | 'down' | 'left' | 'right' | 'none' | 'pop';
   distance?: number;
   duration?: number;
+  repeat?: boolean;
 }
 
 export const FadeIn: React.FC<FadeInProps> = ({
@@ -17,33 +18,37 @@ export const FadeIn: React.FC<FadeInProps> = ({
   direction = 'up',
   distance = 24,
   duration = 0.5,
+  repeat = false,
   className = '',
   ...props
 }) => {
   const getInitialPosition = () => {
+    const baseOpacity = repeat ? 0.18 : 0;
     switch (direction) {
+      case 'pop':
+        return { y: 20, scale: 0.94, opacity: baseOpacity };
       case 'up':
-        return { y: distance, opacity: 0 };
+        return { y: distance, scale: 0.98, opacity: baseOpacity };
       case 'down':
-        return { y: -distance, opacity: 0 };
+        return { y: -distance, scale: 0.98, opacity: baseOpacity };
       case 'left':
-        return { x: distance, opacity: 0 };
+        return { x: distance, scale: 0.98, opacity: baseOpacity };
       case 'right':
-        return { x: -distance, opacity: 0 };
+        return { x: -distance, scale: 0.98, opacity: baseOpacity };
       default:
-        return { opacity: 0 };
+        return { opacity: baseOpacity };
     }
   };
 
   return (
     <motion.div
       initial={getInitialPosition()}
-      whileInView={{ x: 0, y: 0, opacity: 1 }}
-      viewport={{ once: true, margin: '-40px' }}
+      whileInView={{ x: 0, y: 0, scale: 1, opacity: 1 }}
+      viewport={{ once: !repeat, amount: repeat ? 0.14 : undefined, margin: repeat ? '0px' : '-35px' }}
       transition={{
         duration,
         delay,
-        ease: [0.21, 0.47, 0.32, 0.98]
+        ease: [0.16, 1, 0.3, 1],
       }}
       className={className}
       {...props}
@@ -52,4 +57,3 @@ export const FadeIn: React.FC<FadeInProps> = ({
     </motion.div>
   );
 };
-

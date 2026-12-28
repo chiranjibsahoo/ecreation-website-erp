@@ -41,7 +41,7 @@ export const CaseStudiesSection = () => {
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {PROJECTS_DATA.slice(0, 3).map((project, idx) => (
-            <FadeIn key={project.id} delay={idx * 0.12}>
+            <FadeIn key={project.id} delay={idx * 0.12} direction="pop" repeat>
               <CardHover className="group h-full bg-[#FAF8F5] dark:bg-stone-900 border border-stone-200/90 dark:border-stone-800 hover:border-amber-500/60 rounded-3xl overflow-hidden flex flex-col justify-between shadow-xs hover:shadow-xl transition-all duration-300">
                 <div>
                   {/* Project Visual Preview Image */}
