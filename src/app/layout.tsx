@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
+import Script from 'next/script';
 import './globals.css';
 import { PublicSiteShell } from '@/components/layout/PublicSiteShell';
 import { SchemaMarkup } from '@/components/seo/SchemaMarkup';
@@ -75,6 +76,9 @@ export const metadata: Metadata = {
     title: 'Ecreation ERP',
     statusBarStyle: 'black-translucent',
   },
+  verification: {
+    google: 'HY1ekKwDo2nWF7SfuRUnZKIrya-3O3M4dDBFo7vT5dA',
+  },
   robots: {
     index: true,
     follow: true,
@@ -100,6 +104,28 @@ export default function RootLayout({
         <SchemaMarkup type="WebSite" />
       </head>
       <body className="font-sans antialiased bg-background text-foreground flex flex-col min-h-screen selection:bg-amber-500 selection:text-stone-950">
+        <noscript>
+          <iframe
+            src="https://www.googletagmanager.com/ns.html?id=GTM-MTDQK9SM"
+            height="0"
+            width="0"
+            style={{ display: 'none', visibility: 'hidden' }}
+            title="Google Tag Manager"
+          />
+        </noscript>
+        <Script id="gtm-datalayer-init" strategy="afterInteractive">
+          {`window.dataLayer = window.dataLayer || [];
+window.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
+function gtag(){window.dataLayer.push(arguments);}
+window.gtag = window.gtag || gtag;
+gtag('js', new Date());
+gtag('config', 'GTM-MTDQK9SM');`}
+        </Script>
+        <Script
+          id="gtm-loader"
+          src="https://www.googletagmanager.com/gtm.js?id=GTM-MTDQK9SM"
+          strategy="afterInteractive"
+        />
         <PublicSiteShell>{children}</PublicSiteShell>
       </body>
     </html>
