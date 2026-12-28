@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import {
   Sparkles,
   Tag,
@@ -183,10 +184,12 @@ export const SecondaryComboOffersBanner = () => {
           <FadeIn>
             <div className="h-full rounded-3xl bg-white dark:bg-stone-900 border border-stone-200/90 dark:border-stone-800 overflow-hidden shadow-lg flex flex-col justify-between">
               <div className="relative h-48 w-full bg-stone-950 overflow-hidden">
-                <img
+                <Image
                   src="/images/showcase/erp-automation-showcase.jpg"
                   alt="Office Automation and ERP Software Bundle"
-                  className="w-full h-full object-cover opacity-85"
+                  fill
+                  sizes="(max-width: 1024px) 100vw, 50vw"
+                  className="object-cover opacity-85"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/40 to-transparent" />
                 <div className="absolute top-4 left-4 px-3 py-1 rounded-full bg-amber-500 text-stone-950 font-black text-xs uppercase tracking-wider">
@@ -250,10 +253,12 @@ export const SecondaryComboOffersBanner = () => {
           <FadeIn delay={0.15}>
             <div className="h-full rounded-3xl bg-white dark:bg-stone-900 border border-stone-200/90 dark:border-stone-800 overflow-hidden shadow-lg flex flex-col justify-between">
               <div className="relative h-48 w-full bg-stone-950 overflow-hidden">
-                <img
+                <Image
                   src="/images/showcase/social-marketing-showcase.jpg"
                   alt="SEO and Social Media Growth Offer"
-                  className="w-full h-full object-cover opacity-85"
+                  fill
+                  sizes="(max-width: 1024px) 100vw, 50vw"
+                  className="object-cover opacity-85"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/40 to-transparent" />
                 <div className="absolute top-4 left-4 px-3 py-1 rounded-full bg-amber-500 text-stone-950 font-black text-xs uppercase tracking-wider">

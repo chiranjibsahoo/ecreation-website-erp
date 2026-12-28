@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { PROJECTS_DATA } from '@/lib/data/seedData';
 import { Button } from '@/components/ui/button';
+import { SchemaMarkup } from '@/components/seo/SchemaMarkup';
 
 interface PageProps {
   params: Promise<{ slug: string }>;
@@ -35,9 +36,11 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   return {
     title: `${project.title} | Case Study & Architecture | Ecreation IT Solution`,
     description: project.summary,
+    alternates: { canonical: `/projects/${slug}` },
     openGraph: {
       title: `${project.title} | Case Study`,
       description: project.summary,
+      url: `/projects/${slug}`,
       images: [project.image || '/images/showcase/erp-automation-showcase.jpg']
     }
   };
@@ -53,6 +56,17 @@ export default async function ProjectDetailPage({ params }: PageProps) {
 
   return (
     <div className="pt-32 sm:pt-36 pb-24 bg-[#FAF8F5] dark:bg-stone-950">
+      <SchemaMarkup type="SoftwareApplication" data={project as unknown as Record<string, unknown>} />
+      <SchemaMarkup
+        type="Breadcrumb"
+        data={{
+          items: [
+            { name: 'Home', path: '/' },
+            { name: 'Projects', path: '/projects' },
+            { name: project.title, path: `/projects/${slug}` }
+          ]
+        }}
+      />
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10 sm:space-y-12">
         {/* Back Link */}
         <Link

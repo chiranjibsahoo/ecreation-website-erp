@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import {
   Briefcase,
   Code2,
@@ -369,10 +370,12 @@ export const ServicesVideoSlider = () => {
             <div className="lg:col-span-6 subsection-bordered-card bg-gradient-to-r from-[#E3F1EB] via-[#EFF4EC] to-[#F5EFE0] rounded-2xl p-4 sm:p-6 text-stone-900 flex flex-col justify-between space-y-5 overflow-hidden">
               {/* Top Visual Preview Banner inside the Simulator */}
               <div className="relative h-44 sm:h-52 w-full rounded-xl overflow-hidden border border-amber-500/40">
-                <img
+                <Image
                   src={active.imageSrc}
                   alt={active.title}
-                  className="w-full h-full object-cover"
+                  fill
+                  sizes="(max-width: 1024px) 100vw, 50vw"
+                  className="object-cover"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-stone-950/60 via-transparent to-transparent" />
                 <div className="subsection-bordered-item absolute top-3 left-3 flex items-center gap-2 px-2.5 py-1 rounded-md bg-white/95 text-[10px] font-mono text-emerald-800 font-bold">

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import {
   ChevronLeft,
   ChevronRight,
@@ -219,11 +220,13 @@ export const VisualPortfolioSlider = () => {
             {/* Left High-Resolution Image Showcase Frame (7 Cols) */}
             <div className="lg:col-span-7 relative rounded-2xl overflow-hidden bg-stone-950 border border-stone-800 h-[260px] sm:h-[380px] md:h-[440px] group">
               {items.map((item, idx) => (
-                <img
+                <Image
                   key={item.id}
                   src={item.imageSrc}
                   alt={item.title}
-                  className={`absolute inset-0 w-full h-full object-cover object-center transition-all duration-700 ${
+                  fill
+                  sizes="(max-width: 1024px) 100vw, 58vw"
+                  className={`object-cover object-center transition-all duration-700 ${
                     idx === activeIndex
                       ? 'opacity-100 scale-100 group-hover:scale-103'
                       : 'opacity-0 scale-105 pointer-events-none'
@@ -328,10 +331,12 @@ export const VisualPortfolioSlider = () => {
                   }`}
                 >
                   <div className="h-24 w-full overflow-hidden bg-stone-900 relative">
-                    <img
+                    <Image
                       src={item.imageSrc}
                       alt={item.category}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      fill
+                      sizes="(max-width: 640px) 50vw, 180px"
+                      className="object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-stone-950/90 via-stone-950/30 to-transparent" />
                     <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-stone-950/80 text-amber-400 font-mono font-bold text-[10px]">

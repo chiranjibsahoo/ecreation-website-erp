@@ -6,7 +6,6 @@ import { Navbar } from '@/components/layout/Navbar';
 import { Footer } from '@/components/layout/Footer';
 import { LeftSocialRail } from '@/components/layout/LeftSocialRail';
 import { RightFloatingDock } from '@/components/layout/RightFloatingDock';
-import { OpeningPreloader } from '@/components/animations/OpeningPreloader';
 import { ScrollTelemetryBar } from '@/components/animations/ScrollTelemetryBar';
 import { AiChatbot } from '@/components/support/AiChatbot';
 import { ExitOfferPopup } from '@/components/forms/ExitOfferPopup';
@@ -26,7 +25,6 @@ export const PublicSiteShell = ({ children }: { children: React.ReactNode }) => 
   return (
     <>
       <ScrollTelemetryBar />
-      <OpeningPreloader />
       <RightFloatingDock />
       <LeftSocialRail />
       <Navbar />

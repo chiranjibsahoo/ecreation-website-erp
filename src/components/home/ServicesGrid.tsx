@@ -1,5 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import {
   Code2,
   Building2,
@@ -79,10 +80,12 @@ export const ServicesGrid = () => {
                   <div>
                     {/* Visual Image Header */}
                     <div className="relative h-48 w-full bg-stone-950 overflow-hidden border-b border-amber-500/35 dark:border-stone-800">
-                      <img
+                      <Image
                         src={imgSrc}
                         alt={service.title}
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
+                        fill
+                        sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
+                        className="object-cover group-hover:scale-[1.03] transition-transform duration-500"
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-stone-950/80 via-stone-950/20 to-transparent" />
                       <div className="absolute bottom-3 left-4 flex items-center gap-2.5">

@@ -16,19 +16,13 @@ import {
 import { HeaderEnquiryModal } from '@/components/forms/HeaderEnquiryModal';
 
 export const RightFloatingDock = () => {
-  const [scrollProgress, setScrollProgress] = useState(0);
   const [activeSection, setActiveSection] = useState('hero');
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [enquiryOpen, setEnquiryOpen] = useState(false);
 
   useEffect(() => {
     const handleScroll = () => {
-      const totalHeight = document.documentElement.scrollHeight - window.innerHeight;
-      if (totalHeight > 0) {
-        const progress = (window.scrollY / totalHeight) * 100;
-        setScrollProgress(progress);
-        setShowBackToTop(window.scrollY > 400);
-      }
+      setShowBackToTop(window.scrollY > 400);
 
       const sections = [
         'hero',
@@ -93,16 +87,6 @@ export const RightFloatingDock = () => {
 
   return (
     <>
-      {/* Top Scroll Progress Bar */}
-      <div
-        className="fixed top-0 left-0 right-0 h-[3px] z-[60] bg-gradient-to-r from-amber-600 via-amber-500 to-yellow-400 transition-all duration-75 origin-left"
-        style={{ width: `${scrollProgress}%` }}
-        role="progressbar"
-        aria-valuenow={Math.round(scrollProgress)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      />
-
       {/* Left-Side Persistent Floating Quick Enquiry Button */}
       <div
         className="fixed left-0 sm:left-3 lg:left-5 top-1/2 -translate-y-1/2 z-40 flex flex-col items-start select-none"

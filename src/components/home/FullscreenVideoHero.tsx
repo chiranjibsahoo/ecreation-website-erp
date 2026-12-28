@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import {
   Play,
   Pause,
@@ -394,10 +395,13 @@ export const FullscreenVideoHero = () => {
                           : 'opacity-0 scale-105 z-0 pointer-events-none'
                       }`}
                     >
-                      <img
+                      <Image
                         src={s.imageSrc}
                         alt={s.badge}
-                        className="w-full h-full object-cover object-center"
+                        fill
+                        priority={idx === 0}
+                        sizes="(max-width: 1024px) 100vw, 55vw"
+                        className="object-cover object-center"
                       />
 
                       {showVideoMode && (

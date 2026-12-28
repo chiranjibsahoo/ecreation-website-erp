@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import {
   Clock,
   ArrowRight,
@@ -175,14 +176,17 @@ export default function BlogListClient({ initialPosts }: BlogListClientProps) {
                 href={`/blog/${featuredPost.slug}`}
                 className="lg:col-span-6 relative min-h-[260px] sm:min-h-[340px] lg:min-h-[400px] bg-stone-950 overflow-hidden block"
               >
-                <img
+                <Image
                   src={resolveBlogCoverImage(
                     featuredPost.category,
                     featuredPost.coverTheme,
                     featuredPost.coverImage
                   )}
                   alt={featuredPost.title}
-                  className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                  fill
+                  priority
+                  sizes="(max-width: 1024px) 100vw, 50vw"
+                  className="object-cover transition-transform duration-700 group-hover:scale-105"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-stone-950/75 via-stone-950/15 to-transparent" />
                 <div className="absolute top-4 left-4 right-4 flex items-center justify-between gap-2">
@@ -285,10 +289,12 @@ export default function BlogListClient({ initialPosts }: BlogListClientProps) {
                         href={`/blog/${post.slug}`}
                         className="relative block aspect-[16/10] w-full bg-stone-950 overflow-hidden border-b border-amber-500/20"
                       >
-                        <img
+                        <Image
                           src={imgUrl}
                           alt={post.title}
-                          className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                          fill
+                          sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
+                          className="object-cover transition-transform duration-700 group-hover:scale-105"
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-stone-950/75 via-transparent to-black/10" />
                         <div className="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between gap-2">

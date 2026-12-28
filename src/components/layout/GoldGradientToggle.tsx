@@ -50,7 +50,7 @@ export const GoldGradientToggle = () => {
       aria-pressed={enabled}
       aria-label="Toggle gold gradient theme preview"
       title="Preview: switch between gold gradient and flat gold theme"
-      className="fixed bottom-4 left-3 md:left-[92px] z-40 group inline-flex items-center gap-1.5 sm:gap-2 pl-2 sm:pl-2.5 pr-2.5 sm:pr-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md border border-amber-400/70 shadow-lg shadow-amber-900/10 text-[10px] sm:text-[11px] font-extrabold text-stone-800 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-xl hover:border-amber-500 cursor-pointer select-none"
+      className="fixed bottom-4 left-3 md:left-[92px] z-40 hidden md:inline-flex group items-center gap-2 pl-2.5 pr-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md border border-amber-400/70 shadow-lg shadow-amber-900/10 text-[11px] font-extrabold text-stone-800 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-xl hover:border-amber-500 cursor-pointer select-none"
     >
       <Sparkles className="w-3.5 h-3.5 text-amber-600 transition-transform duration-300 group-hover:rotate-12 group-hover:scale-110 shrink-0" />
       <span className="sm:hidden">Gold</span>

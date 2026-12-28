@@ -4,17 +4,34 @@ import Link from 'next/link';
 import { Terminal } from 'lucide-react';
 import { SERVICES_DATA } from '@/lib/data/seedData';
 import { Button } from '@/components/ui/button';
+import { SchemaMarkup } from '@/components/seo/SchemaMarkup';
 import ServicesClient from './ServicesClient';
 
 export const metadata: Metadata = {
   title: 'Full-Spectrum IT & Software Services | Ecreation IT Solution',
   description:
-    'Explore all 14 enterprise IT services delivered by Ecreation IT Solution: Custom Software, ERP & CRM, Mobile Apps, E-Commerce, AI Automation, Cloud DevOps, Cybersecurity VAPT, SEO & Marketing, BI Analytics, SaaS MVPs, API Integration, QA & 24/7 AMC Support.'
+    'Explore all 14 enterprise IT services delivered by Ecreation IT Solution: Custom Software, ERP & CRM, Mobile Apps, E-Commerce, AI Automation, Cloud DevOps, Cybersecurity VAPT, SEO & Marketing, BI Analytics, SaaS MVPs, API Integration, QA & 24/7 AMC Support.',
+  alternates: { canonical: '/services' },
+  openGraph: {
+    title: 'Full-Spectrum IT & Software Services | Ecreation IT Solution',
+    description:
+      'Custom software, enterprise ERP & CRM, Next.js websites, mobile apps, AI automation, and digital growth services.',
+    url: '/services'
+  }
 };
 
 export default function ServicesPage() {
   return (
     <div className="pt-32 sm:pt-36 pb-20 sm:pb-24 bg-[#FAF8F5] dark:bg-stone-950">
+      <SchemaMarkup
+        type="Breadcrumb"
+        data={{
+          items: [
+            { name: 'Home', path: '/' },
+            { name: 'Services', path: '/services' }
+          ]
+        }}
+      />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12 sm:space-y-14">
         {/* Header */}
         <div className="max-w-3xl space-y-4">

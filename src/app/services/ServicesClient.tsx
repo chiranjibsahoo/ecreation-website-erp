@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { ArrowRight, CheckCircle2, ChevronDown, Search, Sparkles } from 'lucide-react';
 import { Service } from '@/types';
 import { CardHover } from '@/components/animations/CardHover';
@@ -152,10 +153,12 @@ export default function ServicesClient({ services }: { services: Service[] }) {
                         href={`/services/${service.slug}`}
                         className="group relative h-20 w-20 sm:h-24 sm:w-24 shrink-0 overflow-hidden rounded-2xl border border-amber-500/35 bg-stone-900 shadow-sm"
                       >
-                        <img
+                        <Image
                           src={getServiceThumbnail(service.slug, service.category)}
                           alt={service.title}
-                          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
+                          fill
+                          sizes="96px"
+                          className="object-cover transition-transform duration-500 group-hover:scale-110"
                         />
                       </Link>
 

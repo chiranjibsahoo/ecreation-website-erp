@@ -4,10 +4,17 @@ import Link from 'next/link';
 import { ShieldCheck, Award, Users, Terminal, CheckCircle2, ArrowRight } from 'lucide-react';
 import { COMPANY_INFO } from '@/lib/data/seedData';
 import { Button } from '@/components/ui/button';
+import { SchemaMarkup } from '@/components/seo/SchemaMarkup';
 
 export const metadata: Metadata = {
   title: 'About Us | Ecreation IT Solution',
-  description: 'Learn about Ecreation IT Solution, our engineering standards, company philosophy, and our team of senior software architects.'
+  description: 'Learn about Ecreation IT Solution, our engineering standards, company philosophy, and our team of senior software architects in Noida, India.',
+  alternates: { canonical: '/about' },
+  openGraph: {
+    title: 'About Us | Ecreation IT Solution',
+    description: 'Bespoke software engineering, custom ERP automation, and Next.js web platforms engineered by Ecreation IT Solution.',
+    url: '/about'
+  }
 };
 
 export default function AboutPage() {
@@ -17,8 +24,8 @@ export default function AboutPage() {
       description: 'We do not take shortcuts. We build maintainable, type-safe, and self-documenting codebases that scale cleanly across organizational growth.'
     },
     {
-      title: 'Zero AI Slop',
-      description: 'Every layout, interaction, and database query is crafted with deliberate intention, avoiding low-effort generative templates.'
+      title: 'Zero-Template Bespoke Engineering',
+      description: 'Every layout, database schema, and API workflow is custom-engineered from first principles for performance, security, and longevity.'
     },
     {
       title: 'Transparent Collaboration',
@@ -32,6 +39,15 @@ export default function AboutPage() {
 
   return (
     <div className="pt-28 pb-24 bg-background overflow-x-hidden">
+      <SchemaMarkup
+        type="Breadcrumb"
+        data={{
+          items: [
+            { name: 'Home', path: '/' },
+            { name: 'About Us', path: '/about' }
+          ]
+        }}
+      />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-16 sm:space-y-20">
         {/* Header */}
         <div className="max-w-3xl space-y-4">

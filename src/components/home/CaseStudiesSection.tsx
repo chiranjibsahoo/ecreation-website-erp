@@ -1,5 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { ArrowRight, TrendingUp } from 'lucide-react';
 import { PROJECTS_DATA } from '@/lib/data/seedData';
 import { CardHover } from '@/components/animations/CardHover';
@@ -46,10 +47,12 @@ export const CaseStudiesSection = () => {
                 <div>
                   {/* Project Visual Preview Image */}
                   <div className="relative h-52 w-full bg-stone-950 overflow-hidden border-b border-stone-200/60 dark:border-stone-800">
-                    <img
+                    <Image
                       src={project.image || projectImages[idx % projectImages.length]}
                       alt={project.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      fill
+                      sizes="(max-width: 1024px) 100vw, 33vw"
+                      className="object-cover group-hover:scale-105 transition-transform duration-500"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-stone-950/85 via-stone-950/20 to-transparent" />
                     <span className="absolute bottom-3 left-4 text-[11px] font-mono font-bold uppercase tracking-wider text-amber-300 bg-stone-950/85 px-2.5 py-1 rounded-md border border-stone-800">

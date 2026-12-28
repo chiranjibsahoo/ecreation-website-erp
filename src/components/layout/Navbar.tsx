@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Menu,
@@ -220,10 +221,12 @@ export const Navbar = () => {
                           className="subsection-bordered-card group p-3 rounded-2xl bg-[#FAF8F5] dark:bg-stone-800/70 flex items-center gap-3.5"
                         >
                           <div className="w-16 h-14 rounded-xl overflow-hidden bg-stone-950 border border-amber-500/35 shrink-0 relative">
-                            <img
+                            <Image
                               src={item.image}
                               alt={item.title}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              fill
+                              sizes="64px"
+                              className="object-cover group-hover:scale-105 transition-transform duration-300"
                             />
                           </div>
                           <div className="space-y-0.5 min-w-0">

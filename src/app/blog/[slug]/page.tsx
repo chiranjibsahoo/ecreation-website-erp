@@ -52,8 +52,10 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     title: `${post.title} | Ecreation Blogs`,
     description: post.seoDescription || post.excerpt,
     keywords: [post.primaryKeyword, post.category, ...post.tags].filter(Boolean),
+    alternates: { canonical: `/blog/${slug}` },
     openGraph: {
       type: 'article',
+      url: `/blog/${slug}`,
       title: `${post.title} | Ecreation IT Solution`,
       description: post.seoDescription || post.excerpt,
       publishedTime: post.publishedAt,

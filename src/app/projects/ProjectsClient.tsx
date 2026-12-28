@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { 
   ArrowRight, 
   TrendingUp, 
@@ -84,10 +85,12 @@ export default function ProjectsClient({ projects }: ProjectsClientProps) {
               {/* Screenshot Header with Interactive Preview Overlay */}
               <div className="relative group/img overflow-hidden bg-stone-950 border-b border-amber-500/20">
                 <div className="aspect-[16/10] w-full overflow-hidden relative">
-                  <img
+                  <Image
                     src={project.image || '/images/showcase/erp-automation-showcase.jpg'}
                     alt={`${project.title} Screenshot`}
-                    className="w-full h-full object-cover object-top transition-transform duration-700 group-hover/img:scale-105"
+                    fill
+                    sizes="(max-width: 1024px) 100vw, 50vw"
+                    className="object-cover object-top transition-transform duration-700 group-hover/img:scale-105"
                   />
                   {/* Subtle Dark/Light Glass Overlay */}
                   <div className="absolute inset-0 bg-gradient-to-t from-stone-950/80 via-transparent to-black/20" />

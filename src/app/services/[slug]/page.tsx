@@ -25,9 +25,11 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   return {
     title: `${service.title} | Ecreation IT Solution`,
     description: service.shortDescription,
+    alternates: { canonical: `/services/${slug}` },
     openGraph: {
       title: `${service.title} | Ecreation IT Solution`,
-      description: service.shortDescription
+      description: service.shortDescription,
+      url: `/services/${slug}`
     }
   };
 }
@@ -43,6 +45,16 @@ export default async function ServiceDetailPage({ params }: PageProps) {
   return (
     <div className="pt-32 sm:pt-36 pb-24 bg-[#FAF8F5] dark:bg-stone-950">
       <SchemaMarkup type="Service" data={service as unknown as Record<string, unknown>} />
+      <SchemaMarkup
+        type="Breadcrumb"
+        data={{
+          items: [
+            { name: 'Home', path: '/' },
+            { name: 'Services', path: '/services' },
+            { name: service.title, path: `/services/${slug}` }
+          ]
+        }}
+      />
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
         {/* Back Link */}

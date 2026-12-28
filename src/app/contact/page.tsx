@@ -3,15 +3,31 @@ import { Metadata } from 'next';
 import { Mail, Phone, MapPin, Clock, ShieldCheck, MessageSquare, Loader2 } from 'lucide-react';
 import { COMPANY_INFO } from '@/lib/data/seedData';
 import { SmartContactForm } from '@/components/forms/SmartContactForm';
+import { SchemaMarkup } from '@/components/seo/SchemaMarkup';
 
 export const metadata: Metadata = {
   title: 'Contact Us & Schedule Technical Discovery',
-  description: 'Reach out to Ecreation IT Solution for bespoke software engineering, enterprise ERP systems, and cloud architecture inquiries.'
+  description: 'Reach out to Ecreation IT Solution for bespoke software engineering, enterprise ERP systems, and cloud architecture inquiries.',
+  alternates: { canonical: '/contact' },
+  openGraph: {
+    title: 'Contact Ecreation IT Solution | Get Free Project Quote',
+    description: 'Discuss custom websites, office automation ERPs, or SEO growth with our Noida engineering team.',
+    url: '/contact'
+  }
 };
 
 export default function ContactPage() {
   return (
     <div className="pt-32 sm:pt-36 pb-20 sm:pb-24 bg-[#FAF8F5] dark:bg-stone-950">
+      <SchemaMarkup
+        type="Breadcrumb"
+        data={{
+          items: [
+            { name: 'Home', path: '/' },
+            { name: 'Contact Us', path: '/contact' }
+          ]
+        }}
+      />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12 sm:space-y-16">
         {/* Header */}
         <div className="max-w-3xl space-y-4">

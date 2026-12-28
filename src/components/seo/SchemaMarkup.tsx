@@ -2,7 +2,7 @@ import React from 'react';
 import { COMPANY_INFO } from '@/lib/data/seedData';
 
 interface SchemaMarkupProps {
-  type?: 'Organization' | 'WebSite' | 'Service' | 'Article' | 'FAQ';
+  type?: 'Organization' | 'WebSite' | 'Service' | 'Article' | 'FAQ' | 'Breadcrumb' | 'SoftwareApplication';
   data?: Record<string, unknown>;
 }
 
@@ -86,6 +86,32 @@ export const SchemaMarkup: React.FC<SchemaMarkupProps> = ({ type = 'Organization
           text: item.a
         }
       }))
+    };
+  } else if (type === 'Breadcrumb' && data && Array.isArray(data.items)) {
+    schemaToRender = {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: (data.items as { name: string; path: string }[]).map((item, idx) => ({
+        '@type': 'ListItem',
+        position: idx + 1,
+        name: item.name,
+        item: `${COMPANY_INFO.website}${item.path === '/' ? '' : item.path}`
+      }))
+    };
+  } else if (type === 'SoftwareApplication' && data) {
+    schemaToRender = {
+      '@context': 'https://schema.org',
+      '@type': 'SoftwareApplication',
+      name: String(data.title || ''),
+      applicationCategory: String(data.category || 'BusinessApplication'),
+      operatingSystem: 'Web, Android, iOS',
+      description: String(data.summary || ''),
+      creator: {
+        '@type': 'Organization',
+        name: COMPANY_INFO.name,
+        url: COMPANY_INFO.website
+      },
+      url: data.slug ? `${COMPANY_INFO.website}/projects/${String(data.slug)}` : COMPANY_INFO.website
     };
   } else if (type === 'Service' && data) {
     schemaToRender = {

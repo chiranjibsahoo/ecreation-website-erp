@@ -45,7 +45,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     type: 'website',
-    locale: 'en_US',
+    locale: 'en_IN',
     url: 'https://www.ecreate.in',
     title: 'Ecreation IT Solution | Website Design, Custom ERP & Digital Growth',
     description:

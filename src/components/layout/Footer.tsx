@@ -7,6 +7,10 @@ import { Logo } from '@/components/common/Logo';
 export const Footer = () => {
   const companyLinks = [
     { label: 'About Ecreation', href: '/about' },
+    { label: 'Custom ERP Software India', href: '/solutions/custom-erp-software-india' },
+    { label: 'RWA Society Dashboard', href: '/solutions/rwa-society-management-software' },
+    { label: 'School ERP Delhi-NCR', href: '/solutions/school-erp-software-delhi-ncr' },
+    { label: 'Website Design Noida', href: '/solutions/website-design-company-noida' },
     { label: 'Case Studies & Portfolio', href: '/projects' },
     { label: 'FAQs & Help Center', href: '/faq' },
     { label: 'Terms & Conditions', href: '/terms' },

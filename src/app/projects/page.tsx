@@ -4,16 +4,32 @@ import Link from 'next/link';
 import { ArrowRight, ShieldCheck, Sparkles, Award, Layers } from 'lucide-react';
 import { PROJECTS_DATA } from '@/lib/data/seedData';
 import { Button } from '@/components/ui/button';
+import { SchemaMarkup } from '@/components/seo/SchemaMarkup';
 import ProjectsClient from './ProjectsClient';
 
 export const metadata: Metadata = {
   title: 'Client Portfolio & Proven Case Studies | Ecreation IT Solution',
-  description: 'Explore verified production case studies delivered by Ecreation IT Solution: Study Tracker Lockon, NSFS Education ERP, Duragrit QR ERP, Insurance Tracker, Social Video App, and 50+ Games Suite.',
+  description: 'Explore verified production case studies delivered by Ecreation IT Solution: RWA Financial Dashboard, Study Tracker Lockon, NSFS Education ERP, Duragrit QR ERP, Insurance Tracker, Social Video App, and 50+ Games Suite.',
+  alternates: { canonical: '/projects' },
+  openGraph: {
+    title: 'Client Portfolio & Proven Case Studies | Ecreation IT Solution',
+    description: 'Verified production software, custom ERPs, RWA portals, and mobile apps engineered by Ecreation IT Solution.',
+    url: '/projects'
+  }
 };
 
 export default function ProjectsPage() {
   return (
     <div className="pt-32 sm:pt-36 pb-20 sm:pb-28 bg-[#FAF8F5] dark:bg-stone-950">
+      <SchemaMarkup
+        type="Breadcrumb"
+        data={{
+          items: [
+            { name: 'Home', path: '/' },
+            { name: 'Projects & Case Studies', path: '/projects' }
+          ]
+        }}
+      />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12 sm:space-y-16">
         {/* Header Hero */}
         <div className="text-center max-w-3xl mx-auto space-y-4">

@@ -7,7 +7,13 @@ import { SchemaMarkup } from '@/components/seo/SchemaMarkup';
 
 export const metadata: Metadata = {
   title: 'FAQs & Help Center | Ecreation IT Solution',
-  description: 'Frequently asked questions about Website Design, Custom ERP Software, Pricing, 25% Special Offer, Delivery Timelines, and 1-Year Free Support.'
+  description: 'Frequently asked questions about Website Design, Custom ERP Software, Pricing, 25% Special Offer, Delivery Timelines, and 1-Year Free Support.',
+  alternates: { canonical: '/faq' },
+  openGraph: {
+    title: 'FAQs & Help Center | Ecreation IT Solution',
+    description: 'Answers about website costs, custom ERP timelines, source code ownership, data migration, and support SLAs.',
+    url: '/faq'
+  }
 };
 
 export default function FaqPage() {
@@ -41,6 +47,15 @@ export default function FaqPage() {
   return (
     <div className="pt-32 sm:pt-36 pb-24 bg-[#FAF8F5] dark:bg-stone-950">
       <SchemaMarkup type="FAQ" data={{ items: faqs }} />
+      <SchemaMarkup
+        type="Breadcrumb"
+        data={{
+          items: [
+            { name: 'Home', path: '/' },
+            { name: 'FAQs', path: '/faq' }
+          ]
+        }}
+      />
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
         {/* Header Card */}
         <div className="subsection-bordered-card rounded-3xl bg-gradient-to-r from-[#E3F1EB] via-[#EFF4EC] to-[#F5EFE0] p-7 sm:p-10 space-y-3">

@@ -2,6 +2,7 @@ import React from 'react';
 import { Metadata } from 'next';
 import { BookOpen, Sparkles, ShieldCheck, Layers } from 'lucide-react';
 import { getSeedManagedBlogs, getScheduledAutoBlogs } from '@/lib/blog/blogEngine';
+import { SchemaMarkup } from '@/components/seo/SchemaMarkup';
 import BlogListClient from './BlogListClient';
 
 export const metadata: Metadata = {
@@ -14,7 +15,14 @@ export const metadata: Metadata = {
     'AI workflow automation guide',
     'custom software engineering insights',
     'Ecreation IT Solution blog'
-  ]
+  ],
+  alternates: { canonical: '/blog' },
+  openGraph: {
+    title: 'Engineering Blogs, ERP Guides & SEO Insights | Ecreation IT Solution',
+    description:
+      'Actionable architecture guides on custom ERP automation, Next.js SEO, AI workflows, and cloud engineering.',
+    url: '/blog'
+  }
 };
 
 export default function BlogPage() {
@@ -25,6 +33,15 @@ export default function BlogPage() {
 
   return (
     <div className="pt-32 sm:pt-36 pb-24 bg-[#FAF8F5] dark:bg-stone-950">
+      <SchemaMarkup
+        type="Breadcrumb"
+        data={{
+          items: [
+            { name: 'Home', path: '/' },
+            { name: 'Blogs & Insights', path: '/blog' }
+          ]
+        }}
+      />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10 sm:space-y-12">
         {/* Luxury Magazine Hero Banner Card (Option 3 Warm Sage-Cream & 24K Gold) */}
         <div className="subsection-bordered-card rounded-3xl bg-gradient-to-r from-[#E3F1EB] via-[#EFF4EC] to-[#F5EFE0] p-7 sm:p-10 lg:p-12 text-center space-y-5 shadow-sm">
