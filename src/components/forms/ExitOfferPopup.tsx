@@ -38,7 +38,6 @@ export const ExitOfferPopup = () => {
   const nextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pageLoadedAtRef = useRef<number>(0);
   const isOpenRef = useRef(false);
-  const hasShownExitRef = useRef(false);
   const hasConvertedRef = useRef(false);
 
   const isSuppressedRoute =
@@ -111,39 +110,43 @@ export const ExitOfferPopup = () => {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  // Calm, non-intrusive schedule: 1st at 2 minutes (120s), 2nd & final at 8 minutes (480s) after dismiss
-  const PROGRESSIVE_DELAYS_MS = [120000, 480000];
-  const SESSION_DISMISS_KEY = 'ecreation_offer_dismiss_count';
+  // Open ONLY ONCE per visitor when they first open the website (persisted in localStorage + sessionStorage fallback)
+  const ONE_TIME_OFFER_KEY = 'ecreation_offer_popup_shown_once_v1';
+  const INITIAL_SHOW_DELAY_MS = 5000;
 
-  const scheduleNextPopup = (stepIndex: number) => {
-    if (nextTimerRef.current) {
-      clearTimeout(nextTimerRef.current);
-      nextTimerRef.current = null;
+  const markOfferShownOnce = () => {
+    try {
+      localStorage.setItem(ONE_TIME_OFFER_KEY, '1');
+    } catch {
+      // ignore storage quota errors
     }
-    if (hasConvertedRef.current || stepIndex >= PROGRESSIVE_DELAYS_MS.length) return;
+    try {
+      sessionStorage.setItem(ONE_TIME_OFFER_KEY, '1');
+    } catch {
+      // ignore
+    }
+  };
 
-    nextTimerRef.current = setTimeout(() => {
-      if (!hasConvertedRef.current && !isOpenRef.current) {
-        popupStepRef.current = stepIndex + 1;
-        setSubmittedRef(null);
-        setErrorMsg(null);
-        setPopupMode('engaged_idle');
-        setIsOpen(true);
-      }
-    }, PROGRESSIVE_DELAYS_MS[stepIndex]);
+  const hasAlreadyShownOnce = (): boolean => {
+    try {
+      if (localStorage.getItem(ONE_TIME_OFFER_KEY) === '1') return true;
+    } catch {
+      // ignore
+    }
+    try {
+      if (sessionStorage.getItem(ONE_TIME_OFFER_KEY) === '1') return true;
+    } catch {
+      // ignore
+    }
+    return false;
   };
 
   const handleClosePopup = () => {
     setIsOpen(false);
-    try {
-      const prev = Number(sessionStorage.getItem(SESSION_DISMISS_KEY) || '0');
-      sessionStorage.setItem(SESSION_DISMISS_KEY, String(prev + 1));
-    } catch {
-      // ignore
-    }
-    // Schedule at most 1 more gentle reminder after 8 minutes
-    if (!hasConvertedRef.current && popupStepRef.current < PROGRESSIVE_DELAYS_MS.length) {
-      scheduleNextPopup(popupStepRef.current);
+    markOfferShownOnce();
+    if (nextTimerRef.current) {
+      clearTimeout(nextTimerRef.current);
+      nextTimerRef.current = null;
     }
   };
 
@@ -151,21 +154,10 @@ export const ExitOfferPopup = () => {
     if (isSuppressedRoute) return;
 
     pageLoadedAtRef.current = Date.now();
-    let dismissedCount = 0;
-    try {
-      dismissedCount = Number(sessionStorage.getItem(SESSION_DISMISS_KEY) || '0');
-    } catch {
-      dismissedCount = 0;
-    }
-    popupStepRef.current = dismissedCount;
 
     const handleGlobalEnquirySubmitted = () => {
       hasConvertedRef.current = true;
-      try {
-        sessionStorage.setItem(SESSION_DISMISS_KEY, '99');
-      } catch {
-        // ignore
-      }
+      markOfferShownOnce();
       if (nextTimerRef.current) {
         clearTimeout(nextTimerRef.current);
         nextTimerRef.current = null;
@@ -173,23 +165,19 @@ export const ExitOfferPopup = () => {
     };
     window.addEventListener('ecreation-enquiry-submitted', handleGlobalEnquirySubmitted);
 
-    // Only schedule if visitor has not already dismissed twice in this session
-    if (dismissedCount < PROGRESSIVE_DELAYS_MS.length) {
-      scheduleNextPopup(dismissedCount);
+    // Trigger automatically ONLY once on the user's first visit to the website
+    if (!hasAlreadyShownOnce() && !hasConvertedRef.current) {
+      nextTimerRef.current = setTimeout(() => {
+        if (!hasAlreadyShownOnce() && !hasConvertedRef.current && !isOpenRef.current) {
+          markOfferShownOnce();
+          popupStepRef.current = 1;
+          setSubmittedRef(null);
+          setErrorMsg(null);
+          setPopupMode('engaged_idle');
+          setIsOpen(true);
+        }
+      }, INITIAL_SHOW_DELAY_MS);
     }
-
-    // Gentle Exit-Intent Detection (only after 3 minutes on page & only if not yet dismissed)
-    const handleMouseLeave = (e: MouseEvent) => {
-      if (hasConvertedRef.current || isOpenRef.current || popupStepRef.current > 0) return;
-      if (Date.now() - pageLoadedAtRef.current < 180000) return;
-      if (e.clientY <= 12 && !hasShownExitRef.current) {
-        hasShownExitRef.current = true;
-        setSubmittedRef(null);
-        setErrorMsg(null);
-        setPopupMode('exit');
-        setIsOpen(true);
-      }
-    };
 
     const handleCustomOpen = (e: Event) => {
       const customEvent = e as CustomEvent<{ mode?: PopupMode }>;
@@ -199,12 +187,10 @@ export const ExitOfferPopup = () => {
       setIsOpen(true);
     };
 
-    document.addEventListener('mouseleave', handleMouseLeave);
     window.addEventListener('open-offer-popup', handleCustomOpen);
 
     return () => {
       if (nextTimerRef.current) clearTimeout(nextTimerRef.current);
-      document.removeEventListener('mouseleave', handleMouseLeave);
       window.removeEventListener('open-offer-popup', handleCustomOpen);
       window.removeEventListener('ecreation-enquiry-submitted', handleGlobalEnquirySubmitted);
     };

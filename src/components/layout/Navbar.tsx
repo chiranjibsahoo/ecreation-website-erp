@@ -53,6 +53,8 @@ export const Navbar = () => {
       setIsAdminLoggedIn(auth === 'authenticated');
     };
     checkAuth();
+    setServicesOpen(false);
+    setMobileOpen(false);
     window.addEventListener('storage', checkAuth);
     return () => window.removeEventListener('storage', checkAuth);
   }, [pathname]);
@@ -126,7 +128,7 @@ export const Navbar = () => {
   };
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-50 transition-all duration-300">
+    <header className="fixed top-0 left-0 right-0 z-[60] pointer-events-auto transition-all duration-300">
       {/* Top 3px 24K Royal Gold Crown Line */}
       <div className="h-[3px] w-full bg-gradient-to-r from-amber-600 via-yellow-400 to-amber-600" />
 
@@ -169,26 +171,35 @@ export const Navbar = () => {
 
             {/* 2. Services (With Visual Studio Mega-Dropdown) */}
             <div
-              className="relative"
+              className="relative flex items-center gap-0.5"
               onMouseEnter={() => setServicesOpen(true)}
               onMouseLeave={() => setServicesOpen(false)}
             >
               <Link
                 href="/services"
-                className={`nav-item-clean inline-flex items-center gap-1.5 group ${
+                onClick={() => setServicesOpen(false)}
+                className={`nav-item-clean group ${
                   pathname.startsWith('/services') || servicesOpen
                     ? 'is-active text-stone-950 dark:text-white font-extrabold'
                     : 'text-stone-700 dark:text-stone-300 font-semibold hover:text-stone-950 dark:hover:text-amber-400'
                 }`}
               >
                 <span>Services</span>
+                <span className="nav-indicator-line" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setServicesOpen((v) => !v)}
+                aria-label="Toggle Services dropdown"
+                aria-expanded={servicesOpen}
+                className="p-1 rounded-md text-amber-600 hover:bg-amber-100/60 transition-colors cursor-pointer"
+              >
                 <ChevronDown
-                  className={`w-4 h-4 text-amber-600 transition-transform duration-200 ${
+                  className={`w-4 h-4 transition-transform duration-200 ${
                     servicesOpen ? 'rotate-180' : ''
                   }`}
                 />
-                <span className="nav-indicator-line" />
-              </Link>
+              </button>
 
               {/* Visual Mega Dropdown Panel */}
               {servicesOpen && (
@@ -283,7 +294,7 @@ export const Navbar = () => {
           </nav>
 
           {/* Right: Direct Email + Search + Login/Logout + Get Free Quote */}
-          <div className="hidden md:flex items-center gap-2.5 shrink-0">
+          <div className="hidden lg:flex items-center gap-2.5 shrink-0">
             <a
               href="mailto:contact@ecreate.in"
               className="hidden xl:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/80 dark:bg-stone-900 border border-amber-500/30 hover:border-amber-500 text-xs font-mono font-bold text-stone-800 dark:text-stone-200 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md shadow-2xs"
@@ -293,6 +304,7 @@ export const Navbar = () => {
             </a>
 
             <button
+              type="button"
               onClick={() => setCommandOpen(true)}
               className="h-10 w-10 rounded-xl border border-amber-500/30 bg-white/80 dark:bg-stone-900 flex items-center justify-center text-stone-700 dark:text-stone-300 hover:text-amber-700 hover:border-amber-500 transition-all duration-300 hover:scale-110 hover:-rotate-6 hover:shadow-md cursor-pointer shadow-2xs"
               aria-label="Open command palette search"
@@ -304,18 +316,16 @@ export const Navbar = () => {
             {isAdminLoggedIn ? (
               <div className="flex items-center gap-2">
                 {!pathname.startsWith('/admin') && (
-                  <Link href="/admin">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="text-xs font-bold text-stone-900 bg-amber-400/25 border-amber-500/50 hover:bg-amber-400/40 rounded-xl h-10 px-3"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5 mr-1.5 text-amber-700" />
-                      Admin
-                    </Button>
+                  <Link
+                    href="/admin"
+                    className="inline-flex items-center text-xs font-bold text-stone-900 bg-amber-400/25 border border-amber-500/50 hover:bg-amber-400/40 rounded-xl h-10 px-3 transition-colors"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 mr-1.5 text-amber-700" />
+                    Admin
                   </Link>
                 )}
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
                   onClick={handleHeaderLogout}
@@ -326,34 +336,30 @@ export const Navbar = () => {
                 </Button>
               </div>
             ) : (
-              <Link href="/login">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="text-xs font-extrabold text-stone-800 dark:text-stone-200 bg-white/85 dark:bg-stone-900 border-amber-500/35 hover:bg-amber-50 hover:border-amber-500 rounded-xl h-10 px-3.5 shadow-2xs transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md"
-                >
-                  <LogIn className="w-3.5 h-3.5 mr-1.5 text-amber-600" />
-                  Login
-                </Button>
+              <Link
+                href="/login"
+                className="inline-flex items-center text-xs font-extrabold text-stone-800 dark:text-stone-200 bg-white/85 dark:bg-stone-900 border border-amber-500/35 hover:bg-amber-50 hover:border-amber-500 rounded-xl h-10 px-3.5 shadow-2xs transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md"
+              >
+                <LogIn className="w-3.5 h-3.5 mr-1.5 text-amber-600" />
+                Login
               </Link>
             )}
 
-            <Link href="/contact#enquiry">
-              <Button
-                size="sm"
-                className="group bg-stone-950 hover:bg-stone-900 text-white font-black text-xs sm:text-sm px-5 h-10 rounded-xl shadow-lg shadow-stone-950/15 border border-amber-500/60 transition-all duration-300 hover:scale-[1.04] hover:-translate-y-0.5 hover:shadow-xl hover:shadow-amber-500/30"
-                aria-label="Redirect to Project Enquiry Page"
-              >
-                <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse mr-2 inline-block shrink-0" />
-                <span>Get Free Quote</span>
-                <ArrowUpRight className="w-4 h-4 ml-1 text-amber-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-              </Button>
+            <Link
+              href="/contact#enquiry"
+              aria-label="Redirect to Project Enquiry Page"
+              className="group inline-flex items-center bg-stone-950 hover:bg-stone-900 text-white font-black text-xs sm:text-sm px-5 h-10 rounded-xl shadow-lg shadow-stone-950/15 border border-amber-500/60 transition-all duration-300 hover:scale-[1.04] hover:-translate-y-0.5 hover:shadow-xl hover:shadow-amber-500/30"
+            >
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse mr-2 inline-block shrink-0" />
+              <span>Get Free Quote</span>
+              <ArrowUpRight className="w-4 h-4 ml-1 text-amber-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
             </Link>
           </div>
 
-          {/* Mobile Controls — Compact Search + Arrow Dropdown Menu Trigger (Zero Word Clipping) */}
+          {/* Mobile & Tablet Controls — Compact Search + Arrow Dropdown Menu Trigger (Zero Word Clipping) */}
           <div className="flex lg:hidden items-center gap-1.5 sm:gap-2 shrink-0">
             <button
+              type="button"
               onClick={() => setCommandOpen(true)}
               className="h-9 w-9 rounded-xl border border-amber-500/35 bg-white flex items-center justify-center text-stone-700 cursor-pointer"
               aria-label="Open search palette"
@@ -361,13 +367,11 @@ export const Navbar = () => {
               <Search className="h-4 w-4 text-amber-600" />
             </button>
 
-            <Link href="/contact#enquiry" className="hidden sm:inline-flex md:hidden">
-              <Button
-                size="sm"
-                className="bg-stone-950 text-white border border-amber-500/50 font-bold rounded-xl px-3 h-9 text-xs"
-              >
-                Free Quote
-              </Button>
+            <Link
+              href="/contact#enquiry"
+              className="hidden sm:inline-flex lg:hidden items-center justify-center bg-stone-950 text-white border border-amber-500/50 font-bold rounded-xl px-3.5 h-9 text-xs hover:bg-stone-900 transition-colors"
+            >
+              Free Quote
             </Link>
 
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
@@ -515,12 +519,10 @@ export const Navbar = () => {
                   <Link
                     href="/contact#enquiry"
                     onClick={() => setMobileOpen(false)}
-                    className="w-full block"
+                    className="w-full inline-flex items-center justify-center gap-2 bg-stone-950 hover:bg-stone-900 text-white border border-amber-500/50 rounded-xl py-3.5 font-black text-sm transition-colors"
                   >
-                    <Button className="w-full bg-stone-950 hover:bg-stone-900 text-white border border-amber-500/50 rounded-xl py-5 font-black text-sm flex items-center justify-center gap-2">
-                      <span>Get Free Project Quote</span>
-                      <Send className="w-4 h-4 ml-1 text-amber-400" />
-                    </Button>
+                    <span>Get Free Project Quote</span>
+                    <Send className="w-4 h-4 ml-1 text-amber-400" />
                   </Link>
                 </div>
               </SheetContent>
