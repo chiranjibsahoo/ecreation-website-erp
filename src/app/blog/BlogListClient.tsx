@@ -12,9 +12,12 @@ import {
   Calendar,
   Sparkles,
   BookOpen,
-  ArrowUpRight
+  ArrowUpRight,
+  Radio,
+  ExternalLink
 } from 'lucide-react';
 import { ManagedBlogPost, resolveBlogCoverImage } from '@/lib/blog/blogMedia';
+import type { TrendingTechItem } from '@/lib/blog/trendingTech';
 import { CardHover } from '@/components/animations/CardHover';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -25,17 +28,29 @@ interface BlogListClientProps {
 
 export default function BlogListClient({ initialPosts }: BlogListClientProps) {
   const [posts, setPosts] = useState<ManagedBlogPost[]>(initialPosts);
+  const [trendingNews, setTrendingNews] = useState<TrendingTechItem[]>([]);
+  const [newsLive, setNewsLive] = useState(false);
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState('All');
   const [activeTag, setActiveTag] = useState<string | null>(null);
 
-  // Live refresh published blogs from API so newly auto-published / manual blogs appear immediately
+  // Live refresh published blogs & trending engineering news pulse
   useEffect(() => {
     fetch('/api/blogs', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data?.posts && Array.isArray(data.posts) && data.posts.length > 0) {
           setPosts(data.posts);
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/trending-tech')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.items && Array.isArray(data.items)) {
+          setTrendingNews(data.items);
+          setNewsLive(Boolean(data.liveFetched));
         }
       })
       .catch(() => {});
@@ -78,6 +93,74 @@ export default function BlogListClient({ initialPosts }: BlogListClientProps) {
 
   return (
     <div className="space-y-12">
+      {/* Live Trending Tech News Mapped to Website Sections */}
+      {trendingNews.length > 0 && (
+        <section
+          aria-label="Live Trending Tech & Industry Radar"
+          className="subsection-bordered-card rounded-3xl bg-gradient-to-r from-[#E3F1EB]/85 via-[#EFF4EC]/85 to-[#F5EFE0]/85 p-5 sm:p-7 space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-950 text-amber-300 text-[10px] font-mono font-bold uppercase tracking-wider">
+                <Radio className="w-3 h-3 text-emerald-400 animate-pulse" />
+                {newsLive ? 'Live Tech Radar' : 'Industry Radar'}
+              </span>
+              <h2 className="text-sm sm:text-base font-black text-stone-950">
+                Trending Tech News Mapped to Our Engineering Services
+              </h2>
+            </div>
+            <Link
+              href="/disclaimer"
+              className="text-[11px] font-semibold text-stone-600 hover:text-amber-800 underline underline-offset-2"
+            >
+              Editorial &amp; Source Attribution
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {trendingNews.slice(0, 6).map((news) => (
+              <div
+                key={news.id}
+                className="subsection-bordered-item rounded-2xl bg-white/95 p-4 flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-500/30">
+                      {news.domain}
+                    </span>
+                    <span className="text-[10px] font-mono text-stone-500">
+                      {news.source} · {news.publishedAt}
+                    </span>
+                  </div>
+                  <a
+                    href={news.url}
+                    target="_blank"
+                    rel="noopener noreferrer nofollow"
+                    className="group/ext inline-flex items-start gap-1 text-xs sm:text-sm font-black text-stone-950 hover:text-amber-700 leading-snug"
+                  >
+                    <span>{news.title}</span>
+                    <ExternalLink className="w-3 h-3 shrink-0 mt-1 text-stone-400 group-hover/ext:text-amber-600" />
+                  </a>
+                  <p className="text-[11px] text-stone-600 leading-relaxed">
+                    {news.takeaway}
+                  </p>
+                </div>
+
+                <div className="pt-2 border-t border-stone-100 flex items-center justify-between">
+                  <Link
+                    href={news.relatedServiceHref}
+                    className="text-[11px] font-bold text-emerald-800 hover:text-amber-700 inline-flex items-center gap-1"
+                  >
+                    <span>Our Solution: {news.relatedServiceLabel}</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Luxury Filter & Search Bar */}
       <div className="subsection-bordered-card bg-white/95 dark:bg-stone-900/95 backdrop-blur-md rounded-3xl p-5 sm:p-6 space-y-4 shadow-sm">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">

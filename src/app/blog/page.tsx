@@ -27,7 +27,7 @@ export const metadata: Metadata = {
 
 export default function BlogPage() {
   const initialPosts = [
-    ...getScheduledAutoBlogs(3, new Date('2026-12-28T12:00:00.000Z')),
+    ...getScheduledAutoBlogs(3, new Date('2026-12-29T12:00:00.000Z')),
     ...getSeedManagedBlogs()
   ];
 

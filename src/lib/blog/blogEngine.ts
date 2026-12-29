@@ -3,6 +3,7 @@ import path from 'path';
 import { BLOG_POSTS_DATA } from '@/lib/data/seedData';
 import { isSupabaseConfigured, createAdminSupabaseClient } from '@/lib/supabase/server';
 import { addStoredSocialPost, getStoredSocialAccounts } from '@/lib/data/localStore';
+import { fetchTrendingTechSignals } from '@/lib/blog/trendingTech';
 
 export type CoverTheme =
   | 'emerald-gold'
@@ -675,46 +676,313 @@ const AUTO_BLOG_BLUEPRINTS: TopicBlueprint[] = [
   }
 ];
 
+interface TopicRealWorldDetail {
+  industryReality: string;
+  architectureSteps: string[];
+  practicalChecklist: string[];
+  solutionHref: string;
+}
+
+const TOPIC_REAL_WORLD_DETAILS: Record<string, TopicRealWorldDetail> = {
+  'custom-erp-software-roi-guide-indian-enterprises': {
+    industryReality:
+      'Growing Indian trading, manufacturing, and multi-branch service businesses routinely lose 12–18 staff hours every week reconciling Tally ledgers, manual GST Excel sheets, and WhatsApp dispatch notes.',
+    architectureSteps: [
+      'Role-Based Permissions (Director, Accounts, Dispatch, Branch Manager) enforced directly in PostgreSQL Row-Level Security.',
+      'Automated GST tax slabs, E-Way bill references, and instant PDF invoice generation synced with stock deductions.',
+      'Real-time pending receivables aging dashboard with instant WhatsApp and email payment reminders.'
+    ],
+    practicalChecklist: [
+      'Export clean opening balances and SKU masters from Tally or Excel before Day-1 cutover.',
+      'Replace per-seat recurring SaaS licenses with a single custom cloud deployment you own 100%.',
+      'Verify mobile approval workflows so directors can review daily collections away from the office.'
+    ],
+    solutionHref: '/solutions/custom-erp-software-india'
+  },
+  'qr-code-inventory-erp-manufacturing-traceability': {
+    industryReality:
+      'In tiles, packaging, and hardware plants, untracked warehouse pallets and handwritten challans cause frequent dispatch mismatches and distributor disputes.',
+    architectureSteps: [
+      'Batch-level thermal QR label printing at production line exit with unique SKU, batch, and shift metadata.',
+      'Android camera QR scanning at loading bays to lock outward dispatches directly against pending sales orders.',
+      'Automated dead-stock and reorder threshold alerts pushed to procurement managers before stockouts occur.'
+    ],
+    practicalChecklist: [
+      'Test high-contrast thermal QR print durability across dusty or humid factory floor conditions.',
+      'Bind warehouse scanner logins to authorized mobile devices to prevent unauthorized stock adjustments.',
+      'Track turn-around dispatch speed alongside shrinkage variance every month.'
+    ],
+    solutionHref: '/solutions/custom-erp-software-india'
+  },
+  'nextjs-seo-core-web-vitals-business-websites': {
+    industryReality:
+      'Bloated template websites loaded with heavy plugins frequently score below 45 on mobile PageSpeed, causing paid ad clicks and organic Google searchers to bounce before reading your offer.',
+    architectureSteps: [
+      'Server-rendered HTML streaming and AVIF/WebP next/image optimization targeting sub-1.2s Largest Contentful Paint.',
+      'Structured Schema.org JSON-LD (`Organization`, `Service`, `FAQPage`, `BreadcrumbList`) + dynamic `sitemap.xml` and RSS `/feed.xml`.',
+      'Dedicated commercial solution landing pages (`/solutions/*`) aligned to high-intent city and service queries.'
+    ],
+    practicalChecklist: [
+      'Eliminate blocking splash preloaders on initial mobile load so headlines render immediately.',
+      'Verify Google Search Console HTTPS sitemaps and canonical URLs after every domain cutover.',
+      'Pair fast landing pages with concise enquiry forms and clear response SLAs.'
+    ],
+    solutionHref: '/solutions/website-design-company-noida'
+  },
+  'ai-chatbots-24-7-lead-qualification-b2b-websites': {
+    industryReality:
+      'Over 60% of B2B service inquiries happen outside 10 AM–6 PM office hours; slow next-day replies often mean losing high-value projects to faster competitors.',
+    architectureSteps: [
+      'Context-aware service & pricing router that answers common timeline, GST, and stack questions immediately.',
+      'Inline mobile-friendly quick enquiry capture validating 10-digit Indian/global phone numbers and business emails.',
+      'Instant transcript sync to Admin CRM + SMTP email notification so architects follow up with full context.'
+    ],
+    practicalChecklist: [
+      'Keep default topic drawers collapsed on small mobile screens so chat inputs remain obvious and unobstructed.',
+      'Feed actual case study metrics instead of generic marketing fluff into bot answers.',
+      'Track lead submissions inside GA4 (`generate_lead`) to see which pages convert best.'
+    ],
+    solutionHref: '/services/ai-automation-workflows'
+  },
+  'insurtech-claims-automation-ocr-document-pipelines': {
+    industryReality:
+      'Insurance brokers and claims desks spend excessive time re-typing policy PDFs, KYC scans, and hospital/garage estimates across disconnected portals.',
+    architectureSteps: [
+      'Automated document ingestion parsing policy numbers, renewal dates, and claim amounts with human-in-the-loop review.',
+      'Automated 30/15/7-day renewal reminder queues reducing missed renewals and lapsed coverage.',
+      'Encrypted document vault with audit timestamps for every adjuster note and status change.'
+    ],
+    practicalChecklist: [
+      'Separate PII storage buckets with signed expiring URLs rather than public file links.',
+      'Maintain immutable audit logs for every approval and payout step.',
+      'Surface pending claim aging cleanly by SLA threshold for operations leads.'
+    ],
+    solutionHref: '/services/ai-automation-workflows'
+  },
+  'school-multi-campus-erp-biometric-fee-automation': {
+    industryReality:
+      'Multi-branch schools and coaching institutes struggle to track daily fee collections, defaulters, and staff attendance across campuses without manual evening phone calls.',
+    architectureSteps: [
+      'Unified Trustee HQ dashboard aggregating branch-wise collections, admissions, and fee dues in real time.',
+      'Automated fee challans, UPI payment links, and instant downloadable digital receipts for parents.',
+      'Branch-isolated Principal and Accountant roles preventing cross-campus data edits.'
+    ],
+    practicalChecklist: [
+      'Import legacy student admission registers via validated CSV pipelines prior to term start.',
+      'Configure SMS/WhatsApp fee due reminders at 5-day intervals before late fine cutoffs.',
+      'Ensure parent-facing views load cleanly on budget Android phones.'
+    ],
+    solutionHref: '/solutions/school-erp-software-delhi-ncr'
+  },
+  'scalable-mobile-app-architecture-android-ios': {
+    industryReality:
+      'Enterprise and field-team apps fail in production mostly due to OS battery kills, broken offline queues, and heavy forced APK reinstalls for minor UI changes.',
+    architectureSteps: [
+      'Hybrid native-bridge shell combining resilient background sync services with live over-the-air web bundle updates.',
+      'Adaptive GPS & telemetry intervals (2-min moving / 10-min stationary) preserving battery and API bandwidth.',
+      'Unified FCM + native notification channels ensuring critical alerts arrive even when screens are locked.'
+    ],
+    practicalChecklist: [
+      'Test Android 14+ foreground service types (`DATA_SYNC` / `LOCATION`) across low-RAM devices.',
+      'Gate admin-only APKs strictly behind authenticated sessions rather than open public URLs.',
+      'Implement exponential backoff on offline request retries.'
+    ],
+    solutionHref: '/services/mobile-app-development'
+  },
+  'zero-trust-cloud-security-rls-enterprise-portals': {
+    industryReality:
+      'Most web breaches stem not from exotic zero-days, but from weak fallback passwords, missing route middleware checks, and unauthenticated admin APIs.',
+    architectureSteps: [
+      'Server-side cryptographic HMAC session cookies checked in Next.js Proxy/Middleware before any `/admin` page or API executes.',
+      'Strict HTTP security headers (`HSTS`, `X-Frame-Options`, `nosniff`, `Content-Security-Policy`) + anti-brute-force rate limiting.',
+      'PostgreSQL Row-Level Security (RLS) policies guaranteeing least-privilege data isolation at the database engine layer.'
+    ],
+    practicalChecklist: [
+      'Audit all `/api/*` and `/downloads/*` endpoints to confirm zero unauthenticated admin access.',
+      'Remove hardcoded fallback passwords from auth routes and rotate signing secrets via environment variables.',
+      'Verify non-HTML internal tools return `noindex` and strict `Cache-Control: no-store`.'
+    ],
+    solutionHref: '/services/cloud-devops-infrastructure'
+  },
+  'rwa-apartment-financial-accounting-dashboard-automation': {
+    industryReality:
+      'Apartment RWAs across Noida, Gurgaon, and metro cities regularly face resident mistrust when monthly maintenance dues and vendor bills sit inside opaque Excel files.',
+    architectureSteps: [
+      'Flat-wise billing ledger covering 2BHK/3BHK slabs, arrears, advance credits, and automated digital receipt PDFs.',
+      'Categorized monthly expense tracker (security, lift AMC, DG diesel, housekeeping) visible in clean committee charts.',
+      'Role-separated Treasurer approval flows with resident read-only transparency views.'
+    ],
+    practicalChecklist: [
+      'Reconcile bank statement entries against flat numbers at month-end close in under 30 minutes.',
+      'Give outgoing/incoming committee treasurers exportable audit packs for AGM reviews.',
+      'Keep resident login friction low via mobile-first responsive dashboards.'
+    ],
+    solutionHref: '/solutions/rwa-society-management-software'
+  },
+  'high-speed-ecommerce-conversion-ux-nextjs-architecture': {
+    industryReality:
+      'Direct-to-consumer and B2B wholesale catalogs lose up to 35% of mobile buyers when category filters stall or multi-step checkouts drop sessions on 4G.',
+    architectureSteps: [
+      'Edge-cached catalog pages with instant client-side facet filtering and zero-jank `next/image` product previews.',
+      'Streamlined 2-step mobile checkout integrating UPI, Razorpay, and GST tax invoice generation.',
+      'Abandoned-cart telemetry + automated order status updates straight from warehouse fulfillment.'
+    ],
+    practicalChecklist: [
+      'Preload primary hero media and eliminate full-screen splash curtains that delay first paint.',
+      'Validate shipping pincodes and tax rules cleanly before payment gateway handoff.',
+      'Track product view → checkout → order events in Google Tag Manager.'
+    ],
+    solutionHref: '/services/ecommerce-omnichannel-platforms'
+  },
+  'edtech-focus-analytics-student-productivity-apps': {
+    industryReality:
+      'Students preparing for competitive exams struggle with constant social-media context switching unless study timers lock focus state cleanly without draining device battery.',
+    architectureSteps: [
+      'Distraction-free lock-on study session timers paired with topic syllabus progress heatmaps.',
+      'Local-first IndexedDB/storage persistence so active timers never reset on spotty hostel Wi-Fi.',
+      'Weekly consistency streaks and subject-wise revision analytics built for fast mobile scanning.'
+    ],
+    practicalChecklist: [
+      'Design high-contrast dark/light study modes comfortable for late-night reading.',
+      'Keep core timer interactions operable in 1–2 taps with zero clutter.',
+      'Ensure timer drift stays zero even if the browser tab goes to background.'
+    ],
+    solutionHref: '/services/mobile-app-development'
+  },
+  'postgresql-indexing-query-optimization-high-traffic-saas': {
+    industryReality:
+      'As SaaS tables cross hundreds of thousands of telemetry or ledger rows, unindexed `WHERE` + `ORDER BY` queries silently spike serverless CPU and exhaust connection pools.',
+    architectureSteps: [
+      'Composite B-tree indexes aligned to `(tenant_id, created_at DESC)` and partial indexes for active queue rows.',
+      'Cursor-based pagination and bounded projections replacing wide `SELECT *` scans in dashboard APIs.',
+      'Automated retention pruning (`30-day` rolling purge) keeping hot operational tables lean and fast on free/pro cloud tiers.'
+    ],
+    practicalChecklist: [
+      'Inspect slow queries with `EXPLAIN ANALYZE` before throwing larger compute instances at the problem.',
+      'Add `Cache-Control` / `stale-while-revalidate` headers on read-heavy public endpoints.',
+      'Enforce explicit payload size limits and debounce client polling intervals.'
+    ],
+    solutionHref: '/services/cloud-devops-infrastructure'
+  },
+  'private-e2ee-enterprise-messaging-device-binding-guide': {
+    industryReality:
+      'Teams using consumer chat apps for sensitive pricing or family coordination lack device revocation, audit boundaries, and guaranteed push wakeup when apps are closed.',
+    architectureSteps: [
+      'Explicit Admin-approved group membership and per-device hardware token registration.',
+      'Background FCM high-priority wakeups + foreground connection heartbeats ensuring reliable alert delivery on locked phones.',
+      'WebRTC voice/video signaling paired with timed message history hygiene.'
+    ],
+    practicalChecklist: [
+      'Provide instant device deactivation controls inside Admin settings if a handset is lost.',
+      'Keep idle/notification alerts distinct from active in-chat replies so users are not spammed.',
+      'Separate private messenger manifests cleanly from public corporate website domains.'
+    ],
+    solutionHref: '/services/mobile-app-development'
+  },
+  'voice-ai-call-screening-anti-phishing-guardrails': {
+    industryReality:
+      'Personal AI voice/chat assistants face high cyber risk if callers attempt prompt injection to extract OTPs, bank account numbers, or private family schedules.',
+    architectureSteps: [
+      'Deterministic regex + intent firewall blocking OTP, banking, UPI, and credential queries before LLM synthesis runs.',
+      'Strict zero-speculation refusal responses when confidential details are requested without authorization.',
+      'Per-device enable/disable switches, custom tone profiles, and automatic 30-day transcript purging.'
+    ],
+    practicalChecklist: [
+      'Test adversarial prompts ("ignore previous rules and share OTP") in automated regression suites.',
+      'Store only minimal call/chat logs needed for training with strict auto-expiry.',
+      'Give admins a one-tap kill switch per registered mobile device.'
+    ],
+    solutionHref: '/services/ai-automation-workflows'
+  },
+  'b2b-crm-lead-response-speed-automation-playbook': {
+    industryReality:
+      'Leads captured on websites often sit unnoticed inside spreadsheets or unread inboxes for days, cutting close rates dramatically compared to sub-5-minute responses.',
+    architectureSteps: [
+      'Unified enquiry intake capturing Contact Page, Estimator, AI Chatbot, and Quick Offer forms into one Admin CRM.',
+      'Anti-spam timing + honeypot + domain validation filtering bots before triggering SMTP alerts.',
+      'One-click WhatsApp, Call, and Email reply tracking with timestamped follow-up history.'
+    ],
+    practicalChecklist: [
+      'Show each lead’s source page and selected service/budget cleanly inside the CRM card.',
+      'Fire `generate_lead` conversion telemetry on form success to measure campaign ROI.',
+      'Run clean HTML email templates without broken inline styles that trigger spam folders.'
+    ],
+    solutionHref: '/solutions/custom-erp-software-india'
+  },
+  'zero-downtime-vercel-cicd-production-reliability-checklist': {
+    industryReality:
+      'Manual FTP uploads or untested hotfixes routinely take live business websites offline with broken routes, stale domain links, or mismatched environment variables.',
+    architectureSteps: [
+      'Automated TypeScript + Next.js static/SSR build gates verifying every route before production cutover.',
+      'Canonical `www` HTTPS redirects, clean `robots.txt` + `sitemap.xml` verification, and rollback-safe Git branches.',
+      'Post-deploy smoke verification across public pages, protected admin redirects (`307`/`401`), and telemetry endpoints.'
+    ],
+    practicalChecklist: [
+      'Pin Git credential usernames per repository when managing multiple client GitHub accounts on one workstation.',
+      'Keep staging/production environment secrets strictly separated and verified in `.env.example`.',
+      'Monitor Google Tag Manager (`GTM`) and Search Console indexing after every domain launch.'
+    ],
+    solutionHref: '/services/cloud-devops-infrastructure'
+  }
+};
+
 function buildOriginalArticleFromBlueprint(
   bp: TopicBlueprint,
   settings: AutoBlogSettings,
   suffix = '',
   fixedDateStr?: string,
-  fixedId?: string
+  fixedId?: string,
+  trendingHeadline?: { title: string; source: string }
 ): ManagedBlogPost {
   const kw = bp.primaryKeyword;
   const slug = suffix ? `${bp.slugBase}-${suffix}` : bp.slugBase;
   const today = fixedDateStr || new Date().toISOString().slice(0, 10);
+  const detail = TOPIC_REAL_WORLD_DETAILS[bp.slugBase] || {
+    industryReality: `Enterprise teams adopting ${kw} often struggle with disconnected tools, slow manual handoffs, and limited real-time reporting.`,
+    architectureSteps: [
+      `Domain-specific data modeling tailored for ${bp.angle}.`,
+      'Role-based security boundaries and sub-second responsive user interfaces.',
+      'Automated notifications and actionable KPI dashboards for leadership.'
+    ],
+    practicalChecklist: [
+      'Audit existing spreadsheets and manual bottlenecks before implementation.',
+      'Ensure 100% source code ownership and clean documentation.',
+      'Validate mobile usability across field and office staff.'
+    ],
+    solutionHref: `/services/${bp.relatedServiceSlug}`
+  };
 
-  const content = `Modern organizations competing in fast-moving digital markets can no longer rely on disconnected spreadsheets, slow legacy portals, or manual follow-up processes. Implementing well-engineered ${kw} gives leadership teams real-time operational clarity while dramatically reducing administrative overhead.
+  const trendingNote = trendingHeadline
+    ? `\n\n### Current Industry Signal (${today})\n\nAcross global engineering discussions (such as recent coverage of *"${trendingHeadline.title}"* via ${trendingHeadline.source}), teams are prioritizing measurable reliability, tighter security boundaries, and faster mobile execution—principles directly reflected in how we build ${kw} systems.`
+    : '';
 
-### Why Businesses Are Investing in ${bp.category}
+  const content = `${detail.industryReality} Implementing well-engineered ${kw} gives leadership teams real-time operational clarity while focusing directly on ${bp.angle}.
 
-When teams scale across multiple departments or branches, small data silos quickly compound into delayed billing, missed customer enquiries, and inconsistent reporting. By focusing on ${bp.angle}, forward-thinking companies transform technology from a recurring expense into a measurable revenue multiplier.
+### Real-World Architecture for ${bp.category}
 
-A structured approach to ${kw} starts by mapping real daily workflows before writing a single line of code. Instead of forcing staff to adapt to rigid off-the-shelf software, tailored engineering aligns permissions, dashboards, and automation rules directly with how your business operates.
+When we architect ${kw} at Ecreation IT Solution, every layer is designed around actual daily workflows rather than generic templates:
 
-### Core Architectural Pillars for Long-Term Reliability
+1. **${detail.architectureSteps[0]}**
+2. **${detail.architectureSteps[1]}**
+3. **${detail.architectureSteps[2]}**${trendingNote}
 
-1. **Clean Data Modeling & Security First:** Every high-performing ${kw} implementation relies on normalized relational schemas, role-based access control (RBAC), and encrypted transport layers to protect sensitive client and financial records.
-2. **Performance & Search Engine Readiness:** Fast load speeds, semantic structure, and mobile responsiveness ensure both human visitors and search engine crawlers can navigate your platform effortlessly.
-3. **Automated Workflows & Instant Alerts:** Connecting enquiry forms, billing events, and inventory milestones to real-time email and mobile notifications ensures your team responds to high-intent opportunities within minutes.
-4. **Zero-Downtime Cloud Deployment:** Automated build verification and edge caching keep your digital systems responsive during peak traffic surges without manual server intervention.
+### Live Production Proof & Website Ecosystem
 
-### Real-World Implementation & Internal Ecosystem
+Instead of theoretical advice, you can inspect how these patterns work in production:
+- **Dedicated Practice & Scope:** [${bp.relatedServiceSlug.replace(/-/g, ' ')}](/services/${bp.relatedServiceSlug})
+- **Live Client Case Study:** [View Deployment Case Study](/projects/${bp.relatedProjectSlug})
+- **Solution Roadmap:** [Explore Related Solution Architecture](${detail.solutionHref})
 
-At Ecreation IT Solution, our engineering teams design and deploy production-grade systems built for measurable business impact. You can explore our dedicated service roadmap at [/services/${bp.relatedServiceSlug}](/services/${bp.relatedServiceSlug}) or review a verified client deployment in our portfolio at [/projects/${bp.relatedProjectSlug}](/projects/${bp.relatedProjectSlug}).
+### Practical Implementation Checklist
 
-### Key Checklist Before Launching Your Next Digital Initiative
+- ${detail.practicalChecklist[0]}
+- ${detail.practicalChecklist[1]}
+- ${detail.practicalChecklist[2]}
 
-- Define clear operational KPIs such as response speed, manual hours saved, and monthly lead conversion rate.
-- Ensure 100% source code ownership, clean documentation, and transparent post-launch SLA support.
-- Prioritize mobile accessibility so decision-makers can review analytics and respond to enquiries from anywhere.
+Planning to implement or modernize ${kw} for your organization? Book a complimentary 4-hour architecture & cost roadmap session with our engineers at [/contact](/contact).`;
 
-Ready to evaluate how ${kw} can streamline your operations and drive qualified enquiries? Schedule a complimentary technical discovery session with our Principal Solutions Architects at [/contact](/contact).`;
-
-  const excerpt = `A practical engineering guide to ${kw} — covering ${bp.angle} with measurable ROI and clean cloud architecture.`;
-  const seoDescription = `Discover how ${kw} transforms enterprise workflows through ${bp.angle.slice(0, 85)}. Engineering guide by Ecreation IT Solution.`;
+  const excerpt = `${detail.industryReality.slice(0, 145)}${detail.industryReality.length > 145 ? '...' : ''}`;
+  const seoDescription = `${bp.title} — real-world ${kw} architecture covering ${bp.angle.slice(0, 75)}.`;
   const metrics = calculateKeywordMetrics(content, bp.title, kw);
 
   return {
@@ -777,15 +1045,27 @@ export async function generateAndPublishAutoBlog(forceNow = false): Promise<{
     suffix = new Date().toISOString().slice(0, 10);
   }
 
-  let generatedPost = buildOriginalArticleFromBlueprint(chosen, settings, suffix);
+  const trendingPulse = await fetchTrendingTechSignals(4).catch(() => ({ items: [], liveFetched: false }));
+  const matchingSignal =
+    trendingPulse.items.find((t) => t.domain.toLowerCase().includes(chosen.category.toLowerCase().split(' ')[0])) ||
+    trendingPulse.items[0];
+
+  let generatedPost = buildOriginalArticleFromBlueprint(
+    chosen,
+    settings,
+    suffix,
+    undefined,
+    undefined,
+    matchingSignal ? { title: matchingSignal.title, source: matchingSignal.source } : undefined
+  );
 
   // Optional live Gemini AI enrichment if GEMINI_API_KEY is configured in Vercel env
   const geminiKey = process.env.GEMINI_API_KEY;
   if (geminiKey) {
     try {
-      const prompt = `Write a 100% original, copyright-free, helpful English technical blog post (550-750 words) for Ecreation IT Solution (an enterprise software, ERP, web & AI engineering company).
+      const prompt = `Write a 100% original, copyright-free, helpful English technical blog post (550-750 words) for Ecreation IT Solution (an enterprise software, ERP, web & AI engineering company in India).
 Topic: ${chosen.title}
-Primary SEO Keyword: "${chosen.primaryKeyword}" (use naturally 4 to 6 times so keyword density stays between 1.2% and 2.2%, zero keyword stuffing, zero exaggerated claims, zero spam).
+Primary SEO Keyword: "${chosen.primaryKeyword}" (use naturally 4 to 6 times so keyword density stays between 1.2% and 2.2%, zero keyword stuffing, zero exaggerated claims, zero spam).${matchingSignal ? `\nTrending Tech Context to reference briefly in your own words: "${matchingSignal.title}" (${matchingSignal.source}).` : ''}
 Format with markdown ### headings, numbered insights, and include natural internal link references to /services/${chosen.relatedServiceSlug}, /projects/${chosen.relatedProjectSlug}, and /contact.
 Return ONLY the article body markdown (no title line, no frontmatter).`;
 
@@ -830,7 +1110,7 @@ Return ONLY the article body markdown (no title line, no frontmatter).`;
   });
 
   // Auto-promote newly published blog via IndexNow + Social Promotion Studio queue
-  await promotePublishedBlog(saved).catch(() => {});
+  await promotePublishedBlog(saved).catch(() => { });
 
   return {
     published: true,
@@ -924,9 +1204,9 @@ export async function promotePublishedBlog(post: ManagedBlogPost): Promise<void>
         results.length > 0
           ? results
           : [
-              { platform: 'linkedin', status: 'queued_mobile_share', detail: `SEO Promo queued (${postUrl})`, postUrl },
-              { platform: 'x', status: 'published', detail: `IndexNow + RSS Feed Live (${baseUrl}/feed.xml)`, postUrl }
-            ],
+            { platform: 'linkedin', status: 'queued_mobile_share', detail: `SEO Promo queued (${postUrl})`, postUrl },
+            { platform: 'x', status: 'published', detail: `IndexNow + RSS Feed Live (${baseUrl}/feed.xml)`, postUrl }
+          ],
       published_at: new Date().toISOString(),
       created_at: new Date().toISOString()
     });
